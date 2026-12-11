@@ -1,0 +1,135 @@
+extends "res://tests/test_case.gd"
+## City expansion: farms, mines and districts on adjoining tiles (build step 4).
+
+const Hex = preload("res://src/sim/hex.gd")
+const GameData = preload("res://src/sim/game_data.gd")
+const GameState = preload("res://src/sim/game_state.gd")
+const HexMap = preload("res://src/sim/hex_map.gd")
+const Tile = preload("res://src/sim/tile.gd")
+const Economy = preload("res://src/sim/economy.gd")
+
+
+## A radius-4 grassland map with hills to the east, a capital at the centre.
+func _state() -> GameState:
+	var data := GameData.new()
+	var map := HexMap.new(9, 9, 3)
+	for c in Hex.within(Vector2i.ZERO, 4):
+		map.add_tile(Tile.new(c, "hills" if c.x >= 2 else "grassland"))
+	var state := GameState.new(data, map)
+	var f := state.add_faction("Humans", "humans", "#ffffff", true)
+	var city := state.found_city(f.id, Vector2i.ZERO, "Ashford")
+	city.population = 5.0
+	city.food = 30.0
+	f.treasury = {"wood": 200.0, "stone": 200.0, "gold": 200.0}
+	return state
+
+
+func test_improvement_data_loads() -> void:
+	var data := GameData.new()
+	check(data.errors.is_empty(), ", ".join(data.errors))
+	for id in ["farm", "mine", "entertainment"]:
+		check(data.improvements.has(id), "%s defined" % id)
+
+
+func test_farm_next_to_city_claims_tile_and_costs_resources() -> void:
+	var state := _state()
+	var city := state.cities[0]
+	var cost: Dictionary = state.data.improvement("farm")["cost"]
+	var at := Vector2i(-1, 0)
+	check(state.build_improvement(city, "farm", at), "farm built")
+	var tile := state.map.get_tile(at)
+	check_eq(tile.improvement, "farm")
+	check_eq(tile.city_id, city.id)
+	var treasury: Dictionary = state.get_faction(0).treasury
+	check_eq(treasury["wood"], 200.0 - float(cost.get("wood", 0)))
+	check_eq(treasury["gold"], 200.0 - float(cost.get("gold", 0)))
+
+
+func test_one_improvement_per_round() -> void:
+	var state := _state()
+	var city := state.cities[0]
+	check(state.build_improvement(city, "farm", Vector2i(-1, 0)), "first")
+	check(not state.build_improvement(city, "farm", Vector2i(-1, 1)), "second refused")
+	check_eq(state.improvement_sites(city, "farm").size(), 0)
+	state.end_round()
+	check(state.build_improvement(city, "farm", Vector2i(-1, 1)), "allowed next round")
+
+
+func test_expansion_grows_outward_from_development() -> void:
+	var state := _state()
+	var city := state.cities[0]
+	var far := Vector2i(-2, 0)
+	check(state.can_place_improvement(city, "farm", far).begins_with("Must adjoin"), "two tiles out needs a link")
+	check(state.build_improvement(city, "farm", Vector2i(-1, 0)), "link farm")
+	state.end_round()
+	check_eq(state.can_place_improvement(city, "farm", far), "")
+	check(state.build_improvement(city, "farm", far), "chain farm")
+	check_eq(state.map.get_tile(far).city_id, city.id)
+
+
+func test_terrain_rules() -> void:
+	var state := _state()
+	var city := state.cities[0]
+	check(state.can_place_improvement(city, "mine", Vector2i(-1, 0)).contains("can't go on"), "no mine on grassland")
+	check(state.can_place_improvement(city, "farm", Vector2i(1, 0)) == "", "farm on grassland")
+	state.map.get_tile(Vector2i(1, 0)).terrain = "hills"
+	check_eq(state.can_place_improvement(city, "mine", Vector2i(1, 0)), "")
+	check(state.can_place_improvement(city, "farm", Vector2i.ZERO) != "", "not on the city centre")
+
+
+func test_cannot_build_without_resources() -> void:
+	var state := _state()
+	var city := state.cities[0]
+	state.get_faction(0).treasury["wood"] = 0.0
+	check(state.can_afford_improvement(city, "farm").begins_with("Not enough"), "reports shortage")
+	check(not state.build_improvement(city, "farm", Vector2i(-1, 0)), "refused")
+
+
+func test_farm_food_swings_with_seasons() -> void:
+	var state := _state()
+	var city := state.cities[0]
+	var at := Vector2i(-1, 0)
+	var before := Economy.project(state.data, state.map, city, "fall")
+	state.build_improvement(city, "farm", at)
+	var farm_food := float(state.data.improvement("farm")["yields"]["food"])
+	var raw := float(state.data.terrain("grassland")["base"]["food"])
+	for season_id in ["spring", "summer", "fall", "winter"]:
+		var s := state.map.get_tile(at).stats(state.data, season_id)
+		check_eq(s["food"], (raw + farm_food) * state.data.season_value(season_id, "farm_output"), season_id)
+	var after := Economy.project(state.data, state.map, city, "fall")
+	var fall_mult := state.data.season_value("fall", "farm_output")
+	check_eq(float(after["production"]["food"]) - float(before["production"]["food"]), farm_food * fall_mult)
+
+
+func test_mine_adds_stone() -> void:
+	var state := _state()
+	var city := state.cities[0]
+	var at := Vector2i(1, 0)
+	state.map.get_tile(at).terrain = "hills"
+	var before := Economy.project(state.data, state.map, city, "summer")
+	check(state.build_improvement(city, "mine", at), "mine built")
+	var after := Economy.project(state.data, state.map, city, "summer")
+	var stone := float(state.data.improvement("mine")["yields"]["stone"])
+	check_eq(float(after["production"]["stone"]) - float(before["production"]["stone"]), stone)
+
+
+func test_district_costs_upkeep_and_lifts_morale() -> void:
+	var state := _state()
+	var city := state.cities[0]
+	var before := Economy.project(state.data, state.map, city, "summer")
+	check(state.build_improvement(city, "entertainment", Vector2i(-1, 0)), "district built")
+	var imp: Dictionary = state.data.improvement("entertainment")
+	var after := Economy.project(state.data, state.map, city, "summer")
+	check_eq(float(after["upkeep"]["gold"]), float(imp["upkeep"]["gold"]))
+	check_eq(float(before["production"]["gold"]) - float(after["production"]["gold"]), float(imp["upkeep"]["gold"]))
+	check_eq(float(after["morale_changes"][imp["name"]]), float(imp["morale"]))
+	check_eq(float(after["morale_after"]) - float(before["morale_after"]), float(imp["morale"]))
+
+
+func test_cannot_take_another_citys_land() -> void:
+	var state := _state()
+	var other := state.found_city(0, Vector2i(-4, 2), "Greyhollow")
+	var city := state.cities[0]
+	var their_tile := Vector2i(-3, 2)
+	check_eq(state.map.get_tile(their_tile).city_id, other.id)
+	check_eq(state.can_place_improvement(city, "farm", their_tile), "Belongs to another city")

@@ -16,7 +16,10 @@ godot --headless --import && godot --headless --script res://tests/run_tests.gd 
 ```
 
 Controls: drag to pan, pinch or mouse wheel to zoom, tap a hex to inspect it,
-**End round** to advance the season.
+**End round** to advance the season. Tap your settlers' wagon to see where they can
+move (blue tiles), tap a blue tile to move, and **Found city here** on open grassland
+or plains. Tap a city to train settlers or build a farm, mine or entertainment
+district, then tap a green tile to place it.
 
 ## Android export
 

@@ -1,0 +1,18 @@
+## A unit on the map (design doc section 10). Build step 4 has only civilian
+## Settlers; combat stats, condition and supply join in later steps.
+extends RefCounted
+
+var id: int
+## Key into units.json, e.g. "settler".
+var type_id: String
+var owner_id: int
+var coord: Vector2i
+## Movement points left this round (reset at the start of every round).
+var moves_left: float = 0.0
+
+
+func _init(unit_id: int = 0, unit_type: String = "", owner: int = -1, at: Vector2i = Vector2i.ZERO) -> void:
+	id = unit_id
+	type_id = unit_type
+	owner_id = owner
+	coord = at

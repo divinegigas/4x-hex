@@ -12,6 +12,10 @@ var economy: Dictionary = {}
 var races: Dictionary = {}
 var condition: Dictionary = {}
 var map_types: Dictionary = {}
+## Unit types (units.json "units").
+var units: Dictionary = {}
+## City improvements (improvements.json "improvements").
+var improvements: Dictionary = {}
 ## Empty when all data loaded and validated.
 var errors: PackedStringArray = []
 
@@ -29,6 +33,10 @@ func _init(data_dir: String = "res://data") -> void:
 	races = race_doc.get("races", {})
 	condition = _load_json(data_dir.path_join("condition.json"))
 	map_types = _load_json(data_dir.path_join("map_types.json"))
+	var unit_doc := _load_json(data_dir.path_join("units.json"))
+	units = unit_doc.get("units", {})
+	var improvement_doc := _load_json(data_dir.path_join("improvements.json"))
+	improvements = improvement_doc.get("improvements", {})
 	_validate()
 
 
@@ -131,6 +139,24 @@ func race(id: String) -> Dictionary:
 	return races.get(id, {})
 
 
+func unit_type(id: String) -> Dictionary:
+	return units.get(id, {})
+
+
+func unit_name(id: String) -> String:
+	return str(unit_type(id).get("name", id.capitalize()))
+
+
+func improvement(id: String) -> Dictionary:
+	return improvements.get(id, {})
+
+
+func improvement_name(id: String) -> String:
+	if id == "city":
+		return "City centre"
+	return str(improvement(id).get("name", id.capitalize()))
+
+
 func _load_json(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		errors.append("Missing data file: %s" % path)
@@ -203,6 +229,31 @@ func _validate() -> void:
 			errors.append("races.json: '%s' color is not a valid colour" % id)
 	if not races.has(str(setup.get("player_race", ""))):
 		errors.append("setup.json: player_race '%s' is not in races.json" % setup.get("player_race", ""))
+	for id in races:
+		var start_units: Dictionary = races[id].get("starting_units", {})
+		for u in start_units:
+			if not units.has(str(u)):
+				errors.append("races.json: '%s' starts with unknown unit '%s'" % [id, u])
+	for id in units:
+		var u: Dictionary = units[id]
+		for key in ["name", "moves", "train_cost"]:
+			if not u.has(key):
+				errors.append("units.json: '%s' is missing '%s'" % [id, key])
+	if improvements.is_empty():
+		errors.append("improvements.json: no improvements defined")
+	for id in improvements:
+		var imp: Dictionary = improvements[id]
+		for key in ["name", "terrains", "cost"]:
+			if not imp.has(key):
+				errors.append("improvements.json: '%s' is missing '%s'" % [id, key])
+		for t in imp.get("terrains", []):
+			if not terrains.has(str(t)):
+				errors.append("improvements.json: '%s' allows unknown terrain '%s'" % [id, t])
+		for block in ["cost", "yields", "upkeep"]:
+			var b: Dictionary = imp.get(block, {})
+			for k in b:
+				if not YIELD_KEYS.has(str(k)):
+					errors.append("improvements.json: '%s' %s has unknown resource '%s'" % [id, block, k])
 	var spawn_terrains: Array = setup.get("savage_spawn_terrains", [])
 	for id in spawn_terrains:
 		if not terrains.has(str(id)):

@@ -9,7 +9,8 @@ the live doc is the source of truth). Read the relevant section before building 
 ## Layout
 
 ```
-data/        Tunable numbers (JSON). Balance changes go here, never in code.
+data/        Tunable numbers (JSON): terrain, seasons, races, economy, condition, units,
+             improvements, map types, view. Balance changes go here, never in code.
 src/sim/     Game rules. Pure RefCounted scripts: no Nodes, no UI, no input.
 src/view/    Drawing and camera (Node2D / Camera2D). 2.5D isometric; settings in data/view.json.
 src/ui/      HUD controls, built in code.
@@ -60,7 +61,7 @@ CI (`.github/workflows/tests.yml`) runs the same tests on every push.
 1. [x] Hex map, tile data and season flipping
 2. [x] One city: resources, food balance, storage cap
 3. [x] Pace, rations, stamina and morale for cities
-4. [ ] City expansion: adjacent districts, farms, mines, camps
+4. [x] City expansion: Settlers found cities; adjacent districts, farms, mines (camps move to step 5)
 5. [ ] Units, engineers and movement
 6. [ ] Supply network: radius, camps, roads overlay, connectivity check, starvation
 7. [ ] Auto-resolved combat with the battle preview
@@ -88,6 +89,20 @@ Step 3 notes: stamina/morale/pace/rations numbers live in `data/condition.json`.
 morale scale all city output; stamina scales manpower only. Changes from a round take
 effect next round. Rebellion rolls use `GameState.rng` (seeded from the map) so games
 replay exactly; rebels are tracked in `City.rebels` for step 9 (savages).
+
+Step 4 notes: Settlers (`data/units.json`, `src/sim/unit.gd`) are the first unit. Cities train
+them (food from the city, gold from the treasury, people from the population; one unit per city
+per round) and they found cities on unclaimed site terrain at least `city_min_distance` from any
+city. Movement lives in `GameState.reachable` / `move_unit`: season-adjusted tile cost, a unit
+with any points left may take one more step, one unit per tile. Improvements are data
+(`data/improvements.json`): one per city per round, on a tile adjoining the city centre or its
+developed tiles, which claims the tile. Yields join the tile's stats before seasonal multipliers;
+upkeep and stamina/morale effects are per city in `Economy.improvement_effects`. Cities build
+improvements directly for now (open question: engineers). Military camps wait for military units
+(step 5). Settlers don't eat yet.
+
+Web build: Project → Export → Add Web preset with Thread Support off (no special server headers
+needed). `project.godot` switches the web build to the Compatibility renderer.
 
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

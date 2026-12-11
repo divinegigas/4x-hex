@@ -1,0 +1,14 @@
+{
+  "_notes": "Unit types (design doc section 10). Build step 4 adds the civilian Settlers; combat types join in build step 5. moves: movement points per round; a step into a tile costs its season-adjusted move_cost (summer x0.5, winter x2), and a unit may always take a step while it has any points left (it then ends on 0). train_cost: food comes from the training city's store, wood/stone/gold from the faction treasury. train_population: people who leave the city with the unit (the city must keep at least min_city_population_after_training). founds_city: when present the unit can settle a new city, which starts with this population and food. Placeholders to tune, none of these numbers are in the doc yet.",
+  "units": {
+    "settler": {
+      "name": "Settlers",
+      "class": "civilian",
+      "moves": 2,
+      "train_cost": { "food": 15, "gold": 10 },
+      "train_population": 2,
+      "min_city_population_after_training": 2,
+      "founds_city": { "population": 2, "food": 10 }
+    }
+  }
+}

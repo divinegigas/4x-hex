@@ -35,7 +35,9 @@ func tick_season() -> void:
 
 
 ## Effective stat block for `season_id`:
-## terrain base -> terrain season override -> global season multipliers -> ravaged.
+## terrain base -> terrain season override -> improvement yields
+## -> global season multipliers -> ravaged. Improvement upkeep is not included
+## (the economy charges it per city, after pace and morale).
 ## Returns {passable, move_cost, food, wood, stone, gold}.
 func stats(data, season_id: String) -> Dictionary:
 	var t: Dictionary = data.terrain(terrain)
@@ -48,11 +50,15 @@ func stats(data, season_id: String) -> Dictionary:
 
 	for k in YIELD_KEYS:
 		out[k] = float(out.get(k, 0.0))
+	if improvement != "" and improvement != "city":
+		var adds: Dictionary = data.improvement(improvement).get("yields", {})
+		for k in adds:
+			out[k] = float(out.get(k, 0.0)) + float(adds[k])
 	out["passable"] = bool(out.get("passable", true))
 
 	var move_mult: float = data.season_value(season_id, "movement_cost", 1.0)
 	out["move_cost"] = float(out.get("move_cost", 1.0)) * move_mult
-	# Until farms exist (build step 2), the doc's "farm output" row scales raw land food.
+	# The doc's "farm output" row scales all food: raw land and farms alike.
 	var food_mult: float = data.season_value(season_id, "farm_output", 1.0)
 	out["food"] = float(out["food"]) * food_mult
 

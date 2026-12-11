@@ -19,12 +19,22 @@ const RAVAGED_COLOR := Color("#2a1208")
 const STONE_COLOR := Color("#3a3640")
 const STONE_DARK := Color("#24212a")
 const ROOF_COLOR := Color("#1a1719")
+const FARM_COLOR := Color("#d9b44a")
+const FARM_DARK := Color("#8a6a22")
+const MINE_COLOR := Color("#120f12")
+const TIMBER_COLOR := Color("#6b4a2a")
+const LANTERN_COLOR := Color("#f2a83b")
+const WAGON_COVER := Color("#e8dcc2")
+const WAGON_WOOD := Color("#5a3b22")
 
 var layout: HexLayout
 var geometry: IsoMapGeometry
 var state: GameState
 var selected: Vector2i
 var has_selection := false
+## Tiles outlined in a highlight colour (unit reach, build sites).
+var _highlights: Array[Vector2i] = []
+var _highlight_color := Color.WHITE
 var _shade_left := 0.25
 var _shade_right := 0.45
 
@@ -82,6 +92,28 @@ func select_at_world(world_pos: Vector2) -> bool:
 	return true
 
 
+## Select a tile without emitting tile_selected (the caller already handled it).
+func set_selected(c: Vector2i) -> void:
+	selected = c
+	has_selection = true
+	queue_redraw()
+
+
+func set_highlights(coords: Array, color: Color) -> void:
+	_highlights.clear()
+	for c in coords:
+		_highlights.append(c)
+	_highlight_color = color
+	queue_redraw()
+
+
+func clear_highlights() -> void:
+	if _highlights.is_empty():
+		return
+	_highlights.clear()
+	queue_redraw()
+
+
 func _on_season_changed(_season_id: String) -> void:
 	queue_redraw()
 
@@ -112,12 +144,35 @@ func _draw() -> void:
 			draw_line(center + Vector2(-sx, sy), center + Vector2(sx, -sy), RAVAGED_COLOR, 3.0)
 		if tile.savage_spawn:
 			_draw_lair(center)
+		match tile.improvement:
+			"farm":
+				_draw_farm(center)
+			"mine":
+				_draw_mine(center)
+			"entertainment":
+				_draw_district(center)
 		if tile.owner_id >= 0:
 			_draw_border(top, center, _faction_color(tile.owner_id))
 
 	# Cities after all tiles so their towers stand above the terrain around them.
 	for city in state.cities:
 		_draw_city(geometry.centers[city.coord], _faction_color(city.owner_id))
+
+	for c in _highlights:
+		if not geometry.tops.has(c):
+			continue
+		var hc: Vector2 = geometry.centers[c]
+		var ring := PackedVector2Array()
+		for p in geometry.tops[c]:
+			ring.append(hc + (p - hc) * 0.78)
+		ring.append(ring[0])
+		draw_polyline(ring, _highlight_color, 3.0)
+
+	for u in state.units:
+		var at: Vector2 = geometry.centers[u.coord]
+		if state.city_at(u.coord) != null:
+			at += Vector2(layout.size * 0.32, layout.size * 0.18)  # beside the keep, not inside it
+		_draw_settlers(at, _faction_color(u.owner_id), u.moves_left > 0.0)
 
 	# Drawn last so the selection stays visible even behind tall terrain.
 	if has_selection:
@@ -178,3 +233,62 @@ func _draw_lair(center: Vector2) -> void:
 	draw_circle(Vector2.ZERO, r, LAIR_COLOR)
 	draw_arc(Vector2.ZERO, r, 0.0, TAU, 24, LAIR_RIM_COLOR, 2.5)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## Placeholder farm: golden furrows lying flat on the tile.
+func _draw_farm(center: Vector2) -> void:
+	var s := layout.size
+	draw_set_transform(center, 0.0, Vector2(1.0, layout.y_scale))
+	for i in range(-2, 3):
+		var y := float(i) * s * 0.13
+		draw_line(Vector2(-s * 0.42, y), Vector2(s * 0.42, y), FARM_COLOR if i % 2 == 0 else FARM_DARK, s * 0.07)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## Placeholder mine: a timber-framed dark entrance.
+func _draw_mine(center: Vector2) -> void:
+	var s := layout.size
+	var base := center + Vector2(0, s * 0.12)
+	draw_colored_polygon(PackedVector2Array([
+		base + Vector2(-s * 0.26, 0), base + Vector2(-s * 0.18, -s * 0.36),
+		base + Vector2(s * 0.18, -s * 0.36), base + Vector2(s * 0.26, 0),
+	]), MINE_COLOR)
+	draw_line(base + Vector2(-s * 0.22, 0), base + Vector2(-s * 0.16, -s * 0.4), TIMBER_COLOR, 3.0)
+	draw_line(base + Vector2(s * 0.22, 0), base + Vector2(s * 0.16, -s * 0.4), TIMBER_COLOR, 3.0)
+	draw_line(base + Vector2(-s * 0.22, -s * 0.4), base + Vector2(s * 0.22, -s * 0.4), TIMBER_COLOR, 3.0)
+
+
+## Placeholder entertainment district: a timber hall with a lit lantern.
+func _draw_district(center: Vector2) -> void:
+	var s := layout.size
+	var base_y := center.y + s * 0.12
+	var hall := Rect2(center.x - s * 0.3, base_y - s * 0.32, s * 0.6, s * 0.32)
+	draw_rect(hall, TIMBER_COLOR)
+	draw_colored_polygon(PackedVector2Array([
+		Vector2(hall.position.x - s * 0.05, hall.position.y),
+		Vector2(center.x, hall.position.y - s * 0.24),
+		Vector2(hall.end.x + s * 0.05, hall.position.y),
+	]), ROOF_COLOR)
+	draw_circle(Vector2(center.x, base_y - s * 0.16), s * 0.07, LANTERN_COLOR)
+
+
+## Placeholder settlers: a covered wagon with a pennant in the owner's colour.
+## Dimmed once it has no movement left this round.
+func _draw_settlers(center: Vector2, banner: Color, can_move: bool) -> void:
+	var s := layout.size
+	var tint := Color.WHITE if can_move else Color(0.6, 0.6, 0.6)
+	var base := center + Vector2(0, s * 0.05)
+	draw_rect(Rect2(base.x - s * 0.3, base.y - s * 0.14, s * 0.6, s * 0.14), WAGON_WOOD * tint)
+	draw_colored_polygon(PackedVector2Array([
+		base + Vector2(-s * 0.28, -s * 0.14), base + Vector2(-s * 0.22, -s * 0.4),
+		base + Vector2(s * 0.22, -s * 0.4), base + Vector2(s * 0.28, -s * 0.14),
+	]), WAGON_COVER * tint)
+	for side in [-1.0, 1.0]:
+		var wc: Vector2 = base + Vector2(side * s * 0.18, s * 0.02)
+		draw_circle(wc, s * 0.09, ROOF_COLOR)
+		draw_circle(wc, s * 0.04, WAGON_WOOD)
+	var pole := base + Vector2(s * 0.22, -s * 0.4)
+	draw_line(pole, pole + Vector2(0, -s * 0.28), ROOF_COLOR, 2.0)
+	draw_colored_polygon(PackedVector2Array([
+		pole + Vector2(0, -s * 0.28), pole + Vector2(s * 0.22, -s * 0.22), pole + Vector2(0, -s * 0.16),
+	]), banner)

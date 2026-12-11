@@ -1,6 +1,8 @@
 # Dark Fantasy Hex 4X — Game Design Outline
 
 > Snapshot of the living design doc (Claude Docs). The live doc is the source of truth; refresh this copy when it changes.
+>
+> 2026-12-11: this copy adds Settlers (Arlo's decision: cities are founded by settlers). The live doc does not have this change yet.
 
 2026-11-21 · Arlo
 
@@ -60,7 +62,7 @@ The world is a hex tile map. Each tile has four seasonal states, each with its o
 
 ## 4. Factions in play
 
-Four categories of faction share the map. Only players found new cities; the other three exist to trade with, hire, fight or fear.
+Four categories of faction share the map. Only players found new cities (with Settlers, section 6); the other three exist to trade with, hire, fight or fear.
 
 | Category | Who controls it | Role | Behaviour |
 |---|---|---|---|
@@ -141,6 +143,8 @@ Very weak start, strongest late game. Their aim is to stay unnoticed until they 
 Their tier progression doubles as a reveal: other players see corpse-horrors first and only meet actual Greys late in the game.
 
 ## 6. Cities and districts
+
+**Settlers found cities.** Every new city is founded by Settlers, a civilian unit. A city trains Settlers for food and gold, and the people who leave with them come out of its population. Settlers travel to an unclaimed site (grassland or plains, not a lair, at least a few tiles from any other city) and settle there; the new city starts with the settlers' people and a little food. Each player starts with a capital and one Settlers unit.
 
 A city starts on one tile and grows outward: every district, farm, mine and military camp must sit on a tile adjoining the city or its existing development.
 
@@ -296,12 +300,13 @@ Roads shown as auto-connecting road tiles, with carts moving along them. Routes 
 
 ## 10. Units and combat
 
-Six unit types at five tiers each. Battles are auto-resolved: armies are made of units, Total War style, but the player does not control the fight.
+Six unit types at five tiers each, plus Settlers (civilian, no tiers). Battles are auto-resolved: armies are made of units, Total War style, but the player does not control the fight.
 
 ### Roster (Humans)
 
 | Type | Role | Combat |
 |---|---|---|
+| Settlers | Found new cities; carry people out of an existing city | None |
 | Engineer | Builds civilian infrastructure; builds and repairs supply camps and lines | None |
 | Combat engineer | Builds military infrastructure; builds and repairs supply camps and lines | Some |
 | Infantry | Line troops | Beats cavalry |
@@ -434,7 +439,7 @@ Build in playable layers, committing to git after each one works, and keep all t
 1. Hex map, tile data and season flipping
 2. One city: resources, food balance, storage cap
 3. Pace, rations, stamina and morale for cities
-4. City expansion: adjacent districts, farms, mines, camps
+4. City expansion: Settlers found cities; adjacent districts, farms, mines, camps
 5. Units, engineers and movement
 6. Supply network: radius, camps, roads overlay, connectivity check, starvation
 7. Auto-resolved combat with the battle preview
@@ -459,7 +464,10 @@ Tick these off as they are decided.
 
 **Economy and cities**
 
-- [ ] Do cities build districts, farms and mines directly, or do they need civilian engineers?
+- [ ] Do cities build districts, farms and mines directly, or do they need civilian engineers? (Build step 4 has cities build them directly for now; engineers arrive in step 5.)
+- [ ] Settlers: training cost, how many people they carry, minimum distance between cities
+- [ ] Do Settlers eat food while travelling, and can they starve?
+- [ ] Can Settlers also build farms and mines, or only found cities?
 - [ ] Population shrink rate when food hits zero (suggested 10% per turn)
 - [ ] Full district list and costs
 - [ ] Starting resources and storage caps
