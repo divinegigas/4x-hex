@@ -180,14 +180,17 @@ func show_actions(note: String, actions: Array) -> void:
 		var b := Button.new()
 		var key := ("%d  " % (i + 1)) if i < 9 else ""
 		var detail := str(a.get("detail", ""))
+		var why := str(a.get("why", ""))
+		var enabled := bool(a.get("enabled", true))
+		if not enabled and why != "":
+			detail = why  # The reason it can't be done now; the cost moves to the tooltip.
 		b.text = key + str(a.get("label", "")) + (("\n      " + detail) if detail != "" else "")
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(ACTION_WIDTH, 0)
 		b.add_theme_font_size_override("font_size", FONT_SIZE - 1)
-		b.disabled = not bool(a.get("enabled", true))
-		var why := str(a.get("why", ""))
-		b.tooltip_text = why if b.disabled and why != "" else str(a.get("tooltip", ""))
+		b.disabled = not enabled
+		b.tooltip_text = str(a.get("detail", "")) if b.disabled and why != "" else str(a.get("tooltip", ""))
 		var id := str(a.get("id", ""))
 		b.pressed.connect(func() -> void: action_pressed.emit(id))
 		_actions_box.add_child(b)

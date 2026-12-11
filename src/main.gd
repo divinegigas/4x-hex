@@ -19,6 +19,9 @@ var map_type: String
 var selected_unit_id: int = -1
 ## The actions shown for the current selection, so number keys can press them.
 var _actions: Array = []
+## When a unit stands in one of your cities, the first click shows the unit and
+## a second click on the same tile shows the city.
+var _focus_city := false
 
 const REACH_COLOR := Color("#9fd3ff")
 const BUILD_COLOR := Color("#7ee07e")
@@ -153,9 +156,20 @@ func _unhandled_input(event: InputEvent) -> void:
 	get_viewport().set_input_as_handled()
 
 
-func _select(c: Vector2i) -> void:
+## Select tile `c`. Clicking the selected tile again switches between the unit
+## and the city when both are there; `toggle` false always shows the unit.
+func _select(c: Vector2i, toggle := true) -> void:
+	var again := map_view.has_selection and map_view.selected == c
+	_focus_city = (not _focus_city) if (again and toggle and _unit_and_city_at(c)) else false
 	map_view.set_selected(c)
 	_show_selection(c)
+
+
+## True when one of your units stands in one of your cities at `c`.
+func _unit_and_city_at(c: Vector2i) -> bool:
+	var unit = state.unit_at(c)
+	var city = state.city_at(c)
+	return unit != null and city != null and unit.owner_id == 0 and city.owner_id == 0
 
 
 func _deselect() -> void:
@@ -187,7 +201,7 @@ func _select_next_unit() -> void:
 			pick = mine[(i + 1) % mine.size()]
 			break
 	camera.position = map_view.world_pos_of(pick.coord)
-	_select(pick.coord)
+	_select(pick.coord, false)
 
 
 func _on_end_round() -> void:
@@ -219,16 +233,20 @@ func _on_season_changed(_season_id: String) -> void:
 func _show_selection(c: Vector2i) -> void:
 	hud.show_tile(_describe_tile(c))
 	var city := state.city_at(c)
-	if city != null and city.owner_id == 0:
+	var unit = state.unit_at(c)
+	var both := _unit_and_city_at(c)
+	if not both:
+		_focus_city = false
+	var show_city := city != null and city.owner_id == 0 and (not both or _focus_city)
+	if show_city:
 		hud.show_city_controls(city.pace, city.rations)
 	else:
 		hud.hide_city_controls()
 
 	var notes: PackedStringArray = []
 	var actions: Array = []
-	var unit = state.unit_at(c)
 	map_view.clear_highlights()
-	if unit != null and unit.owner_id == 0:
+	if unit != null and unit.owner_id == 0 and not (both and _focus_city):
 		selected_unit_id = unit.id
 		var uname := data.unit_name(unit.type_id)
 		var reach: Dictionary = state.reachable(unit)
@@ -257,12 +275,16 @@ func _show_selection(c: Vector2i) -> void:
 			for imp_id in data.improvements:
 				var imp: Dictionary = data.improvement(imp_id)
 				var why := state.can_build(unit, imp_id)
-				actions.append({"id": "build:" + imp_id, "label": "Build %s here" % str(imp.get("short_name", imp.get("name", imp_id))).to_lower(),
+				actions.append({"id": "build:" + imp_id, "label": "Build %s" % str(imp.get("name", imp_id)).to_lower(),
 					"detail": _cost_text(imp.get("cost", {}), 0.0, state.build_rounds(imp_id)), "enabled": why == "", "why": why})
+		if both:
+			notes.append("Click the tile again for %s" % city.city_name)
 	else:
 		selected_unit_id = -1
 
-	if city != null and city.owner_id == 0:
+	if show_city:
+		if both:
+			notes.append("%s  ·  click again for the %s" % [city.city_name, data.unit_name(unit.type_id).to_lower()])
 		if city.training != "":
 			notes.append("%s: training %s, %d round%s left" % [city.city_name, data.unit_name(city.training), city.training_rounds_left, "" if city.training_rounds_left == 1 else "s"])
 		for type_id in ["settler", "engineer"]:
@@ -309,7 +331,7 @@ func _on_action(action_id: String) -> void:
 	elif action_id.begins_with("build:"):
 		var imp_id := action_id.trim_prefix("build:")
 		if unit != null and state.start_building(unit, imp_id):
-			hud.show_message("%s finished in %d rounds" % [data.improvement_name(imp_id), state.build_rounds(imp_id)])
+			hud.show_message("%s started: ready in %d rounds" % [data.improvement_name(imp_id), state.build_rounds(imp_id)])
 	_refresh_round()
 	map_view.queue_redraw()
 	_show_selection(c)
