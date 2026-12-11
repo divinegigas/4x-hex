@@ -15,11 +15,10 @@ var map_view: MapView
 var camera: CameraController
 var hud: Hud
 var map_type: String
-## Selected player unit (its reach is highlighted; tapping a reachable tile moves it).
+## Selected player unit (its reach is highlighted; right-click moves it).
 var selected_unit_id: int = -1
-## While choosing where to build: the improvement id and the building city's id.
-var build_improvement_id: String = ""
-var build_city_id: int = -1
+## The actions shown for the current selection, so number keys can press them.
+var _actions: Array = []
 
 const REACH_COLOR := Color("#9fd3ff")
 const BUILD_COLOR := Color("#7ee07e")
@@ -40,10 +39,13 @@ func _ready() -> void:
 
 	camera.ui_hit_test = hud.covers
 	camera.tapped.connect(_on_tapped)
-	map_view.tile_selected.connect(_on_tile_selected)
+	camera.clicked.connect(_on_clicked)
+	camera.right_clicked.connect(_on_right_clicked)
+	camera.hovered.connect(_on_hovered)
 	hud.end_round_pressed.connect(_on_end_round)
 	hud.new_map_pressed.connect(func() -> void: _start_game(0))
 	hud.map_type_pressed.connect(_on_map_type_pressed)
+	hud.next_unit_pressed.connect(_select_next_unit)
 	map_type = str(data.setup.get("map_type", "continents"))
 	hud.show_map_type(data.map_type_name(map_type))
 	hud.ravage_pressed.connect(_on_ravage)
@@ -64,7 +66,7 @@ func _start_game(map_seed: int) -> void:
 	map_view.bind(state)
 	camera.frame(map_view.world_rect())
 	selected_unit_id = -1
-	_cancel_build()
+	map_view.clear_highlights()
 	hud.hide_tile()
 	hud.hide_actions()
 	_refresh_round()
@@ -73,7 +75,7 @@ func _start_game(map_seed: int) -> void:
 		var capital := state.cities[0]
 		camera.position = map_view.world_pos_of(capital.coord)
 		camera.zoom = Vector2.ONE
-		map_view.select_at_world(map_view.world_pos_of(capital.coord))
+		_select(capital.coord)
 	print("New %s map, seed %d" % [data.map_type_name(map_type), map_seed])
 
 
@@ -86,13 +88,122 @@ func _on_map_type_pressed() -> void:
 	_start_game(0)
 
 
+# --- Pointer and keyboard ---
+
+func _tile_under(screen_pos: Vector2) -> Variant:
+	return map_view.tile_at_world(camera.screen_to_world(screen_pos))
+
+
+## PC left click: select whatever is on the tile.
+func _on_clicked(screen_pos: Vector2) -> void:
+	var c = _tile_under(screen_pos)
+	if c != null:
+		_select(c)
+
+
+## PC right click: move the selected unit there.
+func _on_right_clicked(screen_pos: Vector2) -> void:
+	var c = _tile_under(screen_pos)
+	var unit = state.get_unit(selected_unit_id)
+	if c == null or unit == null or c == unit.coord:
+		return
+	if state.reachable(unit).has(c):
+		_move_selected(c)
+	elif unit.job != "":
+		hud.show_message("%s are busy building" % data.unit_name(unit.type_id))
+	elif unit.moves_left <= 0.0:
+		hud.show_message("%s have no moves left this round" % data.unit_name(unit.type_id))
+	else:
+		hud.show_message("Too far, or the way is blocked")
+
+
+## Touch (Android, later): a tap on a reachable tile moves the selected unit,
+## any other tap selects.
 func _on_tapped(screen_pos: Vector2) -> void:
-	map_view.select_at_world(camera.screen_to_world(screen_pos))
+	var c = _tile_under(screen_pos)
+	if c == null:
+		return
+	var unit = state.get_unit(selected_unit_id)
+	if unit != null and c != unit.coord and state.reachable(unit).has(c):
+		_move_selected(c)
+	else:
+		_select(c)
+
+
+func _on_hovered(screen_pos: Vector2) -> void:
+	map_view.set_hover(null if hud.covers(screen_pos) else _tile_under(screen_pos))
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	var key: int = event.keycode
+	if key == KEY_ENTER or key == KEY_KP_ENTER or key == KEY_SPACE:
+		_on_end_round()
+	elif key == KEY_TAB:
+		_select_next_unit()
+	elif key == KEY_ESCAPE:
+		_deselect()
+	elif key >= KEY_1 and key <= KEY_9:
+		var i := key - KEY_1
+		if i < _actions.size() and bool(_actions[i].get("enabled", true)):
+			_on_action(str(_actions[i]["id"]))
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+
+func _select(c: Vector2i) -> void:
+	map_view.set_selected(c)
+	_show_selection(c)
+
+
+func _deselect() -> void:
+	selected_unit_id = -1
+	_actions = []
+	map_view.clear_selection()
+	map_view.clear_highlights()
+	hud.hide_tile()
+	hud.hide_actions()
+	hud.hide_city_controls()
+
+
+func _move_selected(c: Vector2i) -> void:
+	var unit = state.get_unit(selected_unit_id)
+	if unit == null or not state.move_unit(unit, c):
+		return
+	_select(c)
+
+
+## Select the player's next unit that can still move (Tab), and look at it.
+func _select_next_unit() -> void:
+	var mine: Array = state.units.filter(func(u) -> bool: return u.owner_id == 0 and u.job == "" and u.moves_left > 0.0)
+	if mine.is_empty():
+		hud.show_message("No units can act. Press Enter to end the round")
+		return
+	var pick = mine[0]
+	for i in mine.size():
+		if mine[i].id == selected_unit_id:
+			pick = mine[(i + 1) % mine.size()]
+			break
+	camera.position = map_view.world_pos_of(pick.coord)
+	_select(pick.coord)
 
 
 func _on_end_round() -> void:
-	_cancel_build()
 	state.end_round()
+	var news: PackedStringArray = []
+	for e in state.last_round_events:
+		var city = state.get_city(int(e.get("city_id", -1)))
+		var where: String = city.city_name if city != null else ""
+		if e["kind"] == "trained":
+			var u = state.get_unit(int(e["unit_id"]))
+			if u != null:
+				news.append("%s ready in %s" % [data.unit_name(u.type_id), where])
+		elif e["kind"] == "built":
+			news.append("%s finished for %s" % [data.improvement_name(str(e["improvement"])), where])
+	if not news.is_empty():
+		hud.show_message(" · ".join(news))
 
 
 func _on_season_changed(_season_id: String) -> void:
@@ -102,24 +213,7 @@ func _on_season_changed(_season_id: String) -> void:
 		_show_selection(map_view.selected)
 
 
-func _on_tile_selected(c: Vector2i) -> void:
-	# Choosing a build site: a highlighted tile builds, anything else cancels.
-	if build_improvement_id != "":
-		var city := state.get_city(build_city_id)
-		var imp_id := build_improvement_id
-		_cancel_build()
-		if city != null and state.build_improvement(city, imp_id, c):
-			hud.show_message("%s built a %s" % [city.city_name, data.improvement_name(imp_id).to_lower()])
-			_refresh_round()
-		elif city != null:
-			hud.show_message("Build cancelled")
-	# A selected unit moves to a reachable tile it was tapped onto.
-	var unit = state.get_unit(selected_unit_id)
-	if unit != null and unit.coord != c and state.reachable(unit).has(c):
-		state.move_unit(unit, c)
-		map_view.set_selected(c)
-	_show_selection(c)
-
+# --- Selection panel ---
 
 ## Tile info, city controls and the actions panel for tile `c`.
 func _show_selection(c: Vector2i) -> void:
@@ -133,45 +227,62 @@ func _show_selection(c: Vector2i) -> void:
 	var notes: PackedStringArray = []
 	var actions: Array = []
 	var unit = state.unit_at(c)
+	map_view.clear_highlights()
 	if unit != null and unit.owner_id == 0:
 		selected_unit_id = unit.id
+		var uname := data.unit_name(unit.type_id)
 		var reach: Dictionary = state.reachable(unit)
 		map_view.set_highlights(reach.keys(), REACH_COLOR)
-		if unit.moves_left > 0.0:
-			notes.append("%s: tap a blue tile to move" % data.unit_name(unit.type_id))
+		var builds := bool(data.unit_type(unit.type_id).get("builds", false))
+		if unit.job != "":
+			notes.append("%s: building a %s, %d round%s left" % [uname, data.improvement_name(unit.job).to_lower(), unit.job_rounds_left, "" if unit.job_rounds_left == 1 else "s"])
+			actions.append({"id": "stop", "label": "Stop building", "detail": "The work and its cost are lost"})
+		elif unit.moves_left > 0.0:
+			notes.append("%s: right-click a blue tile to move" % uname)
 		else:
-			notes.append("%s: no moves left this round" % data.unit_name(unit.type_id))
+			notes.append("%s: no moves left this round" % uname)
 		if data.unit_type(unit.type_id).has("founds_city"):
 			var why := state.can_found_city(unit)
-			actions.append({"id": "found", "label": "Found city here", "enabled": why == ""})
-			if why != "":
-				notes.append(why)
+			actions.append({"id": "found", "label": "Found city here", "detail": "Uses up the settlers", "enabled": why == "", "why": why})
+		if builds and unit.job == "":
+			var sites: Array = []
+			for t in reach.keys() + [unit.coord]:
+				for imp_id in data.improvements:
+					if state.improvement_city(0, imp_id, t) != null:
+						sites.append(t)
+						break
+			map_view.add_highlights(sites, BUILD_COLOR)
+			if not sites.is_empty():
+				notes.append("Green tiles can be built on")
+			for imp_id in data.improvements:
+				var imp: Dictionary = data.improvement(imp_id)
+				var why := state.can_build(unit, imp_id)
+				actions.append({"id": "build:" + imp_id, "label": "Build %s here" % str(imp.get("short_name", imp.get("name", imp_id))).to_lower(),
+					"detail": _cost_text(imp.get("cost", {}), 0.0, state.build_rounds(imp_id)), "enabled": why == "", "why": why})
 	else:
 		selected_unit_id = -1
-		map_view.clear_highlights()
 
 	if city != null and city.owner_id == 0:
-		var t: Dictionary = data.unit_type("settler")
-		var why_train := state.can_train(city, "settler")
-		actions.append({"id": "train:settler", "label": "Train %s\n%s" % [data.unit_name("settler"), _cost_text(t.get("train_cost", {}), float(t.get("train_population", 0.0)))], "enabled": why_train == ""})
-		if why_train != "" and why_train != "Move the unit out of the city first":
-			notes.append("Train: " + why_train)
-		for imp_id in data.improvements:
-			var imp: Dictionary = data.improvement(imp_id)
-			var ok := state.can_afford_improvement(city, imp_id) == "" and not state.improvement_sites(city, imp_id).is_empty()
-			actions.append({"id": "build:" + imp_id, "label": "%s\n%s" % [str(imp.get("short_name", imp.get("name", imp_id))), _cost_text(imp.get("cost", {}), 0.0)], "enabled": ok})
-		if city.built_this_round:
-			notes.append("Already built this round")
+		if city.training != "":
+			notes.append("%s: training %s, %d round%s left" % [city.city_name, data.unit_name(city.training), city.training_rounds_left, "" if city.training_rounds_left == 1 else "s"])
+		for type_id in ["settler", "engineer"]:
+			var t: Dictionary = data.unit_type(type_id)
+			var why := state.can_train(city, type_id)
+			actions.append({"id": "train:" + type_id, "label": "Train %s" % data.unit_name(type_id),
+				"detail": _cost_text(t.get("train_cost", {}), float(t.get("train_population", 0.0)), state.train_rounds(type_id)),
+				"enabled": why == "", "why": why})
+	_actions = actions
 	hud.show_actions("\n".join(notes), actions)
 
 
-func _cost_text(cost: Dictionary, people: float) -> String:
+func _cost_text(cost: Dictionary, people: float, rounds: int) -> String:
 	var parts: PackedStringArray = []
 	for k in ["food", "wood", "stone", "gold"]:
 		if cost.has(k):
 			parts.append("%d %s" % [roundi(float(cost[k])), k])
 	if people > 0.0:
-		parts.append("%d pop" % roundi(people))
+		parts.append("%d population" % roundi(people))
+	parts.append("%d round%s" % [rounds, "" if rounds == 1 else "s"])
 	return " · ".join(parts)
 
 
@@ -179,42 +290,29 @@ func _on_action(action_id: String) -> void:
 	if not map_view.has_selection:
 		return
 	var c: Vector2i = map_view.selected
+	var unit = state.get_unit(selected_unit_id)
 	if action_id == "found":
-		var unit = state.get_unit(selected_unit_id)
 		if unit == null:
 			return
 		var city = state.found_city_with(unit)
 		if city != null:
 			hud.show_message("%s founded" % city.city_name)
+	elif action_id == "stop":
+		if unit != null:
+			state.stop_building(unit)
+			hud.show_message("Work stopped")
 	elif action_id.begins_with("train:"):
 		var city = state.city_at(c)
-		if city != null and state.train_unit(city, action_id.trim_prefix("train:")) != null:
-			hud.show_message("%s trained in %s" % [data.unit_name(action_id.trim_prefix("train:")), city.city_name])
+		var type_id := action_id.trim_prefix("train:")
+		if city != null and state.start_training(city, type_id):
+			hud.show_message("%s will be ready in %s in %d rounds" % [data.unit_name(type_id), city.city_name, state.train_rounds(type_id)])
 	elif action_id.begins_with("build:"):
-		var city = state.city_at(c)
-		if city == null:
-			return
 		var imp_id := action_id.trim_prefix("build:")
-		var sites: Array[Vector2i] = state.improvement_sites(city, imp_id)
-		if sites.is_empty():
-			hud.show_message("Nowhere to build a %s" % data.improvement_name(imp_id).to_lower())
-			return
-		build_improvement_id = imp_id
-		build_city_id = city.id
-		map_view.set_highlights(sites, BUILD_COLOR)
-		hud.hide_actions()
-		hud.show_message("Tap a green tile to build the %s" % data.improvement_name(imp_id).to_lower())
-		return
+		if unit != null and state.start_building(unit, imp_id):
+			hud.show_message("%s finished in %d rounds" % [data.improvement_name(imp_id), state.build_rounds(imp_id)])
 	_refresh_round()
 	map_view.queue_redraw()
 	_show_selection(c)
-
-
-func _cancel_build() -> void:
-	build_improvement_id = ""
-	build_city_id = -1
-	if map_view != null:
-		map_view.clear_highlights()
 
 
 func _selected_city():
@@ -226,13 +324,13 @@ func _selected_city():
 func _on_pace_selected(pace_id: String) -> void:
 	var city = _selected_city()
 	if city != null and state.set_city_pace(city, pace_id):
-		_on_tile_selected(city.coord)
+		_show_selection(city.coord)
 
 
 func _on_rations_selected(rations_id: String) -> void:
 	var city = _selected_city()
 	if city != null and state.set_city_rations(city, rations_id):
-		_on_tile_selected(city.coord)
+		_show_selection(city.coord)
 
 
 func _on_ravage() -> void:
@@ -240,7 +338,7 @@ func _on_ravage() -> void:
 		return
 	state.map.get_tile(map_view.selected).ravaged_seasons = 2
 	map_view.queue_redraw()
-	_on_tile_selected(map_view.selected)
+	_show_selection(map_view.selected)
 
 
 func _refresh_round() -> void:
@@ -275,7 +373,10 @@ func _describe_tile(c: Vector2i) -> String:
 		lines.append(data.improvement_name(tile.improvement))
 	var unit = state.unit_at(c)
 	if unit != null:
-		lines.append("%s  ·  moves %.1f / %.0f" % [data.unit_name(unit.type_id), unit.moves_left, state.unit_max_moves(unit)])
+		if unit.job != "":
+			lines.append("%s  ·  building a %s (%d left)" % [data.unit_name(unit.type_id), data.improvement_name(unit.job).to_lower(), unit.job_rounds_left])
+		else:
+			lines.append("%s  ·  moves %.1f / %.0f" % [data.unit_name(unit.type_id), unit.moves_left, state.unit_max_moves(unit)])
 	if tile.savage_spawn:
 		lines.append("Savage lair")
 	if tile.is_ravaged():

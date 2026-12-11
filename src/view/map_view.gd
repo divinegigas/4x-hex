@@ -32,9 +32,12 @@ var geometry: IsoMapGeometry
 var state: GameState
 var selected: Vector2i
 var has_selection := false
-## Tiles outlined in a highlight colour (unit reach, build sites).
-var _highlights: Array[Vector2i] = []
-var _highlight_color := Color.WHITE
+## Groups of tiles outlined in a highlight colour (unit reach, build sites):
+## an Array of [Array[Vector2i], Color].
+var _highlight_groups: Array = []
+## The tile under the mouse pointer (PC), outlined thinly.
+var hovered: Vector2i
+var has_hover := false
 var _shade_left := 0.25
 var _shade_right := 0.45
 
@@ -99,18 +102,49 @@ func set_selected(c: Vector2i) -> void:
 	queue_redraw()
 
 
+## The tile drawn under a world position, or null.
+func tile_at_world(world_pos: Vector2) -> Variant:
+	if state == null:
+		return null
+	return geometry.pick(to_local(world_pos))
+
+
+func clear_selection() -> void:
+	has_selection = false
+	queue_redraw()
+
+
+## Replace all highlights with one group.
 func set_highlights(coords: Array, color: Color) -> void:
-	_highlights.clear()
-	for c in coords:
-		_highlights.append(c)
-	_highlight_color = color
+	_highlight_groups.clear()
+	add_highlights(coords, color)
+
+
+## Add a group of highlighted tiles on top of the existing ones.
+func add_highlights(coords: Array, color: Color) -> void:
+	if coords.is_empty():
+		return
+	_highlight_groups.append([coords.duplicate(), color])
 	queue_redraw()
 
 
 func clear_highlights() -> void:
-	if _highlights.is_empty():
+	if _highlight_groups.is_empty():
 		return
-	_highlights.clear()
+	_highlight_groups.clear()
+	queue_redraw()
+
+
+func set_hover(c: Variant) -> void:
+	if c == null:
+		if has_hover:
+			has_hover = false
+			queue_redraw()
+		return
+	if has_hover and hovered == c:
+		return
+	hovered = c
+	has_hover = true
 	queue_redraw()
 
 
@@ -158,21 +192,36 @@ func _draw() -> void:
 	for city in state.cities:
 		_draw_city(geometry.centers[city.coord], _faction_color(city.owner_id))
 
-	for c in _highlights:
-		if not geometry.tops.has(c):
-			continue
-		var hc: Vector2 = geometry.centers[c]
-		var ring := PackedVector2Array()
-		for p in geometry.tops[c]:
-			ring.append(hc + (p - hc) * 0.78)
-		ring.append(ring[0])
-		draw_polyline(ring, _highlight_color, 3.0)
+	var inset := 0.78
+	for group in _highlight_groups:
+		for c in group[0]:
+			if not geometry.tops.has(c):
+				continue
+			var hc: Vector2 = geometry.centers[c]
+			var ring := PackedVector2Array()
+			for p in geometry.tops[c]:
+				ring.append(hc + (p - hc) * inset)
+			ring.append(ring[0])
+			draw_polyline(ring, group[1], 3.0)
+		inset -= 0.14  # A later group sits inside an earlier one on shared tiles.
 
 	for u in state.units:
 		var at: Vector2 = geometry.centers[u.coord]
+		if u.job != "":
+			_draw_scaffold(at, u.job_rounds_left)
 		if state.city_at(u.coord) != null:
 			at += Vector2(layout.size * 0.32, layout.size * 0.18)  # beside the keep, not inside it
-		_draw_settlers(at, _faction_color(u.owner_id), u.moves_left > 0.0)
+		var banner := _faction_color(u.owner_id)
+		if bool(state.data.unit_type(u.type_id).get("builds", false)):
+			_draw_engineers(at, banner, u.moves_left > 0.0)
+		else:
+			_draw_settlers(at, banner, u.moves_left > 0.0)
+
+	if has_hover and geometry.tops.has(hovered) and not (has_selection and hovered == selected):
+		var hv: PackedVector2Array = geometry.tops[hovered]
+		var hline := hv.duplicate()
+		hline.append(hv[0])
+		draw_polyline(hline, Color(1, 1, 1, 0.55), 2.0)
 
 	# Drawn last so the selection stays visible even behind tall terrain.
 	if has_selection:
@@ -292,3 +341,39 @@ func _draw_settlers(center: Vector2, banner: Color, can_move: bool) -> void:
 	draw_colored_polygon(PackedVector2Array([
 		pole + Vector2(0, -s * 0.28), pole + Vector2(s * 0.22, -s * 0.22), pole + Vector2(0, -s * 0.16),
 	]), banner)
+
+
+## Placeholder engineers: a pick and a shovel crossed over a toolbox, with a
+## pennant in the owner's colour. Dimmed once it has no movement left this round.
+func _draw_engineers(center: Vector2, banner: Color, can_move: bool) -> void:
+	var s := layout.size
+	var tint := Color.WHITE if can_move else Color(0.6, 0.6, 0.6)
+	var base := center + Vector2(0, s * 0.05)
+	draw_rect(Rect2(base.x - s * 0.22, base.y - s * 0.16, s * 0.44, s * 0.16), WAGON_WOOD * tint)
+	draw_rect(Rect2(base.x - s * 0.22, base.y - s * 0.16, s * 0.44, s * 0.04), TIMBER_COLOR.lightened(0.2) * tint)
+	draw_line(base + Vector2(-s * 0.24, -s * 0.5), base + Vector2(s * 0.12, -s * 0.12), WAGON_COVER * tint, 3.0)
+	draw_line(base + Vector2(s * 0.24, -s * 0.5), base + Vector2(-s * 0.12, -s * 0.12), WAGON_COVER * tint, 3.0)
+	draw_line(base + Vector2(-s * 0.34, -s * 0.44), base + Vector2(-s * 0.14, -s * 0.56), STONE_COLOR.lightened(0.5) * tint, 4.0)
+	draw_colored_polygon(PackedVector2Array([
+		base + Vector2(s * 0.2, -s * 0.48), base + Vector2(s * 0.3, -s * 0.56), base + Vector2(s * 0.32, -s * 0.46),
+	]), STONE_COLOR.lightened(0.5) * tint)
+	var pole := base + Vector2(-s * 0.22, -s * 0.16)
+	draw_line(pole, pole + Vector2(0, -s * 0.5), ROOF_COLOR, 2.0)
+	draw_colored_polygon(PackedVector2Array([
+		pole + Vector2(0, -s * 0.5), pole + Vector2(-s * 0.2, -s * 0.44), pole + Vector2(0, -s * 0.38),
+	]), banner)
+
+
+## Work in progress: a timber frame on the tile and the rounds left.
+func _draw_scaffold(center: Vector2, rounds_left: int) -> void:
+	var s := layout.size
+	for x in [-0.42, 0.42]:
+		draw_line(center + Vector2(s * x, s * 0.1), center + Vector2(s * x, -s * 0.55), TIMBER_COLOR, 3.0)
+	draw_line(center + Vector2(-s * 0.46, -s * 0.5), center + Vector2(s * 0.46, -s * 0.5), TIMBER_COLOR, 3.0)
+	draw_line(center + Vector2(-s * 0.42, s * 0.05), center + Vector2(s * 0.42, -s * 0.5), TIMBER_COLOR.darkened(0.3), 2.0)
+	var font := ThemeDB.fallback_font
+	var label := str(rounds_left)
+	var fs := int(s * 0.42)
+	var pos := center + Vector2(s * 0.5, -s * 0.5)
+	draw_circle(pos + Vector2(fs * 0.3, -fs * 0.35), fs * 0.62, Color(0.07, 0.06, 0.08, 0.9))
+	draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, LANTERN_COLOR)

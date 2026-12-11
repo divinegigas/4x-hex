@@ -1,5 +1,5 @@
 extends "res://tests/test_case.gd"
-## Settlers: training, movement and founding cities (build step 4).
+## Settlers and engineers: training, movement and founding cities (build step 4).
 
 const Hex = preload("res://src/sim/hex.gd")
 const GameData = preload("res://src/sim/game_data.gd")
@@ -33,6 +33,7 @@ func test_unit_data_loads() -> void:
 	var data := GameData.new()
 	check(data.errors.is_empty(), ", ".join(data.errors))
 	check(data.unit_type("settler").has("founds_city"), "settlers found cities")
+	check(bool(data.unit_type("engineer").get("builds", false)), "engineers build")
 
 
 func test_training_settlers_costs_food_gold_and_people() -> void:
@@ -40,23 +41,52 @@ func test_training_settlers_costs_food_gold_and_people() -> void:
 	var city := state.cities[0]
 	var t := _settler_type(state)
 	var gold_before := float(state.get_faction(0).treasury["gold"])
-	var u := state.train_unit(city, "settler")
-	check(u != null, "settlers trained")
-	check_eq(u.coord, city.coord)
-	check_eq(u.moves_left, float(t["moves"]))
+	check(state.start_training(city, "settler"), "training started")
 	check_eq(city.food, 40.0 - float(t["train_cost"]["food"]))
 	check_eq(state.get_faction(0).treasury["gold"], gold_before - float(t["train_cost"]["gold"]))
 	check_eq(city.population, 6.0 - float(t["train_population"]))
+	check_eq(state.units.size(), 0)
 
 
-func test_one_unit_per_city_per_round() -> void:
+func test_training_takes_rounds() -> void:
 	var state := _state()
 	var city := state.cities[0]
-	var u := state.train_unit(city, "settler")
-	state.move_unit(u, Vector2i(1, 0))
-	check(state.can_train(city, "settler") != "", "second unit refused this round")
+	var rounds := int(_settler_type(state)["train_rounds"])
+	check(rounds >= 2, "settlers take more than one round")
+	state.start_training(city, "settler")
+	for i in rounds - 1:
+		state.end_round()
+		check_eq(state.units.size(), 0, "not ready after %d round(s)" % (i + 1))
 	state.end_round()
-	check_eq(state.can_train(city, "settler"), "")
+	check_eq(state.units.size(), 1)
+	var u := state.units[0]
+	check_eq(u.type_id, "settler")
+	check_eq(u.coord, city.coord)
+	check_eq(u.moves_left, float(_settler_type(state)["moves"]))
+	check_eq(city.training, "")
+
+
+func test_one_unit_at_a_time() -> void:
+	var state := _state()
+	var city := state.cities[0]
+	check(state.start_training(city, "settler"), "first")
+	check(state.can_train(city, "engineer").begins_with("Already training"), "second refused while busy")
+	check(not state.start_training(city, "engineer"), "nothing started")
+	for _i in state.train_rounds("settler"):
+		state.end_round()
+	check_eq(state.can_train(city, "engineer"), "")
+
+
+func test_trained_unit_appears_next_to_a_busy_city() -> void:
+	var state := _state()
+	var city := state.cities[0]
+	state.spawn_unit(0, "settler", city.coord)
+	check(state.start_training(city, "engineer"), "training with a unit in the city")
+	for _i in state.train_rounds("engineer"):
+		state.end_round()
+	var fresh := state.units[1]
+	check_eq(fresh.type_id, "engineer")
+	check_eq(Hex.distance(fresh.coord, city.coord), 1)
 
 
 func test_training_needs_resources_and_people() -> void:
@@ -67,15 +97,9 @@ func test_training_needs_resources_and_people() -> void:
 	city.food = 40.0
 	city.population = 3.0
 	check(state.can_train(city, "settler").begins_with("Needs population"), "small city refused")
-	check(state.train_unit(city, "settler") == null, "nothing trained")
+	check(not state.start_training(city, "settler"), "nothing trained")
 	check_eq(city.food, 40.0)
-
-
-func test_city_tile_must_be_free_to_train() -> void:
-	var state := _state()
-	var city := state.cities[0]
-	state.spawn_unit(0, "settler", city.coord)
-	check_eq(state.can_train(city, "settler"), "Move the unit out of the city first")
+	check_eq(state.can_train(city, "engineer"), "")
 
 
 func test_movement_budget_follows_season() -> void:
@@ -169,6 +193,13 @@ func test_game_starts_with_settlers_at_the_capital() -> void:
 	var data := GameData.new()
 	var state := GameSetup.start(data, MapGenerator.generate(data, 2024))
 	var start: Dictionary = data.race("humans").get("starting_units", {})
-	check_eq(state.units.size(), int(start.get("settler", 0)))
-	check_eq(state.units[0].coord, state.cities[0].coord)
-	check_eq(state.units[0].type_id, "settler")
+	var total := 0
+	for k in start:
+		total += int(start[k])
+	check_eq(state.units.size(), total)
+	var types := {}
+	for u in state.units:
+		types[u.type_id] = true
+		check(Hex.distance(u.coord, state.cities[0].coord) <= 2, "%s starts near the capital" % u.type_id)
+	check(types.has("settler"), "starts with settlers")
+	check(types.has("engineer"), "starts with engineers")

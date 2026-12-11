@@ -23,6 +23,10 @@ var rng := RandomNumberGenerator.new()
 var cities: Array[City] = []
 var units: Array[Unit] = []
 var _next_unit_id: int = 0
+## What finished in the last end_round, for the HUD: dictionaries
+## {"kind": "trained", "unit_id", "city_id"} and
+## {"kind": "built", "improvement", "coord", "city_id"}.
+var last_round_events: Array = []
 
 
 func _init(game_data: GameData, hex_map: HexMap) -> void:
@@ -107,7 +111,7 @@ func project_city(city: City) -> Dictionary:
 	return Economy.project(data, map, city, season())
 
 
-# --- Units and movement (build step 4: Settlers; step 5 adds the rest) ---
+# --- Units and movement (build step 4: Settlers and Engineers; step 5 adds the rest) ---
 
 func get_unit(id: int) -> Unit:
 	for u in units:
@@ -158,6 +162,8 @@ func move_cost(c: Vector2i) -> float:
 ## season-adjusted move cost, and the unit ends on zero if that is more than it has.
 ## Tiles with another unit on them are blocked (one unit per tile for now).
 func reachable(u: Unit) -> Dictionary:
+	if u.job != "":
+		return {}
 	var best := {u.coord: u.moves_left}
 	var open: Array[Vector2i] = [u.coord]
 	while not open.is_empty():
@@ -194,35 +200,69 @@ func move_unit(u: Unit, dest: Vector2i) -> bool:
 	return true
 
 
-# --- Training (doc section 6: one unit per city per round) ---
+# --- Training (doc section 6: one unit at a time per city, over several rounds) ---
 
-## "" when the city can train this unit type now, otherwise the reason it can't.
+## "" when the city can start training this unit type now, otherwise the reason it can't.
 func can_train(city: City, type_id: String) -> String:
 	var t: Dictionary = data.unit_type(type_id)
 	if t.is_empty():
 		return "Unknown unit"
-	if city.trained_this_round:
-		return "Already trained a unit this round"
-	if unit_at(city.coord) != null:
-		return "Move the unit out of the city first"
+	if city.training != "":
+		return "Already training %s (%d round%s left)" % [data.unit_name(city.training), city.training_rounds_left, "" if city.training_rounds_left == 1 else "s"]
 	var pop_cost := float(t.get("train_population", 0.0))
 	var keep := float(t.get("min_city_population_after_training", 1.0))
 	if city.population - pop_cost < keep:
 		return "Needs population %.0f (has %.1f)" % [pop_cost + keep, city.population]
-	var missing := _missing_cost(city, t.get("train_cost", {}))
-	if missing != "":
-		return missing
-	return ""
+	return _missing_cost(city, t.get("train_cost", {}))
 
 
-func train_unit(city: City, type_id: String) -> Unit:
+## Start training: the cost and the people leave the city now, the unit
+## appears when train_rounds have passed. Returns false if it can't start.
+func start_training(city: City, type_id: String) -> bool:
 	if can_train(city, type_id) != "":
-		return null
+		return false
 	var t: Dictionary = data.unit_type(type_id)
 	_pay(city, t.get("train_cost", {}))
 	city.population -= float(t.get("train_population", 0.0))
-	city.trained_this_round = true
-	return spawn_unit(city.owner_id, type_id, city.coord)
+	city.training = type_id
+	city.training_rounds_left = maxi(1, int(t.get("train_rounds", 1)))
+	return true
+
+
+## Rounds a unit type takes to train.
+func train_rounds(type_id: String) -> int:
+	return maxi(1, int(data.unit_type(type_id).get("train_rounds", 1)))
+
+
+## The city tile if it is free, otherwise the nearest free walkable tile.
+func free_tile_near(at: Vector2i) -> Variant:
+	for radius in range(0, 4):
+		var ring: Array[Vector2i] = [at]
+		if radius > 0:
+			ring = Hex.ring(at, radius)
+		for c in ring:
+			if map.get_tile(c) != null and is_walkable(c) and unit_at(c) == null:
+				return c
+	return null
+
+
+## End of round: training counts down, finished units appear.
+func _advance_training() -> Array[Unit]:
+	var done: Array[Unit] = []
+	for city in cities:
+		if city.training == "":
+			continue
+		city.training_rounds_left = maxi(0, city.training_rounds_left - 1)
+		if city.training_rounds_left > 0:
+			continue
+		var spot = free_tile_near(city.coord)
+		if spot == null:
+			continue  # Waits until a tile frees up.
+		var fresh := spawn_unit(city.owner_id, city.training, spot)
+		done.append(fresh)
+		last_round_events.append({"kind": "trained", "unit_id": fresh.id, "city_id": city.id})
+		city.training = ""
+	return done
 
 
 # --- Founding cities (Settlers) ---
@@ -270,22 +310,13 @@ func next_city_name(owner_id: int) -> String:
 	return "City %d" % (cities.size() + 1)
 
 
-# --- City expansion (doc section 6: one improvement per city per round) ---
+# --- City expansion (doc section 6: engineers build over several rounds) ---
 
-## "" when the city could build this improvement somewhere this round
-## (ignoring placement), otherwise the reason it can't.
-func can_afford_improvement(city: City, improvement_id: String) -> String:
+## "" when the improvement can go on tile `at` for this city, otherwise the reason it can't.
+func can_place_improvement(city: City, improvement_id: String, at: Vector2i) -> String:
 	var imp: Dictionary = data.improvement(improvement_id)
 	if imp.is_empty():
 		return "Unknown improvement"
-	if city.built_this_round:
-		return "Already built this round"
-	return _missing_cost(city, imp.get("cost", {}))
-
-
-## "" when the improvement can go on tile `at`, otherwise the reason it can't.
-func can_place_improvement(city: City, improvement_id: String, at: Vector2i) -> String:
-	var imp: Dictionary = data.improvement(improvement_id)
 	var tile := map.get_tile(at)
 	if tile == null:
 		return "Off the map"
@@ -305,28 +336,92 @@ func can_place_improvement(city: City, improvement_id: String, at: Vector2i) -> 
 	return "Must adjoin %s or its development" % city.city_name
 
 
-## Tiles where the city could put this improvement now, sorted by coordinate.
-func improvement_sites(city: City, improvement_id: String) -> Array[Vector2i]:
-	var out: Array[Vector2i] = []
-	if can_afford_improvement(city, improvement_id) != "":
-		return out
-	for c in map.tiles:
-		if can_place_improvement(city, improvement_id, c) == "":
-			out.append(c)
-	out.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
-	return out
+## The faction's city that this tile would belong to, or null. The tile's own
+## city comes first, then the nearest city it adjoins the development of.
+func improvement_city(owner_id: int, improvement_id: String, at: Vector2i) -> City:
+	var best: City = null
+	for city in cities:
+		if city.owner_id != owner_id or can_place_improvement(city, improvement_id, at) != "":
+			continue
+		var tile := map.get_tile(at)
+		if tile.city_id == city.id:
+			return city
+		if best == null or Hex.distance(city.coord, at) < Hex.distance(best.coord, at):
+			best = city
+	return best
 
 
-func build_improvement(city: City, improvement_id: String, at: Vector2i) -> bool:
-	if can_afford_improvement(city, improvement_id) != "" or can_place_improvement(city, improvement_id, at) != "":
+## Rounds an improvement takes to build.
+func build_rounds(improvement_id: String) -> int:
+	return maxi(1, int(data.improvement(improvement_id).get("build_rounds", 1)))
+
+
+## "" when this unit can start building the improvement where it stands,
+## otherwise the reason it can't.
+func can_build(u: Unit, improvement_id: String) -> String:
+	if not bool(data.unit_type(u.type_id).get("builds", false)):
+		return "%s cannot build" % data.unit_name(u.type_id)
+	if u.job != "":
+		return "Already building a %s" % data.improvement_name(u.job).to_lower()
+	var city := improvement_city(u.owner_id, improvement_id, u.coord)
+	if city == null:
+		var reason := "No city of yours can use this tile"
+		var nearest: City = null
+		for c in cities:
+			if c.owner_id == u.owner_id and (nearest == null or Hex.distance(c.coord, u.coord) < Hex.distance(nearest.coord, u.coord)):
+				nearest = c
+		if nearest != null:
+			reason = can_place_improvement(nearest, improvement_id, u.coord)
+		return reason
+	return _missing_cost(city, data.improvement(improvement_id).get("cost", {}))
+
+
+## Start building: pays now, finishes after build_rounds. The engineer is
+## busy and can't move until then.
+func start_building(u: Unit, improvement_id: String) -> bool:
+	if can_build(u, improvement_id) != "":
 		return false
+	var city := improvement_city(u.owner_id, improvement_id, u.coord)
 	_pay(city, data.improvement(improvement_id).get("cost", {}))
+	u.job = improvement_id
+	u.job_city_id = city.id
+	u.job_rounds_left = build_rounds(improvement_id)
+	u.moves_left = 0.0
+	return true
+
+
+## Stop work: the engineer is free again; the work and its cost are lost.
+func stop_building(u: Unit) -> void:
+	u.job = ""
+	u.job_city_id = -1
+	u.job_rounds_left = 0
+
+
+## Put a finished improvement on the map and claim the tile for the city.
+## No checks or costs: start_building does those.
+func place_improvement(city: City, improvement_id: String, at: Vector2i) -> void:
 	var tile := map.get_tile(at)
 	tile.improvement = improvement_id
 	tile.owner_id = city.owner_id
 	tile.city_id = city.id
-	city.built_this_round = true
-	return true
+
+
+## End of round: work counts down, finished improvements appear.
+func _advance_building() -> Array[Vector2i]:
+	var done: Array[Vector2i] = []
+	for u in units:
+		if u.job == "":
+			continue
+		u.job_rounds_left = maxi(0, u.job_rounds_left - 1)
+		if u.job_rounds_left > 0:
+			continue
+		var city := get_city(u.job_city_id)
+		if city != null and map.get_tile(u.coord).improvement == "":
+			place_improvement(city, u.job, u.coord)
+			done.append(u.coord)
+			last_round_events.append({"kind": "built", "improvement": u.job, "coord": u.coord, "city_id": city.id})
+		stop_building(u)
+	return done
 
 
 ## "" when city food + faction treasury cover `cost`, else what is missing.
@@ -365,20 +460,20 @@ func end_round() -> void:
 
 
 func _resolve_end_of_round() -> void:
+	last_round_events.clear()
 	# Food production and consumption use the season of the round just played.
 	# Stamina, morale and rebellion rolls resolve here too (doc section 8).
 	for city in cities:
 		var report := project_city(city)
 		var rebelled := rng.randf() < float(report["rebellion_chance"])
 		Economy.apply(data, report, city, get_faction(city.owner_id), rebelled)
+	_advance_building()
+	_advance_training()
 	# Build steps 5-6: army condition, supply connectivity, army starvation.
 
 
 func _begin_round() -> void:
 	map.on_season_flip()
 	for u in units:
-		u.moves_left = unit_max_moves(u)
-	for city in cities:
-		city.trained_this_round = false
-		city.built_this_round = false
+		u.moves_left = 0.0 if u.job != "" else unit_max_moves(u)
 	season_changed.emit(season())

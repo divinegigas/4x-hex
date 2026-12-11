@@ -1,14 +1,13 @@
 {
-  "_notes": "City expansion (design doc section 6). Each improvement sits on one tile that adjoins the city centre or a tile its city has already developed, and building it claims that tile for the city. A city may build one improvement per round, paid from the faction treasury. short_name (optional): button label. terrains: where it can go. yields: added to the tile's terrain yields before seasonal multipliers, so farm food swings with the seasons. upkeep: paid every round after pace and morale, from the city (food) and the treasury (wood, stone, gold). stamina / morale: per-round change for the owning city. built_by is 'city' for now; whether civilian engineers are required is an open question in the doc (section 16) and engineers arrive in build step 5. Military camps arrive with military units in step 5. Every number here is a placeholder to tune.",
-  "built_by": "city",
+  "_notes": "City expansion (design doc section 6). Engineers build improvements: the engineer stands on the tile, the cost is paid from the treasury (food from the city) when work starts, and the improvement is finished after build_rounds rounds. The engineer cannot move while it works; stopping loses the work and the cost. Each improvement sits on one tile that adjoins one of the faction's city centres or a tile that city has already developed, and finishing it claims the tile for that city. short_name (optional): button label. terrains: where it can go (no farms on water, rivers included). yields: added to the tile's terrain yields before seasonal multipliers, so farm food swings with the seasons. upkeep: paid every round after pace and morale, from the city (food) and the treasury (wood, stone, gold). stamina / morale: per-round change for the owning city. Military camps arrive with combat engineers in step 5. Every number here is a placeholder to tune.",
+  "built_by": "engineer",
   "improvements": {
     "farm": {
       "name": "Farm",
       "kind": "farm",
       "terrains": [
         "grassland",
-        "plains",
-        "river"
+        "plains"
       ],
       "cost": {
         "wood": 10,
@@ -16,7 +15,8 @@
       },
       "yields": {
         "food": 2
-      }
+      },
+      "build_rounds": 2
     },
     "mine": {
       "name": "Mine",
@@ -32,7 +32,8 @@
       "yields": {
         "stone": 2,
         "gold": 1
-      }
+      },
+      "build_rounds": 3
     },
     "entertainment": {
       "name": "Entertainment district",
@@ -55,7 +56,8 @@
       },
       "stamina": 5,
       "morale": 5,
-      "short_name": "Entertainment"
+      "short_name": "Entertainment",
+      "build_rounds": 4
     }
   }
 }

@@ -22,7 +22,8 @@
         "Ravenholt"
       ],
       "starting_units": {
-        "settler": 1
+        "settler": 1,
+        "engineer": 1
       }
     }
   }
