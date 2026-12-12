@@ -5,6 +5,8 @@
 > 2026-12-11: this copy adds Arlo's decisions from Dec 10 and 11: seasons last three monthly rounds, with a small chance of an early or late winter; cities are founded by Settlers; Engineers build farms, mines and districts; building and training take rounds; no farms on water; PC first, Android port after.
 >
 > 2026-12-11 (evening): adds Arlo's city borders and city screen: cities control land 2 tiles out, borders grow with population at high morale or can be bought with gold, and the city screen has Production, Population, Agriculture and Economics tabs. The live doc does not have any of these Dec 10-11 changes yet.
+>
+> 2026-12-12: adds Arlo's next batch: citizens (one worked tile per person, a Citizens tab), a city production stat that sets how fast units and improvements are made, engineers clearing forests, lumber camps, market and manufacturing districts, a map about 5 times bigger and blue borders. The live doc does not have these yet either.
 
 2026-11-21 · Arlo
 
@@ -63,6 +65,10 @@ The world is a hex tile map. Each tile has four seasonal states, each with its o
 - **Savage spawn tiles:** caves, swamps and similar terrain where savages appear. How many there are is set in game setup.
 - **Ravaged tiles:** pillaged or ravaged land loses yield for a period (length to be decided).
 - **Season-only features:** resources or sites that only appear in one season.
+
+**Map size (Dec 12):** about 5 times the earlier area (placeholder 90 × 62 tiles). Rivers scale with the map.
+
+**Clearing land (Arlo, Dec 11):** Engineers can clear a forest. It becomes plains and gives a one-time load of wood (placeholders: 3 rounds, 5 gold, +20 wood). Clearing uses the Engineers' own labour, so it takes the same rounds whatever the city's production.
 
 **Game setup options (so far):** number of savage spawn tiles. Likely more: map size, number of players and city states, victory conditions enabled.
 
@@ -154,7 +160,11 @@ Their tier progression doubles as a reveal: other players see corpse-horrors fir
 
 A city starts on one tile and grows outward: every district, farm, mine and military camp must sit on a tile adjoining the city or its existing development.
 
-**Engineers build, and building takes rounds.** Farms, mines and districts are built by Engineers standing on the tile, not by the city. The cost is paid when work starts, the improvement is finished after a few rounds (placeholders: farm 2, mine 3, district 4), and the Engineers can't move while they work. Stopping loses the work and its cost.
+**Engineers build, and building takes rounds.** Farms, mines and districts are built by Engineers standing on the tile, not by the city. The cost is paid when work starts, and the Engineers can't move while they work. Stopping loses the work and its cost.
+
+**Production sets the speed (Arlo, Dec 11).** Every city has a production stat. Each unit and improvement needs an amount of work (placeholders: settlers 12, engineers 8, farm and lumber camp 8, mine 12, districts 16), and each round the city puts its production into it until it is done.
+- **Production** = (2 base + 0.5 per person + manufacturing districts) × pace × morale, at least 1 (placeholders). A new city of 5 people makes 4.5 a round.
+- **Engineers use the owning city's production.** An improvement gets the full production of the city it will belong to every round, so a strong city's engineers build faster. Several jobs for one city don't split the rate (simple for now; a split is an easy change later).
 
 **Training takes rounds too.** A city trains one unit at a time (placeholder), and the unit appears at the city, or the nearest free tile, when training is done.
 
@@ -168,18 +178,23 @@ A city starts on one tile and grows outward: every district, farm, mine and mili
 | District | Specialised buildings (e.g. entertainment) |
 | Farm | Food; output swings with the seasons. Not on water, rivers included |
 | Mine | Stone and other materials |
+| Lumber camp | Wood, on forest only |
+| Market district | Gold for the city (placeholder +4 gold) |
+| Manufacturing district | Raises the city's production (placeholder +4) |
 | Military camp | Unit production and support |
 
 **Example district: Entertainment.** Increases stamina and morale recovery at the cost of gold and food production.
 
 **Engineers:** civilian engineers build civilian infrastructure: farms, mines and districts (decided Dec 10). Cities can't build them on their own.
 
+Districts (entertainment, market, manufacturing) need no citizens: they give their yields to the city directly. Farms, mines and lumber camps only yield while a citizen works them.
+
 *Full district list: to be designed.*
 
 ### Control range and borders (Arlo, Dec 11)
 
 - **Control range:** a new city claims every unowned tile up to 2 tiles out from its centre (19 tiles). Settlers can't found a city on claimed land.
-- **Worked tiles (placeholder):** the city's output comes from the tiles 1 tile out plus any claimed tile with a farm, mine or district. The rest of the border is controlled land that yields nothing until Engineers develop it. Without this, a 2-tile range would roughly triple every city's output, and each new ring would add more.
+- **Worked tiles (Arlo, Dec 11):** a city works one claimed tile per whole person, plus its centre for free. The rest of the border is controlled land that yields nothing until a citizen works it. This replaced the Dec 11 placeholder (inner ring plus developed tiles), so a bigger border gives more choice, not more output.
 - **Border growth:** while the city's morale is high (placeholder: 120 or more out of 200), every 2 new people push the border out one more ring. People grown at lower morale, and people lost, don't move it.
 - **Buying land:** a city can buy its next ring with gold (placeholder: 40 gold, plus 20 for every ring already added). Buying doesn't need high morale.
 - **Limits:** growth never takes tiles that another city or faction already owns. The border stops at 5 tiles (placeholder).
@@ -190,10 +205,18 @@ Selecting your city opens a screen with tabs, so it isn't one overwhelming panel
 
 | Tab | Shows |
 |---|---|
-| Production | What's being made now (training, and Engineers' builds for this city), with what can be made listed under it; work pace |
+| Production | The production stat and what it's made of; what's being made now (training, and Engineers' builds for this city), with what can be made listed under it; work pace |
+| Citizens | How many citizens there are, which tiles they work and what each gives; the city's focus; move a citizen by clicking a tile or a button |
 | Population | Population, stamina, morale and why it moves, manpower, rebellion risk; the border, growth toward the next ring and buying land |
 | Agriculture | Food stored, grown, eaten and spoiled, farms and the season's farm output; rations |
-| Economics | Gold, wood and stone per round for now; to be built out later (taxes, trade, markets) |
+| Economics | Gold, wood and stone per round, and the city's districts with what each gives; to be built out later (taxes, trade) |
+
+### Citizens (Arlo, Dec 11)
+
+- A city can't work more tiles than it has citizens (one per whole person).
+- **Focus:** balanced, food, wood and stone, or gold. New citizens go to the best free tile for the focus, and picking a focus moves everybody to the best tiles for it.
+- **Moving citizens:** on the Citizens tab, click a tile of the city's land on the map (or its button) to put a citizen there; with nobody free, the citizen on the weakest tile moves. Click a worked tile to take its citizen off; an idle citizen goes back to work at the end of the round.
+- When the city shrinks, the citizens on its weakest tiles go home first.
 
 ## 7. Resources and economy
 
@@ -494,11 +517,14 @@ Tick these off as they are decided.
 - [ ] Do Settlers eat food while travelling, and can they starve?
 - [x] Can Settlers also build farms and mines, or only found cities? **Only found cities; Engineers build.**
 - [ ] Population shrink rate when food hits zero (suggested 10% per turn)
-- [ ] Full district list and costs
+- [ ] Full district list and costs (so far: entertainment, market, manufacturing)
+- [ ] Production numbers: base, per person, manufacturing bonus, and the work each unit and improvement needs
+- [ ] Should several Engineers jobs for one city share its production, or each get all of it (current placeholder)?
 - [ ] Starting resources and storage caps
 - [x] How far does a city's control reach? **2 tiles; grows a ring per 2 new people at high morale, or bought with gold (Arlo, Dec 11).**
 - [ ] Border numbers: what counts as high morale (placeholder 120), the gold price per ring, and the widest a border can grow (placeholder 5)
-- [ ] Which claimed tiles does a city work: the inner ring plus developed tiles (current placeholder), or a number set by population?
+- [x] Which claimed tiles does a city work? **One per citizen, the centre free, with a Citizens tab to move them (Arlo, Dec 11).**
+- [ ] With normal rations, morale tops out around 115, under the 120 border-growth line, so borders only grow on their own with extra rations or an entertainment district. Lower the line, or keep it?
 
 **Stamina and morale**
 

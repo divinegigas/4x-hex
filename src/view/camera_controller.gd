@@ -12,7 +12,7 @@ signal clicked(screen_pos: Vector2)
 signal right_clicked(screen_pos: Vector2)
 signal hovered(screen_pos: Vector2)
 
-@export var min_zoom := 0.25
+@export var min_zoom := 0.12
 @export var max_zoom := 2.5
 ## A touch that moves further than this (in screen pixels) is a drag, not a tap.
 @export var tap_slop := 14.0
