@@ -112,13 +112,15 @@ func test_movement_budget_follows_season() -> void:
 		check(Hex.distance(c, Vector2i.ZERO) <= moves, "spring reach %s" % c)
 	check(spring.has(Vector2i(moves, 0)), "spring reaches %d tiles" % moves)
 	# Summer halves move costs: twice as far.
-	state.end_round()
+	state.data.winter_shift = {}
+	for i in state.data.rounds_per_season:
+		state.end_round()
 	u.moves_left = state.unit_max_moves(u)
 	check_eq(state.season(), "summer")
 	check(state.reachable(u).has(Vector2i(moves * 2, 0)), "summer doubles reach")
 	# Winter doubles them, but a unit with points left can always take one step.
-	state.end_round()
-	state.end_round()
+	for i in state.data.rounds_per_season * 2:
+		state.end_round()
 	check_eq(state.season(), "winter")
 	var winter := state.reachable(u)
 	check(winter.has(Vector2i(1, 0)), "winter still allows one step")

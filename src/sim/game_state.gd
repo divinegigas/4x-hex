@@ -15,7 +15,8 @@ const Unit = preload("res://src/sim/unit.gd")
 
 var data: GameData
 var map: HexMap
-## 1-based. Every round is one season.
+## 1-based. Every round is one month; a season is data.rounds_per_season
+## months, so a year is 12 rounds.
 var round_number: int = 1
 var factions: Array[Faction] = []
 ## Seeded from the map, so the same seed replays the same rebellions.
@@ -26,7 +27,12 @@ var _next_unit_id: int = 0
 ## What finished in the last end_round, for the HUD: dictionaries
 ## {"kind": "trained", "unit_id", "city_id"} and
 ## {"kind": "built", "improvement", "coord", "city_id"}.
+## Also {"kind": "season", "season", "shift"} when the season changes or a
+## shifted winter starts early or lingers ("shift" is "", "early" or "late").
 var last_round_events: Array = []
+## Year -> {"early": bool, "late": bool}; rolled from the map seed, so the
+## same map always has the same long winters.
+var _winter_rolls: Dictionary = {}
 
 
 func _init(game_data: GameData, hex_map: HexMap) -> void:
@@ -35,17 +41,85 @@ func _init(game_data: GameData, hex_map: HexMap) -> void:
 	rng.seed = hex_map.map_seed * 31 + 7
 
 
-func season_index() -> int:
-	return (round_number - 1) % data.season_order.size()
+func rounds_per_year() -> int:
+	return data.rounds_per_year()
 
 
+## 0-based month of the year (0 is the first month of spring).
+func month() -> int:
+	return (round_number - 1) % rounds_per_year()
+
+
+## Season of the current round, after any early or late winter.
 func season() -> String:
-	return data.season_order[season_index()]
+	return season_at(round_number)
 
 
 func year() -> int:
 	@warning_ignore("integer_division")
-	return (round_number - 1) / data.season_order.size() + 1
+	return (round_number - 1) / rounds_per_year() + 1
+
+
+## Season of round `r` by the calendar alone, ignoring winter shifts.
+func calendar_season_at(r: int) -> String:
+	@warning_ignore("integer_division")
+	var idx := ((r - 1) % rounds_per_year()) / data.rounds_per_season
+	return data.season_order[idx]
+
+
+## Season of round `r`, including an early or lingering winter.
+func season_at(r: int) -> String:
+	var shift := season_shift_at(r)
+	if shift != "":
+		return str(data.winter_shift["season"])
+	return calendar_season_at(r)
+
+
+## "early" when round `r` is the month before winter and winter came early
+## that year, "late" when it is the month after winter and winter stayed on,
+## otherwise "".
+func season_shift_at(r: int) -> String:
+	if data.winter_shift.is_empty() or r < 1:
+		return ""
+	var w_idx := data.season_order.find(str(data.winter_shift["season"]))
+	if w_idx < 0:
+		return ""
+	var per_year := rounds_per_year()
+	@warning_ignore("integer_division")
+	var y0 := (r - 1) / per_year + 1
+	for y in [y0 - 1, y0, y0 + 1]:
+		if y < 1:
+			continue
+		var first: int = (y - 1) * per_year + w_idx * data.rounds_per_season + 1
+		var last: int = first + data.rounds_per_season - 1
+		var roll := winter_roll(y)
+		if r == first - 1 and roll["early"]:
+			return "early"
+		if r == last + 1 and roll["late"]:
+			return "late"
+	return ""
+
+
+## Whether year `y`'s winter starts early and whether it stays late.
+## Each year rolls its own generator, so the answer never depends on what
+## else happened in the game.
+func winter_roll(y: int) -> Dictionary:
+	if not _winter_rolls.has(y):
+		var r := RandomNumberGenerator.new()
+		r.seed = hash([map.map_seed, y, "winter_shift"])
+		var early := r.randf() < float(data.winter_shift.get("early_chance", 0.0))
+		var late := r.randf() < float(data.winter_shift.get("late_chance", 0.0))
+		_winter_rolls[y] = {"early": early, "late": late}
+	return _winter_rolls[y]
+
+
+## Rounds the current season has lasted so far, counting this one (1-based).
+func month_of_season() -> int:
+	var s := season()
+	var n := 1
+	while round_number - n >= 1 and season_at(round_number - n) == s:
+		n += 1
+	return n
 
 
 func add_faction(display_name: String, race_id: String, color_html: String, is_player: bool) -> Faction:
@@ -451,7 +525,8 @@ func _pay(city: City, cost: Dictionary) -> void:
 			faction.treasury[k] = float(faction.treasury.get(k, 0.0)) - float(cost[k])
 
 
-## Round flow: end-of-round resolution, then the next round starts with a season flip.
+## Round flow: end-of-round resolution, then the next round starts (with a
+## season flip when the month moves into a new season).
 ## Faction turns (in Leader-stat order) slot in between from build step 5 onwards.
 func end_round() -> void:
 	_resolve_end_of_round()
@@ -473,7 +548,14 @@ func _resolve_end_of_round() -> void:
 
 
 func _begin_round() -> void:
-	map.on_season_flip()
+	var now := season()
+	var changed := round_number > 1 and season_at(round_number - 1) != now
+	var shift := season_shift_at(round_number)
+	if changed:
+		map.on_season_flip()
+	if changed or shift != "":
+		last_round_events.append({"kind": "season", "season": now, "shift": shift})
 	for u in units:
 		u.moves_left = 0.0 if u.job != "" else unit_max_moves(u)
-	season_changed.emit(season())
+	if changed:
+		season_changed.emit(now)

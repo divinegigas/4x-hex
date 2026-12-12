@@ -206,8 +206,18 @@ func _select_next_unit() -> void:
 
 func _on_end_round() -> void:
 	state.end_round()
+	_refresh_round()
 	var news: PackedStringArray = []
 	for e in state.last_round_events:
+		if e["kind"] == "season":
+			var name := data.season_name(str(e["season"]))
+			if e["shift"] == "early":
+				news.insert(0, "%s came a month early" % name)
+			elif e["shift"] == "late":
+				news.insert(0, "%s is lasting a month longer" % name)
+			else:
+				news.insert(0, "%s begins" % name)
+			continue
 		var city = state.get_city(int(e.get("city_id", -1)))
 		var where: String = city.city_name if city != null else ""
 		if e["kind"] == "trained":
@@ -368,8 +378,8 @@ func _refresh_round() -> void:
 	if player != null:
 		hud.show_treasury("Gold %d  ·  Wood %d  ·  Stone %d" % [
 			roundi(player.treasury["gold"]), roundi(player.treasury["wood"]), roundi(player.treasury["stone"])])
-	hud.show_round("Year %d  ·  %s  ·  Round %d" % [
-		state.year(), data.season_name(state.season()), state.round_number])
+	hud.show_round("Year %d  ·  %s, month %d  ·  Round %d" % [
+		state.year(), data.season_name(state.season()), state.month_of_season(), state.round_number])
 
 
 func _describe_tile(c: Vector2i) -> String:

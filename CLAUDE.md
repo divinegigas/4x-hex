@@ -1,7 +1,8 @@
 # Dark Fantasy Hex 4X
 
 Turn-based dark fantasy 4X for PC first (Linux), with an Android port later, built in Godot 4.3 (GDScript). Every round
-is one season on a hex map; depth comes from food, logistics, stamina and morale.
+is one month on a hex map (3 months a season, 12 a year; `seasons.json` `winter_shift` gives a
+small seeded chance of an early or late winter, see `GameState.season_at`); depth comes from food, logistics, stamina and morale.
 
 The design lives in `docs/design.md` (a snapshot of the living Claude Docs design doc;
 the live doc is the source of truth). Read the relevant section before building a system.

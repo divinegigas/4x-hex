@@ -2,13 +2,13 @@
 
 > Snapshot of the living design doc (Claude Docs). The live doc is the source of truth; refresh this copy when it changes.
 >
-> 2026-12-11: this copy adds Arlo's decisions from Dec 10: cities are founded by Settlers; Engineers build farms, mines and districts; building and training take rounds; no farms on water; PC first, Android port after. The live doc does not have these changes yet.
+> 2026-12-11: this copy adds Arlo's decisions from Dec 10 and 11: seasons last three monthly rounds, with a small chance of an early or late winter; cities are founded by Settlers; Engineers build farms, mines and districts; building and training take rounds; no farms on water; PC first, Android port after. The live doc does not have these changes yet.
 
 2026-11-21 · Arlo
 
 ## 1. Overview
 
-A turn-based, dark fantasy 4X strategy game for PC, with an Android port to follow, played on a hex map where every round is a season. The depth lives in management: food, logistics, stamina and morale decide wars more than unit variety does.
+A turn-based, dark fantasy 4X strategy game for PC, with an Android port to follow, played on a hex map where every round is a month and seasons last three months. The depth lives in management: food, logistics, stamina and morale decide wars more than unit variety does.
 
 **Platform and engine:** PC first (Linux, developed natively on Fedora), then an Android port, built in Godot. Decided Dec 10: get the PC experience right, then port.
 
@@ -24,13 +24,15 @@ A turn-based, dark fantasy 4X strategy game for PC, with an Android port to foll
 
 ## 2. Turns, rounds and seasons
 
-Every faction takes one turn per round, and each round is one season: spring, summer, fall, winter.
+Every faction takes one turn per round. Each round is one month, and each season (spring, summer, fall, winter) lasts three months, so a year is 12 rounds. (Arlo, Dec 11: replaces one round per season.)
+
+**Uneven winters:** each year there is a small chance (placeholder 2%) that winter starts a month early, taking the last month of fall, and a separate small chance (placeholder 2%) that it stays a month longer, taking the first month of spring. Both can happen in the same year, for a five-month winter. Players hear about it only when it happens.
 
 **Turn order:** set each round by the faction leader's Leader stat, highest first.
 
 **Round flow**
 
-1. Season flips: every tile swaps to its seasonal art and stats.
+1. When the month starts a new season, the season flips: every tile swaps to its seasonal art and stats.
 2. Each faction takes its turn in Leader-stat order (players, city states, mercenaries, savages).
 3. End of round: food production and consumption resolve, stamina and morale update, supply connectivity is checked, starvation applies.
 
@@ -43,6 +45,8 @@ Every faction takes one turn per round, and each round is one season: spring, su
 | Morale drift | Gain | — | — | Loss |
 | XP gain | Normal | Normal | Normal | ×2 |
 | Commander pool | Grows | — | — | — |
+
+Per-round effects such as morale drift now apply every month, so their placeholder sizes need retuning.
 
 **Season-only content:** some resources or events can only be found in a specific season.
 
@@ -501,6 +505,7 @@ Tick these off as they are decided.
 - [ ] Can players hire mercenaries directly?
 - [ ] City-state diplomacy and trade rules
 - [ ] Do savage spawns change with the seasons (e.g. werewolves in winter)?
+- [ ] With three months per season: how much should per-month morale drift, food storage and commander pool growth be? Should the player get any warning of a long winter?
 
 **Seasons and victory**
 

@@ -1,7 +1,7 @@
 # Dark Fantasy Hex 4X
 
 A turn-based dark fantasy 4X strategy game for PC (Linux first, Android port later), built in Godot 4.3.
-Every round is a season; food, logistics, stamina and morale decide wars.
+Every round is a month and a season is three months (a 12-round year, with the odd early or late winter); food, logistics, stamina and morale decide wars.
 
 - Design: [`docs/design.md`](docs/design.md)
 - Architecture and conventions: [`CLAUDE.md`](CLAUDE.md)

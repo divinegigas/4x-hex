@@ -7,6 +7,10 @@ const YIELD_KEYS := ["food", "wood", "stone", "gold"]
 var terrains: Dictionary = {}
 var seasons: Dictionary = {}
 var season_order: PackedStringArray = []
+## Rounds (months) in each season; a year is season_order.size() of these.
+var rounds_per_season: int = 1
+## seasons.json "winter_shift": {season, early_chance, late_chance}.
+var winter_shift: Dictionary = {}
 var setup: Dictionary = {}
 var economy: Dictionary = {}
 var races: Dictionary = {}
@@ -27,6 +31,8 @@ func _init(data_dir: String = "res://data") -> void:
 	var order: Array = season_doc.get("order", [])
 	season_order = PackedStringArray(order)
 	seasons = season_doc.get("seasons", {})
+	rounds_per_season = int(season_doc.get("rounds_per_season", 1))
+	winter_shift = season_doc.get("winter_shift", {})
 	setup = _load_json(data_dir.path_join("setup.json"))
 	economy = _load_json(data_dir.path_join("economy.json"))
 	var race_doc := _load_json(data_dir.path_join("races.json"))
@@ -74,6 +80,10 @@ func terrain_color(id: String, season_id: String) -> Color:
 func season_value(season_id: String, key: String, default_value: float = 1.0) -> float:
 	var s: Dictionary = seasons.get(season_id, {})
 	return float(s.get(key, default_value))
+
+
+func rounds_per_year() -> int:
+	return season_order.size() * rounds_per_season
 
 
 func season_name(season_id: String) -> String:
@@ -171,6 +181,15 @@ func _load_json(path: String) -> Dictionary:
 func _validate() -> void:
 	if season_order.is_empty():
 		errors.append("seasons.json: 'order' is empty")
+	if rounds_per_season < 1:
+		errors.append("seasons.json: 'rounds_per_season' must be at least 1")
+	if not winter_shift.is_empty():
+		if not season_order.has(str(winter_shift.get("season", ""))):
+			errors.append("seasons.json: winter_shift season '%s' is not in 'order'" % winter_shift.get("season", ""))
+		for k in ["early_chance", "late_chance"]:
+			var v := float(winter_shift.get(k, 0.0))
+			if v < 0.0 or v > 1.0:
+				errors.append("seasons.json: winter_shift %s must be between 0 and 1" % k)
 	for s in season_order:
 		if not seasons.has(s):
 			errors.append("seasons.json: season '%s' is in 'order' but has no entry" % s)
