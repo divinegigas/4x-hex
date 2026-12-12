@@ -2,7 +2,9 @@
 
 > Snapshot of the living design doc (Claude Docs). The live doc is the source of truth; refresh this copy when it changes.
 >
-> 2026-12-11: this copy adds Arlo's decisions from Dec 10 and 11: seasons last three monthly rounds, with a small chance of an early or late winter; cities are founded by Settlers; Engineers build farms, mines and districts; building and training take rounds; no farms on water; PC first, Android port after. The live doc does not have these changes yet.
+> 2026-12-11: this copy adds Arlo's decisions from Dec 10 and 11: seasons last three monthly rounds, with a small chance of an early or late winter; cities are founded by Settlers; Engineers build farms, mines and districts; building and training take rounds; no farms on water; PC first, Android port after.
+>
+> 2026-12-11 (evening): adds Arlo's city borders and city screen: cities control land 2 tiles out, borders grow with population at high morale or can be bought with gold, and the city screen has Production, Population, Agriculture and Economics tabs. The live doc does not have any of these Dec 10-11 changes yet.
 
 2026-11-21 · Arlo
 
@@ -173,6 +175,25 @@ A city starts on one tile and grows outward: every district, farm, mine and mili
 **Engineers:** civilian engineers build civilian infrastructure: farms, mines and districts (decided Dec 10). Cities can't build them on their own.
 
 *Full district list: to be designed.*
+
+### Control range and borders (Arlo, Dec 11)
+
+- **Control range:** a new city claims every unowned tile up to 2 tiles out from its centre (19 tiles). Settlers can't found a city on claimed land.
+- **Worked tiles (placeholder):** the city's output comes from the tiles 1 tile out plus any claimed tile with a farm, mine or district. The rest of the border is controlled land that yields nothing until Engineers develop it. Without this, a 2-tile range would roughly triple every city's output, and each new ring would add more.
+- **Border growth:** while the city's morale is high (placeholder: 120 or more out of 200), every 2 new people push the border out one more ring. People grown at lower morale, and people lost, don't move it.
+- **Buying land:** a city can buy its next ring with gold (placeholder: 40 gold, plus 20 for every ring already added). Buying doesn't need high morale.
+- **Limits:** growth never takes tiles that another city or faction already owns. The border stops at 5 tiles (placeholder).
+
+### City screen (Arlo, Dec 11)
+
+Selecting your city opens a screen with tabs, so it isn't one overwhelming panel:
+
+| Tab | Shows |
+|---|---|
+| Production | What's being made now (training, and Engineers' builds for this city), with what can be made listed under it; work pace |
+| Population | Population, stamina, morale and why it moves, manpower, rebellion risk; the border, growth toward the next ring and buying land |
+| Agriculture | Food stored, grown, eaten and spoiled, farms and the season's farm output; rations |
+| Economics | Gold, wood and stone per round for now; to be built out later (taxes, trade, markets) |
 
 ## 7. Resources and economy
 
@@ -475,6 +496,9 @@ Tick these off as they are decided.
 - [ ] Population shrink rate when food hits zero (suggested 10% per turn)
 - [ ] Full district list and costs
 - [ ] Starting resources and storage caps
+- [x] How far does a city's control reach? **2 tiles; grows a ring per 2 new people at high morale, or bought with gold (Arlo, Dec 11).**
+- [ ] Border numbers: what counts as high morale (placeholder 120), the gold price per ring, and the widest a border can grow (placeholder 5)
+- [ ] Which claimed tiles does a city work: the inner ring plus developed tiles (current placeholder), or a number set by population?
 
 **Stamina and morale**
 
