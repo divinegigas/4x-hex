@@ -80,7 +80,7 @@ CI (`.github/workflows/tests.yml`) runs the same tests on every push.
 11. [ ] City states (mini-AI)
 12. [ ] Rival player AI
 13. [ ] Tech tree depth and victory conditions
-14. [ ] Art, audio and polish (first pass Dec 12: KayKit tiles, buildings, dark lighting, fog)
+14. [ ] Art, audio and polish (first pass Dec 12: KayKit tiles, buildings, dark lighting, fog; then unit figures, skeleton lairs, resource props)
 15. [ ] Additional races, then Grey Aliens
 
 Map notes: `src/sim/map_generator.gd` runs ocean -> coast buffer -> land terrain -> rivers ->
@@ -177,7 +177,22 @@ which hex sides each river piece's water reaches). Re-bake after changing the ba
   read, even behind mountains), then the overlay (units, highlights). `make_vignette_layer` adds
   a screen-edge shadow on CanvasLayer 1; the HUD is on layer 2. Cities are now sprites in the
   band mesh (the band signature includes the city), not overlay drawings.
-- Units are still placeholder drawings (the free pack has none).
+- Units and lairs (Dec 12): figures from the free KayKit Adventurers and Skeletons packs (CC0), kept
+  as rigged .glb in `tools/kaykit_source/characters` (trimmed to a few animations with
+  `tools/glb_trim.py`; weapons for the skeletons are separate .gltf files). The bake's `characters`
+  section poses each figure on one frame of an animation, shows only the listed accessories, puts
+  `hold` weapons in a hand slot, adds props, and gives units their own brighter grade and a dark
+  outline. `TileArt.unit_sprite` / `lair_sprite` pick sprites from `view.json` `tile_art.units` /
+  `lairs`; engineers at work use `unit_engineer_working`. Units are drawn on the overlay standing in
+  a ring of the owner's colour (`view.json` `unit_ring`); lairs are in the band mesh on a dark pit.
+  Unused figures already baked for step 5: `unit_knight`, `unit_rogue`, `unit_mage`. Without a
+  sprite the old placeholder drawings still work.
+- Improvements carry resource props baked with the building (`kaykit_bake.json` building `props`):
+  stone at mines, lumber at lumber camps, sacks on farms, crates and barrels at districts. The free
+  KayKit Resource Bits pack is only on itch.io and not in the repo yet; these props are from the
+  Medieval Hexagon Pack. There are no special resource tiles in the rules yet.
+- Preview a few sprites without a full bake: add `-- --preview=unit_settler,lair_a,mine_blue` to the
+  bake command; PNGs land in the bake folder under `user://`.
 
 Web build: Project → Export → Add Web preset with Thread Support off (no special server headers
 needed). `project.godot` switches the web build to the Compatibility renderer.

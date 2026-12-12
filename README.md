@@ -51,6 +51,13 @@ by Kay Lousberg ([www.kaylousberg.com](https://www.kaylousberg.com)), released u
 in `tools/kaykit_source` (with the pack's licence) and are baked into the dark-lit sprite sheet in
 `assets/tiles` by `tools/bake_tiles.gd` (see CLAUDE.md).
 
+Unit figures and the skeleton camps on savage lairs come from
+[KayKit Character Pack: Adventurers](https://kaylousberg.itch.io/kaykit-adventurers) and
+[KayKit Character Pack: Skeletons](https://kaylousberg.itch.io/kaykit-skeletons) (free versions 1.0),
+also by Kay Lousberg under CC0 1.0. Their models (trimmed to a few poses by `tools/glb_trim.py`) and
+licences are in `tools/kaykit_source/characters`. The resource piles on improvements (stone, lumber,
+sacks, crates, barrels) are props from the Medieval Hexagon Pack.
+
 ## Android export
 
 In the editor: Editor → Manage Export Templates (install 4.3 templates), set the

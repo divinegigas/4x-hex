@@ -1,7 +1,8 @@
 extends "res://tests/test_case.gd"
 ## KayKit tile art (Dec 12): every terrain, season, city and improvement has a
 ## baked sprite, variants are stable per tile, rivers join their neighbours and
-## buildings take the colour closest to the owner's banner.
+## buildings take the colour closest to the owner's banner. Units and lairs
+## (Dec 12) use the KayKit Adventurers and Skeletons figures.
 
 const Hex = preload("res://src/sim/hex.gd")
 const GameData = preload("res://src/sim/game_data.gd")
@@ -89,3 +90,31 @@ func test_rivers_join_their_neighbours() -> void:
 	var into_lake := art.river_sprite(1 << 2, 1 << 5)
 	var lm := _mask_of(art, into_lake)
 	check_eq(lm & ((1 << 2) | (1 << 5)), (1 << 2) | (1 << 5), "river runs from its source into the lake")
+
+
+func test_every_unit_type_has_a_figure() -> void:
+	var art := _art()
+	var data := GameData.new()
+	for type_id in data.units:
+		var name := art.unit_sprite(type_id)
+		check(name != "" and art.has_sprite(name), "unit %s has a baked figure (got '%s')" % [type_id, name])
+
+
+func test_engineers_at_work_change_pose() -> void:
+	var art := _art()
+	check_eq(art.unit_sprite("engineer", true), "unit_engineer_working", "working engineer")
+	check_eq(art.unit_sprite("engineer", false), "unit_engineer", "idle engineer")
+	check_eq(art.unit_sprite("settler", true), "unit_settler", "no working pose falls back to the plain figure")
+	check_eq(art.unit_sprite("no_such_unit"), "", "unknown unit gets the placeholder")
+
+
+func test_lairs_have_stable_skeleton_camps() -> void:
+	var art := _art()
+	var seen := {}
+	for x in 12:
+		var c := Vector2i(x, 5 - x)
+		var name := art.lair_sprite(c)
+		check(art.has_sprite(name), "lair at %s has art (got '%s')" % [c, name])
+		check_eq(art.lair_sprite(c), name, "same lair, same camp")
+		seen[name] = true
+	check(seen.size() > 1, "lairs vary across the map")

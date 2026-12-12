@@ -2,10 +2,15 @@
 ##
 ## Needs a display (it draws with the GPU), so on a server run it under Xvfb:
 ##   xvfb-run -a godot --path . --rendering-driver opengl3 --script res://tools/bake_tiles.gd
+## To look at a few characters or buildings without re-baking, add
+##   -- --preview=unit_settler,lair_a
+## which writes those sprites (graded) to the bake folder in user:// and stops.
 ## Reads tools/kaykit_bake.json and data/view.json; writes
 ## assets/tiles/kaykit_atlas.png and assets/tiles/kaykit_atlas.json.
 ## The models stay in tools/kaykit_source (ignored by the game import); only the
-## baked atlas ships with the game.
+## baked atlas ships with the game. Characters (KayKit Skeletons and Adventurers,
+## CC0) are in tools/kaykit_source/characters: rigged .glb files, posed by
+## playing one frame of an animation, keeping their own textures.
 extends SceneTree
 
 const SOURCE_DIR := "res://tools/kaykit_source/"
@@ -68,13 +73,19 @@ func _run() -> void:
 	px_per_unit = hex_size / KAYKIT_HEX_RADIUS * float(cfg.get("supersample", 1.5))
 	_work_dir = ProjectSettings.globalize_path("user://kaykit_bake/")
 	DirAccess.make_dir_recursive_absolute(_work_dir)
-	for f in DirAccess.get_files_at(SOURCE_DIR):
-		DirAccess.copy_absolute(ProjectSettings.globalize_path(SOURCE_DIR + f), _work_dir + f)
+	for dir in [SOURCE_DIR, SOURCE_DIR + "characters/"]:
+		for f in DirAccess.get_files_at(dir):
+			DirAccess.copy_absolute(ProjectSettings.globalize_path(dir + f), _work_dir + f)
 	var pal := Image.load_from_file(ProjectSettings.globalize_path(SOURCE_DIR + "hexagons_medieval.png"))
 	_override_palette(pal)
 	pal.generate_mipmaps()
 	albedo = ImageTexture.create_from_image(pal)
 	_build_stage(asin(y_scale))
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--preview="):
+			await _preview(arg.trim_prefix("--preview=").split(","))
+			quit(0)
+			return
 
 	var sprites := {}  # name -> {image, origin}
 	var rivers := []
@@ -109,14 +120,54 @@ func _run() -> void:
 		for color in colors:
 			var model := str(b["model"]).replace("{color}", str(color))
 			var parts := [{"model": model, "scale": float(b.get("scale", default_scale))}]
+			parts.append_array(b.get("props", []))
 			var key: String = name if color == "neutral" else "%s_%s" % [name, color]
 			sprites[key] = await _shoot(parts, 0.0, "", false)
 
+	# Units and lairs: posed characters plus props, no ground.
+	var characters: Dictionary = cfg.get("characters", {})
+	for name in characters:
+		sprites[name] = await _shoot(characters[name]["parts"], 0.0, "", false)
+
 	var grade: Dictionary = cfg.get("grade", {})
 	for name in sprites:
-		_grade(sprites[name]["image"], grade)
+		if characters.has(name):
+			_finish_character(sprites[name], characters[name])
+		else:
+			_grade(sprites[name]["image"], grade)
 	_write_atlas(sprites, rivers)
 	quit(0)
+
+
+## Bake only the named characters or buildings (building names with colour,
+## e.g. mine_blue) into separate PNGs, for tuning poses and props.
+func _preview(names: PackedStringArray) -> void:
+	var characters: Dictionary = cfg.get("characters", {})
+	var buildings: Dictionary = cfg.get("buildings", {})
+	for name in names:
+		var parts: Array = []
+		if characters.has(name):
+			parts = characters[name]["parts"]
+		else:
+			for b in buildings:
+				var entry: Dictionary = buildings[b]
+				for color in cfg["building_colors"] + ["neutral"]:
+					var key: String = b if color == "neutral" else "%s_%s" % [b, color]
+					if key == name:
+						var model := str(entry["model"]).replace("{color}", str(color))
+						parts = [{"model": model, "scale": float(entry.get("scale", cfg.get("building_scale", 0.6)))}]
+						parts.append_array(entry.get("props", []))
+		if parts.is_empty():
+			push_error("No character or building named " + name)
+			continue
+		var shot := await _shoot(parts, 0.0, "", false)
+		if characters.has(name):
+			_finish_character(shot, characters[name])
+		else:
+			_grade(shot["image"], cfg.get("grade", {}))
+		var out := _work_dir + "preview_" + name + ".png"
+		shot["image"].save_png(out)
+		print("wrote ", out, " ", shot["image"].get_size())
 
 
 func _load_json(path: String) -> Dictionary:
@@ -183,6 +234,8 @@ func _model(name: String) -> Node3D:
 		var doc := GLTFDocument.new()
 		var st := GLTFState.new()
 		var path := _work_dir + name + ".gltf"
+		if not FileAccess.file_exists(path):
+			path = _work_dir + name + ".glb"
 		var err := doc.append_from_file(path, st, 0, _work_dir)
 		if err != OK:
 			push_error("Could not load %s (%d)" % [path, err])
@@ -205,6 +258,56 @@ func _override_palette(pal: Image) -> void:
 			var col := top.lerp(bottom, float(y) / float(ch - 1))
 			for x in cw:
 				pal.set_pixel(int(cell[0]) * cw + x, int(cell[1]) * ch + y, col)
+
+
+## A posed character: shows only the listed accessories (the KayKit models
+## carry every weapon and hat at once), puts `hold` models (separate weapon
+## files) in hand slots, and is posed after it enters the scene (_pose).
+func _character(part: Dictionary) -> Node3D:
+	var n := _model(str(part["character"]))
+	var show: Array = part.get("show", [])
+	for att in n.find_children("*", "BoneAttachment3D", true, false):
+		(att as Node3D).visible = show.has(str(att.name))
+	var skel: Skeleton3D = n.find_child("Skeleton3D", true, false)
+	for h in part.get("hold", []):
+		var held: Dictionary = h
+		var ba := BoneAttachment3D.new()
+		ba.bone_name = str(held.get("bone", "handslot_r"))
+		skel.add_child(ba)
+		var w := _model(str(held["model"]))
+		if held.has("texture"):
+			_set_texture(w, str(held["texture"]))
+		w.rotation_degrees = Vector3(float(held.get("rx", 0.0)), float(held.get("ry", 0.0)), float(held.get("rz", 0.0)))
+		ba.add_child(w)
+	return n
+
+
+## Weapon files name their texture as an outside image, which Godot's glTF
+## loader can't read at runtime; load it here.
+func _set_texture(node: Node, file: String) -> void:
+	if node is MeshInstance3D:
+		var img := Image.load_from_file(_work_dir + file)
+		img.generate_mipmaps()
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = ImageTexture.create_from_image(img)
+		mat.roughness = 0.6
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		(node as MeshInstance3D).material_override = mat
+	for child in node.get_children():
+		_set_texture(child, file)
+
+
+func _pose(n: Node3D, part: Dictionary) -> void:
+	var ap: AnimationPlayer = n.find_child("AnimationPlayer", true, false)
+	if ap == null:
+		return
+	var anim := str(part.get("anim", "Idle"))
+	if not ap.has_animation(anim):
+		push_error("%s has no animation %s" % [part["character"], anim])
+		return
+	ap.play(anim)
+	ap.seek(float(part.get("time", 0.0)), true)
+	ap.pause()
 
 
 ## Every KayKit model uses the same palette texture. Godot's glTF loader wants
@@ -246,19 +349,24 @@ func _shoot(parts: Array, rot_deg: float, winter: String, is_tile: bool) -> Dict
 	var base_y := float(cfg.get("base_y_scale", 0.3))
 	for p in parts:
 		var part: Dictionary = p
-		var model := str(part["model"])
-		var n := _model(model)
+		var is_character := part.has("character")
+		var model := str(part.get("model", part.get("character", "")))
+		var n := _character(part) if is_character else _model(model)
 		var s := float(part.get("scale", 1.0))
 		var ys := s * (base_y if model.begins_with("hex_") else 1.0)
 		n.scale = Vector3(s, ys, s)
 		n.rotation_degrees = Vector3(0.0, rot_deg + float(part.get("rot", 0.0)), 0.0)
 		var y := float(part.get("y", 0.0))
 		n.position = Vector3(float(part.get("x", 0.0)), y, float(part.get("z", 0.0))).rotated(Vector3.UP, deg_to_rad(rot_deg))
-		if winter != "":
+		if is_character:
+			pass  # characters keep their own textures
+		elif winter != "":
 			_set_winter(n)
 		else:
 			_set_plain(n)
 		stage.add_child(n)
+		if is_character:
+			_pose(n, part)
 	await process_frame
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
@@ -301,6 +409,40 @@ func _river_mask(img: Image, origin: Vector2) -> int:
 		if c.b > c.g + 0.02 and c.b > c.r + 0.1:
 			mask |= 1 << d
 	return mask
+
+
+## Characters may use their own grade (a key of the config, e.g. unit_grade:
+## units stay a little brighter than the land so they read) and a dark
+## outline so small figures stand out at any zoom.
+func _finish_character(shot: Dictionary, entry: Dictionary) -> void:
+	_grade(shot["image"], cfg.get(str(entry.get("grade", "grade")), cfg.get("grade", {})))
+	if entry.has("outline"):
+		shot["image"] = _outlined(shot["image"], Color.html(str(entry["outline"])))
+		shot["origin"] = shot["origin"] + Vector2(2, 2)
+
+
+## The picture padded by 2 pixels with a solid edge of `color` around every
+## opaque pixel.
+func _outlined(img: Image, color: Color) -> Image:
+	var w := img.get_width() + 4
+	var h := img.get_height() + 4
+	var out := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	out.fill(Color(0, 0, 0, 0))
+	for y in h:
+		for x in w:
+			var a := 0.0
+			for oy in range(-2, 3):
+				for ox in range(-2, 3):
+					if ox * ox + oy * oy > 5:
+						continue
+					var sx := x - 2 + ox
+					var sy := y - 2 + oy
+					if sx >= 0 and sy >= 0 and sx < img.get_width() and sy < img.get_height():
+						a = maxf(a, img.get_pixel(sx, sy).a)
+			if a > 0.0:
+				out.set_pixel(x, y, Color(color.r, color.g, color.b, a * color.a))
+	out.blend_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i(2, 2))
+	return out
 
 
 func _grade(img: Image, g: Dictionary) -> void:

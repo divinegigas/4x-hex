@@ -197,6 +197,7 @@ func bind(game_state: GameState) -> void:
 	add_child(_borders)
 	_overlay = Overlay.new()
 	_overlay.view = self
+	_overlay.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	add_child(_overlay)
 	refresh()
 
@@ -405,6 +406,11 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 		if _grid_alpha > 0.0:
 			for i in 6:
 				_add_line_uv(verts, uvs, cols, top[i], top[(i + 1) % 6], 1.0, grid, white_uv)
+		if tile.savage_spawn:
+			var lair := art.lair_sprite(c)
+			if lair != "":
+				_add_poly_uv(verts, uvs, cols, _lair_pit(center), LAIR_COLOR.darkened(0.3) * Color(1, 1, 1, 0.85), white_uv)
+				_add_sprite(verts, uvs, cols, lair, center, _building_tint * season_tint)
 		var kind := ""
 		var owner: int = tile.owner_id
 		if _city_owner.has(c):
@@ -531,7 +537,7 @@ func _draw_glyphs(canvas: CanvasItem, coords: Array[Vector2i]) -> void:
 			var sy := sx * layout.y_scale
 			canvas.draw_line(center + Vector2(-sx, -sy), center + Vector2(sx, sy), RAVAGED_COLOR, 3.0)
 			canvas.draw_line(center + Vector2(-sx, sy), center + Vector2(sx, -sy), RAVAGED_COLOR, 3.0)
-		if tile.savage_spawn:
+		if tile.savage_spawn and art.lair_sprite(c) == "":
 			_draw_lair(canvas, center)
 
 
@@ -562,7 +568,10 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 		if state.city_at(u.coord) != null:
 			at += Vector2(layout.size * 0.32, layout.size * 0.18)  # beside the keep, not inside it
 		var banner := _faction_color(u.owner_id)
-		if bool(state.data.unit_type(u.type_id).get("builds", false)):
+		var sprite := art.unit_sprite(u.type_id, u.job != "")
+		if sprite != "" and atlas != null:
+			_draw_unit_sprite(canvas, sprite, at, banner, u.moves_left > 0.0)
+		elif bool(state.data.unit_type(u.type_id).get("builds", false)):
 			_draw_engineers(canvas, at, banner, u.moves_left > 0.0)
 		else:
 			_draw_settlers(canvas, at, banner, u.moves_left > 0.0)
@@ -607,7 +616,37 @@ func _draw_citizen(canvas: CanvasItem, center: Vector2, color: Color) -> void:
 	canvas.draw_circle(base + Vector2(0, -s * 0.17), s * 0.055, color)
 
 
-## A lair is a dark pit: an ellipse lying flat on the tile.
+## A unit's KayKit figure (baked by tools/bake_tiles.gd) standing in a ring
+## of its owner's colour, so whose unit it is reads at any zoom. Spent units
+## (no movement left this round) are dimmed. Settings: view.json unit_ring.
+func _draw_unit_sprite(canvas: CanvasItem, sprite: String, at: Vector2, banner: Color, can_move: bool) -> void:
+	var ring: Dictionary = _cfg.get("unit_ring", {})
+	var r := layout.size * float(ring.get("radius", 0.3))
+	var spent := _cfg_color_in("unit_ring", "spent_tint", Color(0.6, 0.6, 0.6))
+	var tint := Color.WHITE if can_move else spent
+	canvas.draw_set_transform(at, 0.0, Vector2(1.0, layout.y_scale))
+	canvas.draw_circle(Vector2.ZERO, r, Color(0, 0, 0, float(ring.get("shadow_alpha", 0.45))))
+	canvas.draw_arc(Vector2.ZERO, r, 0.0, TAU, 28, banner * tint, float(ring.get("width", 3.0)))
+	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var sp: Dictionary = art.sprites[sprite]
+	var rect: Rect2 = sp["rect"]
+	var origin: Vector2 = sp["origin"]
+	var pos := at - origin / art.supersample
+	var figure := _cfg_color_in("unit_ring", "tint", Color.WHITE)
+	canvas.draw_texture_rect_region(atlas, Rect2(pos, rect.size / art.supersample), rect, figure * tint)
+
+
+## The dark ground under a lair's skeletons: a flat ellipse as a polygon.
+func _lair_pit(center: Vector2) -> PackedVector2Array:
+	var r := layout.size * 0.42
+	var pts := PackedVector2Array()
+	for i in 16:
+		var a := TAU * float(i) / 16.0
+		pts.append(center + Vector2(cos(a) * r, sin(a) * r * layout.y_scale))
+	return pts
+
+
+## Fallback when the atlas has no lair art: a dark pit lying flat on the tile.
 func _draw_lair(canvas: CanvasItem, center: Vector2) -> void:
 	var r := layout.size * 0.26
 	canvas.draw_set_transform(center, 0.0, Vector2(1.0, layout.y_scale))

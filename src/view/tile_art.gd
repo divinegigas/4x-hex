@@ -115,3 +115,28 @@ func building_sprite(kind: String, banner: Color) -> String:
 			best_d = d
 			best = name
 	return best
+
+
+## The sprite for a unit type (data/view.json tile_art.units), or "" when it
+## has none (the map then draws a placeholder). Engineers at work use the
+## "_working" pose when the atlas has one.
+func unit_sprite(type_id: String, working: bool = false) -> String:
+	var units: Dictionary = rules.get("units", {})
+	var name := str(units.get(type_id, ""))
+	if name == "" or not sprites.has(name):
+		return ""
+	if working and sprites.has(name + "_working"):
+		return name + "_working"
+	return name
+
+
+## The skeleton camp drawn on a savage lair: one of tile_art.lairs, picked by
+## coordinate so a lair always looks the same. "" when the atlas has none.
+func lair_sprite(c: Vector2i) -> String:
+	var options: Array = []
+	for name in rules.get("lairs", []):
+		if sprites.has(str(name)):
+			options.append(str(name))
+	if options.is_empty():
+		return ""
+	return options[variant_index(c, options.size())]
