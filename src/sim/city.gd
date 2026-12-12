@@ -1,5 +1,6 @@
 ## A city: population plus the food and manpower stored in it.
-## Its tiles are the map tiles whose city_id is this city's id.
+## Its tiles are the map tiles whose city_id is this city's id; it works the
+## centre plus the tiles in `worked`.
 extends RefCounted
 
 var id: int
@@ -27,9 +28,15 @@ var starving: bool = false
 var border_radius: int = 0
 ## People grown while morale was high, toward the next ring of border.
 var border_progress: float = 0.0
-## The unit type being trained ("" when idle) and rounds until it appears.
+## The unit type being trained ("" when idle) and the production put into it
+## so far; it appears once that reaches the type's train_work.
 var training: String = ""
-var training_rounds_left: int = 0
+var training_progress: float = 0.0
+## Tiles the citizens work (one per whole person; the centre is free and not
+## listed). See GameState.sync_citizens / work_tile / stop_working.
+var worked: Array[Vector2i] = []
+## Which yields new citizens look for: an id from economy.json citizens.focus.
+var focus: String = "balanced"
 ## The Economy report from the last resolved round (empty before the first).
 var last_report: Dictionary = {}
 

@@ -65,3 +65,56 @@ func test_terrain_elevations_load() -> void:
 	check(data.errors.is_empty(), ", ".join(data.errors))
 	check(data.terrain_elevation("mountains") > data.terrain_elevation("grassland"), "mountains above grassland")
 	check(data.terrain_elevation("lake") <= data.terrain_elevation("swamp"), "lakes lowest")
+
+
+func test_picking_matches_a_full_scan_on_a_big_map() -> void:
+	# The pick uses a grid of buckets; it must agree with checking every tile.
+	var geo := IsoMapGeometry.new(HexLayout.new(48.0, 0.6), 10.0, 6.0)
+	var coords: Array[Vector2i] = []
+	for row in 30:
+		for col in 40:
+			coords.append(Hex.offset_to_axial(col, row))
+	geo.build(coords, func(c: Vector2i) -> float: return float(posmod(c.x * 7 + c.y * 3, 5)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var b := geo.bounds()
+	for i in 400:
+		var p := Vector2(rng.randf_range(b.position.x, b.end.x), rng.randf_range(b.position.y, b.end.y))
+		check_eq(geo.pick(p), _scan_pick(geo, p), "pick at %s" % p)
+
+
+func test_rebuilt_tile_is_picked_at_its_new_height() -> void:
+	var geo := IsoMapGeometry.new(HexLayout.new(48.0, 0.6), 10.0, 6.0)
+	var coords := Hex.within(Vector2i.ZERO, 3)
+	geo.build(coords, func(_c: Vector2i) -> float: return 0.0)
+	geo.rebuild_tile(Vector2i.ZERO, 4.0)
+	check_eq(geo.centers[Vector2i.ZERO].y, HexLayout.new(48.0, 0.6).to_pixel(Vector2i.ZERO).y - 40.0, "raised")
+	# The raised top now sits over the tile behind it, and wins the pick there.
+	check_eq(geo.pick(geo.centers[Vector2i.ZERO]), Vector2i.ZERO)
+
+
+func test_border_edges_face_the_right_neighbour() -> void:
+	# The map draws a tile's border edge toward hex direction d on top-face edge
+	# MapView.DIR_TO_EDGE[d]; that edge's midpoint must point at the neighbour.
+	var MapView = load("res://src/view/map_view.gd")
+	var layout := HexLayout.new(48.0, 0.6)
+	var c := Vector2i(2, -1)
+	var top := layout.corners(c)
+	var centre := layout.to_pixel(c)
+	for d in 6:
+		var e: int = MapView.DIR_TO_EDGE[d]
+		var mid := (top[e] + top[(e + 1) % 6]) * 0.5
+		var toward := layout.to_pixel(c + Hex.DIRECTIONS[d]) - centre
+		check((mid - centre).normalized().dot(toward.normalized()) > 0.99, "direction %d" % d)
+
+
+func _scan_pick(geo, p: Vector2) -> Variant:
+	# Front-most first, top face then walls, as IsoMapGeometry.pick does.
+	for i in range(geo.order.size() - 1, -1, -1):
+		var c: Vector2i = geo.order[i]
+		if Geometry2D.is_point_in_polygon(p, geo.tops[c]):
+			return c
+		for w in geo.walls[c]:
+			if Geometry2D.is_point_in_polygon(p, w):
+				return c
+	return null

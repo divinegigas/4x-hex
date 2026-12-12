@@ -23,6 +23,7 @@ func _state() -> GameState:
 	city.population = 10.0
 	city.food = 50.0
 	city.morale = 150.0
+	state.sync_citizens(city)
 	f.treasury = {"wood": 0.0, "stone": 0.0, "gold": 500.0}
 	return state
 
@@ -49,17 +50,20 @@ func test_city_starts_with_control_range_two() -> void:
 	check_eq(_claimed(state, city.id), 19)
 
 
-func test_unworked_border_yields_until_developed() -> void:
+func test_developed_border_tile_yields_only_when_worked() -> void:
 	var state := _state()
 	var city := state.cities[0]
-	var before: float = state.project_city(city)["base_production"]["stone"]
 	var far := Vector2i(2, 0)
 	check_eq(state.map.get_tile(far).city_id, city.id, "ring-2 tile is claimed")
+	state.stop_working(city, far)
 	state.map.get_tile(far).improvement = "mine"
 	state.map.get_tile(far).terrain = "hills"
+	var before: float = state.project_city(city)["base_production"]["stone"]
+	check(not city.worked.has(far), "nobody works the mine yet")
+	state.work_tile(city, far)
 	var after: float = state.project_city(city)["base_production"]["stone"]
-	check(after > before, "developed ring-2 tile now yields (%.1f -> %.1f)" % [before, after])
-	check_eq(state.project_city(city)["tiles_worked"], 8)
+	check(after > before, "worked mine now yields (%.1f -> %.1f)" % [before, after])
+	check_eq(state.project_city(city)["tiles_worked"], 11, "centre + 10 citizens")
 
 
 func test_border_grows_with_population_at_high_morale() -> void:

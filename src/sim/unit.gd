@@ -10,10 +10,13 @@ var coord: Vector2i
 ## Movement points left this round (reset at the start of every round).
 var moves_left: float = 0.0
 ## Engineers: the improvement being built where the unit stands ("" when
-## idle), the city it is for, and rounds until it is finished.
+## idle, "clear" when clearing the terrain), the city it is for (-1 for
+## clearing), and progress toward job_work. Improvements gain the city's
+## production each round; clearing gains 1 a round (job_work is its rounds).
 var job: String = ""
 var job_city_id: int = -1
-var job_rounds_left: int = 0
+var job_progress: float = 0.0
+var job_work: float = 0.0
 
 
 func _init(unit_id: int = 0, unit_type: String = "", owner: int = -1, at: Vector2i = Vector2i.ZERO) -> void:

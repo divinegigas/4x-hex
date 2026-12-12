@@ -11,7 +11,7 @@ const Economy = preload("res://src/sim/economy.gd")
 
 
 ## A radius-2 all-grassland map with one city at the centre. It claims all 19
-## tiles (control range 2) but works only the 7 within city_work_radius 1.
+## tiles (control range 2) and works the centre plus one tile per whole person.
 func _city_state(population: float, food: float) -> GameState:
 	var data := GameData.new()
 	var map := HexMap.new(5, 5, 1)
@@ -22,6 +22,7 @@ func _city_state(population: float, food: float) -> GameState:
 	var city := state.found_city(f.id, Vector2i.ZERO, "Testford")
 	city.population = population
 	city.food = food
+	state.sync_citizens(city)
 	return state
 
 
@@ -30,7 +31,8 @@ func _expected_food(state: GameState, season_id: String) -> float:
 	var grass_food := float(state.data.terrain("grassland")["base"]["food"])
 	var bonus := float(state.data.economy["city_centre_bonus"]["food"])
 	var mult := state.data.season_value(season_id, "farm_output")
-	return (7.0 * grass_food + bonus) * mult
+	var worked := 1.0 + minf(floorf(state.cities[0].population), 18.0)
+	return (worked * grass_food + bonus) * mult
 
 
 func test_data_loads_cleanly() -> void:
@@ -50,7 +52,7 @@ func test_found_city_claims_ring() -> void:
 	check_eq(state.data.econ("city_claim_radius"), 2.0, "control range is 2 tiles")
 	check_eq(claimed, 19)
 	check_eq(state.cities[0].border_radius, 2)
-	check_eq(state.project_city(state.cities[0])["tiles_worked"], 7)
+	check_eq(state.project_city(state.cities[0])["tiles_worked"], 6, "centre + 5 citizens")
 	check_eq(state.project_city(state.cities[0])["tiles_claimed"], 19)
 	check_eq(state.map.get_tile(Vector2i.ZERO).improvement, "city")
 	check(state.city_at(Vector2i.ZERO) != null, "city_at finds the city")

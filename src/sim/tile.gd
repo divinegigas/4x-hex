@@ -11,7 +11,8 @@ var terrain: String
 var owner_id: int = -1
 ## Id of the city this tile belongs to and yields for; -1 when none.
 var city_id: int = -1
-## "", "city", "district", "farm", "mine", "camp" or "road" (from build step 2 on).
+## "" or "city", or an id from improvements.json ("farm", "mine", "lumber_camp",
+## "market", ...). Camps and roads join in steps 5-6.
 var improvement: String = ""
 ## Savage lair: savages spawn here (build step 9).
 var savage_spawn: bool = false
@@ -28,6 +29,12 @@ func is_ravaged() -> bool:
 	return ravaged_seasons > 0
 
 
+## Season-neutral stats ("" matches no season, so no seasonal multiplier):
+## used to rank tiles for citizens.
+func neutral_stats(data) -> Dictionary:
+	return stats(data, "")
+
+
 ## Called once per season flip.
 func tick_season() -> void:
 	if ravaged_seasons > 0:
@@ -35,7 +42,8 @@ func tick_season() -> void:
 
 
 ## Effective stat block for `season_id`:
-## terrain base -> terrain season override -> improvement yields
+## terrain base -> terrain season override -> improvement yields (farms, mines,
+## lumber camps; not districts, which yield to their city)
 ## -> global season multipliers -> ravaged. Improvement upkeep is not included
 ## (the economy charges it per city, after pace and morale).
 ## Returns {passable, move_cost, food, wood, stone, gold}.
@@ -51,9 +59,12 @@ func stats(data, season_id: String) -> Dictionary:
 	for k in YIELD_KEYS:
 		out[k] = float(out.get(k, 0.0))
 	if improvement != "" and improvement != "city":
-		var adds: Dictionary = data.improvement(improvement).get("yields", {})
-		for k in adds:
-			out[k] = float(out.get(k, 0.0)) + float(adds[k])
+		var imp: Dictionary = data.improvement(improvement)
+		# District yields go to the city directly (Economy.improvement_effects).
+		if str(imp.get("kind", "")) != "district":
+			var adds: Dictionary = imp.get("yields", {})
+			for k in adds:
+				out[k] = float(out.get(k, 0.0)) + float(adds[k])
 	out["passable"] = bool(out.get("passable", true))
 
 	var move_mult: float = data.season_value(season_id, "movement_cost", 1.0)

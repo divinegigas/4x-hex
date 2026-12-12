@@ -1,10 +1,11 @@
 {
-  "_notes": "Races as data (design doc section 5, race template). Version 1 ships Humans only. starting_resources: food and manpower go into the first city; wood, stone and gold into the faction treasury. color is the faction's border and banner colour on the map. starting_units: unit type -> count, placed on and next to the capital. Stat modifiers, unit rosters and resource rules join this file in later build steps.",
+  "_notes": "Races as data (design doc section 5, race template). Version 1 ships Humans only. starting_resources: food and manpower go into the first city; wood, stone and gold into the faction treasury. color is the faction's banner colour on the map; border_color is the line drawn along its borders (Arlo, Dec 11: high-contrast blue for the player, clearly a different shade from the water). starting_units: unit type -> count, placed on and next to the capital. Stat modifiers, unit rosters and resource rules join this file in later build steps.",
   "races": {
     "humans": {
       "name": "Humans",
       "playable": true,
       "color": "#c9a04a",
+      "border_color": "#2f8cff",
       "starting_population": 5.0,
       "starting_resources": {
         "food": 20.0,
