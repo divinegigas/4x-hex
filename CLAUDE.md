@@ -1,7 +1,8 @@
 # Dark Fantasy Hex 4X
 
-Turn-based dark fantasy 4X for Android, built in Godot 4.3 (GDScript). Every round
-is one season on a hex map; depth comes from food, logistics, stamina and morale.
+Turn-based dark fantasy 4X for PC first (Linux), with an Android port later, built in Godot 4.3 (GDScript). Every round
+is one month on a hex map (3 months a season, 12 a year; `seasons.json` `winter_shift` gives a
+small seeded chance of an early or late winter, see `GameState.season_at`); depth comes from food, logistics, stamina and morale.
 
 The design lives in `docs/design.md` (a snapshot of the living Claude Docs design doc;
 the live doc is the source of truth). Read the relevant section before building a system.
@@ -9,7 +10,8 @@ the live doc is the source of truth). Read the relevant section before building 
 ## Layout
 
 ```
-data/        Tunable numbers (JSON). Balance changes go here, never in code.
+data/        Tunable numbers (JSON): terrain, seasons, races, economy, condition, units,
+             improvements, map types, view. Balance changes go here, never in code.
 src/sim/     Game rules. Pure RefCounted scripts: no Nodes, no UI, no input.
 src/view/    Drawing and camera (Node2D / Camera2D). 2.5D isometric; settings in data/view.json.
 src/ui/      HUD controls, built in code.
@@ -41,8 +43,13 @@ docs/        Design doc snapshot.
   to place anything drawn on a tile, not `HexLayout.to_pixel`, which ignores elevation.
 - **Typed GDScript.** Type variables and returns. Don't use `:=` on values from
   untyped variables (inference fails at parse time); write the type explicitly.
-- **Mobile first.** Landscape, `canvas_items` stretch from 1280x720, touch input
-  (mouse is emulated as touch on desktop). Buttons at least ~60 px tall.
+- **PC first, touch kept working.** Landscape, `canvas_items` stretch from 1280x720.
+  Mouse and keyboard (`camera_controller.gd`, `main._unhandled_input`): left click selects,
+  right click moves the selected unit, left or middle drag and WASD/arrows pan, wheel and
+  +/- zoom, Enter or Space ends the round, Tab selects the next unit, Esc deselects, 1-9
+  press the numbered actions. HUD buttons take no keyboard focus so keys reach the game.
+  Touch still works for the Android port (tap selects, tap a blue tile moves, drag pans,
+  pinch zooms); mouse events the engine makes up from touches are ignored.
 
 ## Commands
 
@@ -60,8 +67,8 @@ CI (`.github/workflows/tests.yml`) runs the same tests on every push.
 1. [x] Hex map, tile data and season flipping
 2. [x] One city: resources, food balance, storage cap
 3. [x] Pace, rations, stamina and morale for cities
-4. [ ] City expansion: adjacent districts, farms, mines, camps
-5. [ ] Units, engineers and movement
+4. [x] City expansion: Settlers found cities; Engineers build adjoining districts, farms, mines over rounds
+5. [ ] Combat units, combat engineers, military camps and movement
 6. [ ] Supply network: radius, camps, roads overlay, connectivity check, starvation
 7. [ ] Auto-resolved combat with the battle preview
 8. [ ] Commanders, officers and XP
@@ -88,6 +95,24 @@ Step 3 notes: stamina/morale/pace/rations numbers live in `data/condition.json`.
 morale scale all city output; stamina scales manpower only. Changes from a round take
 effect next round. Rebellion rolls use `GameState.rng` (seeded from the map) so games
 replay exactly; rebels are tracked in `City.rebels` for step 9 (savages).
+
+Step 4 notes: Settlers and Engineers (`data/units.json`, `src/sim/unit.gd`) are the first units.
+A city trains one unit at a time over `train_rounds` (`GameState.start_training`; cost and people
+leave when training starts; the unit appears at the city or `free_tile_near` it). Settlers found
+cities on unclaimed site terrain at least `city_min_distance` from any city. Movement lives in
+`GameState.reachable` / `move_unit`: season-adjusted tile cost, a unit with any points left may
+take one more step, one unit per tile. Improvements are data (`data/improvements.json`) and are
+built by Engineers standing on the tile (`can_build` / `start_building`): paid when work starts,
+finished after `build_rounds`, Engineers can't move meanwhile, `stop_building` loses the work.
+The tile must adjoin the city centre or its developed tiles (`improvement_city` picks which of the
+faction's cities it joins); finishing claims it. No improvement may sit on water (tested).
+Yields join the tile's stats before seasonal multipliers; upkeep and stamina/morale effects are
+per city in `Economy.improvement_effects`. Training and building count down in
+`_resolve_end_of_round`, and what finished is in `GameState.last_round_events` for the HUD.
+Military camps wait for combat engineers (step 5). Settlers don't eat yet.
+
+Web build: Project → Export → Add Web preset with Thread Support off (no special server headers
+needed). `project.godot` switches the web build to the Compatibility renderer.
 
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

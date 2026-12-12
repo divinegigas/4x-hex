@@ -1,14 +1,23 @@
-## Touch-first camera: one-finger drag pans, two-finger pinch zooms, a short
-## touch without movement is a tap. Mouse wheel zooms on desktop; mouse
-## clicks arrive as touches via the emulate_touch_from_mouse project setting.
+## Camera for PC and touch.
+## PC: left-drag or middle-drag pans, the wheel zooms at the pointer, WASD or the
+## arrow keys pan, + and - zoom; a left click without movement is `clicked`, a
+## right click is `right_clicked`, and pointer movement reports `hovered`.
+## Touch (Android, later): one-finger drag pans, two-finger pinch zooms, and a
+## short touch without movement is `tapped`. Mouse events that the engine makes
+## up from touches are ignored, so a touch is never handled twice.
 extends Camera2D
 
 signal tapped(screen_pos: Vector2)
+signal clicked(screen_pos: Vector2)
+signal right_clicked(screen_pos: Vector2)
+signal hovered(screen_pos: Vector2)
 
 @export var min_zoom := 0.25
 @export var max_zoom := 2.5
 ## A touch that moves further than this (in screen pixels) is a drag, not a tap.
 @export var tap_slop := 14.0
+## Keyboard pan speed in screen pixels per second.
+@export var key_pan_speed := 900.0
 
 ## Returns true when a screen position is over UI that should eat the touch.
 var ui_hit_test: Callable
@@ -18,6 +27,8 @@ var _drag_distance := 0.0
 var _pinch_start_dist := 0.0
 var _pinch_start_zoom := 1.0
 var _bounds := Rect2()
+var _mouse_down := false
+var _mouse_drag := 0.0
 
 
 func set_bounds(rect: Rect2) -> void:
@@ -47,13 +58,71 @@ func _unhandled_input(event: InputEvent) -> void:
 		_on_touch(event as InputEventScreenTouch)
 	elif event is InputEventScreenDrag:
 		_on_drag(event as InputEventScreenDrag)
-	elif event is InputEventMouseButton and event.pressed:
-		if _over_ui(event.position):
+	elif event is InputEventMouse and event.device == InputEvent.DEVICE_ID_EMULATION:
+		return  # Made up from a touch, which the handlers above already took.
+	elif event is InputEventMouseButton:
+		_on_mouse_button(event as InputEventMouseButton)
+	elif event is InputEventMouseMotion:
+		_on_mouse_motion(event as InputEventMouseMotion)
+	elif event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_EQUAL, KEY_PLUS, KEY_KP_ADD:
+				_zoom_at(get_viewport_rect().size * 0.5, zoom.x * 1.2)
+				get_viewport().set_input_as_handled()
+			KEY_MINUS, KEY_KP_SUBTRACT:
+				_zoom_at(get_viewport_rect().size * 0.5, zoom.x / 1.2)
+				get_viewport().set_input_as_handled()
+
+
+func _process(delta: float) -> void:
+	var dir := Vector2.ZERO
+	if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT):
+		dir.x -= 1.0
+	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
+		dir.x += 1.0
+	if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP):
+		dir.y -= 1.0
+	if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN):
+		dir.y += 1.0
+	if dir != Vector2.ZERO:
+		position += dir.normalized() * key_pan_speed * delta / zoom
+		_clamp_position()
+
+
+func _on_mouse_button(event: InputEventMouseButton) -> void:
+	if event.pressed and _over_ui(event.position):
+		return
+	match event.button_index:
+		MOUSE_BUTTON_WHEEL_UP:
+			if event.pressed:
+				_zoom_at(event.position, zoom.x * 1.1)
+		MOUSE_BUTTON_WHEEL_DOWN:
+			if event.pressed:
+				_zoom_at(event.position, zoom.x / 1.1)
+		MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				_mouse_down = true
+				_mouse_drag = 0.0
+			elif _mouse_down:
+				_mouse_down = false
+				if _mouse_drag < tap_slop:
+					clicked.emit(event.position)
+		MOUSE_BUTTON_RIGHT:
+			if event.pressed:
+				right_clicked.emit(event.position)
+		_:
 			return
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
-			_zoom_at(event.position, zoom.x * 1.1)
-		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			_zoom_at(event.position, zoom.x / 1.1)
+	get_viewport().set_input_as_handled()
+
+
+func _on_mouse_motion(event: InputEventMouseMotion) -> void:
+	var panning := (event.button_mask & (MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_MIDDLE)) != 0
+	if panning and (_mouse_down or (event.button_mask & MOUSE_BUTTON_MASK_MIDDLE) != 0):
+		_mouse_drag += event.relative.length()
+		position -= event.relative / zoom
+		_clamp_position()
+		get_viewport().set_input_as_handled()
+	hovered.emit(event.position)
 
 
 func _on_touch(event: InputEventScreenTouch) -> void:

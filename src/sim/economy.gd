@@ -2,13 +2,15 @@
 ## `project` computes a full, explainable report without changing anything, so
 ## the UI can always show the math; `apply` commits a report.
 ##
-##   Output     = base yield x pace x morale/100            (all resources)
+##   Output     = base yield x pace x morale/100 - upkeep   (all resources)
 ##   Manpower   = population x manpower_per_pop x pace x morale/100 x stamina/100
 ##   Food eaten = population x food_per_pop x rations
 ##   Food_next  = clamp(Food_now + Output_food - Food eaten, 0, Cap)
 ##
 ## Base yield: every tile the city claims (season-adjusted terrain yields) plus the
-## city-centre bonus (food part scaled by the season's farm output).
+## city-centre bonus (food part scaled by the season's farm output). Improvements
+## (farms, mines, districts) add their yields to their tile; their upkeep and their
+## stamina/morale effects are charged per city (see `improvement_effects`).
 ## Starvation: the stock would go below zero -> food 0, population shrinks, morale
 ## drops and stamina cannot recover. Stamina and morale changes take effect next round.
 extends RefCounted
@@ -41,8 +43,32 @@ static func base_production(data, map, city, season_id: String) -> Dictionary:
 	return production
 
 
+## Upkeep, stamina and morale from the improvements on a city's tiles.
+## Returns {upkeep: {food, wood, stone, gold}, stamina: float, morale: {name: change}}.
+static func improvement_effects(data, map, city) -> Dictionary:
+	var upkeep := {"food": 0.0, "wood": 0.0, "stone": 0.0, "gold": 0.0}
+	var stamina := 0.0
+	var morale := {}
+	for c in map.tiles:
+		var tile = map.tiles[c]
+		if tile.city_id != city.id or tile.improvement == "" or tile.improvement == "city":
+			continue
+		var imp: Dictionary = data.improvement(tile.improvement)
+		var up: Dictionary = imp.get("upkeep", {})
+		for k in up:
+			upkeep[k] = float(upkeep.get(k, 0.0)) + float(up[k])
+		stamina += float(imp.get("stamina", 0.0))
+		var m := float(imp.get("morale", 0.0))
+		if m != 0.0:
+			var label := str(imp.get("name", tile.improvement))
+			morale[label] = float(morale.get(label, 0.0)) + m
+	return {"upkeep": upkeep, "stamina": stamina, "morale": morale}
+
+
 static func project(data, map, city, season_id: String) -> Dictionary:
 	var base := base_production(data, map, city, season_id)
+	var effects := improvement_effects(data, map, city)
+	var upkeep: Dictionary = effects["upkeep"]
 	var pace: Dictionary = data.pace(city.pace)
 	var rations: Dictionary = data.rations(city.rations)
 	var pace_mult := float(pace.get("output", 1.0))
@@ -52,7 +78,7 @@ static func project(data, map, city, season_id: String) -> Dictionary:
 
 	var production := {}
 	for k in YIELD_KEYS:
-		production[k] = float(base[k]) * output_mult
+		production[k] = float(base[k]) * output_mult - float(upkeep.get(k, 0.0))
 
 	var pop: float = city.population
 	var manpower: float = pop * data.econ("manpower_per_pop", 0.5) * output_mult * stamina_mult
@@ -72,7 +98,7 @@ static func project(data, map, city, season_id: String) -> Dictionary:
 	pop_after = maxf(pop_after, data.econ("min_population", 1.0))
 
 	# Stamina: set by this round's pace and rations; no recovery while starving.
-	var stamina_delta := float(pace.get("stamina", 0.0)) + float(rations.get("stamina", 0.0))
+	var stamina_delta := float(pace.get("stamina", 0.0)) + float(rations.get("stamina", 0.0)) + float(effects["stamina"])
 	if starving:
 		stamina_delta = minf(stamina_delta, 0.0)
 	var stamina_after := clampf(city.stamina + stamina_delta, 0.0, data.condition_value("stamina", "max", 100.0))
@@ -85,6 +111,9 @@ static func project(data, map, city, season_id: String) -> Dictionary:
 	var ration_morale := float(rations.get("morale", 0.0))
 	if ration_morale != 0.0:
 		morale_changes[str(rations.get("name", city.rations))] = ration_morale
+	var district_morale: Dictionary = effects["morale"]
+	for k in district_morale:
+		morale_changes[k] = float(district_morale[k])
 	if starving:
 		morale_changes["Starvation"] = data.condition_value("morale", "starvation", 0.0)
 	var morale_delta := 0.0
@@ -107,6 +136,7 @@ static func project(data, map, city, season_id: String) -> Dictionary:
 		"stamina_multiplier": stamina_mult,
 		"output_multiplier": output_mult,
 		"production": production,
+		"upkeep": upkeep,
 		"manpower_produced": manpower,
 		"food_before": city.food,
 		"food_eaten": eaten,
