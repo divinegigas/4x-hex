@@ -13,6 +13,7 @@ const TEST_FILES := [
 	"res://tests/test_condition.gd",
 	"res://tests/test_units.gd",
 	"res://tests/test_expansion.gd",
+	"res://tests/test_borders.gd",
 ]
 
 

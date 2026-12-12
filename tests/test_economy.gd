@@ -10,7 +10,8 @@ const Tile = preload("res://src/sim/tile.gd")
 const Economy = preload("res://src/sim/economy.gd")
 
 
-## A radius-2 all-grassland map with one city at the centre (claims radius 1 = 7 tiles).
+## A radius-2 all-grassland map with one city at the centre. It claims all 19
+## tiles (control range 2) but works only the 7 within city_work_radius 1.
 func _city_state(population: float, food: float) -> GameState:
 	var data := GameData.new()
 	var map := HexMap.new(5, 5, 1)
@@ -45,8 +46,12 @@ func test_found_city_claims_ring() -> void:
 		if t.city_id == 0:
 			claimed += 1
 			check_eq(t.owner_id, 0)
-			check(Hex.distance(c, Vector2i.ZERO) <= 1, "claimed tile %s outside radius" % c)
-	check_eq(claimed, 7)
+			check(Hex.distance(c, Vector2i.ZERO) <= 2, "claimed tile %s outside radius" % c)
+	check_eq(state.data.econ("city_claim_radius"), 2.0, "control range is 2 tiles")
+	check_eq(claimed, 19)
+	check_eq(state.cities[0].border_radius, 2)
+	check_eq(state.project_city(state.cities[0])["tiles_worked"], 7)
+	check_eq(state.project_city(state.cities[0])["tiles_claimed"], 19)
 	check_eq(state.map.get_tile(Vector2i.ZERO).improvement, "city")
 	check(state.city_at(Vector2i.ZERO) != null, "city_at finds the city")
 

@@ -47,7 +47,7 @@ docs/        Design doc snapshot.
   Mouse and keyboard (`camera_controller.gd`, `main._unhandled_input`): left click selects,
   right click moves the selected unit, left or middle drag and WASD/arrows pan, wheel and
   +/- zoom, Enter or Space ends the round, Tab selects the next unit, Esc deselects, 1-9
-  press the numbered actions. HUD buttons take no keyboard focus so keys reach the game.
+  press the numbered actions (on the open city tab when the city screen is up), Q/E switch city tabs. HUD buttons take no keyboard focus so keys reach the game.
   Touch still works for the Android port (tap selects, tap a blue tile moves, drag pans,
   pinch zooms); mouse events the engine makes up from touches are ignored.
 
@@ -110,6 +110,17 @@ Yields join the tile's stats before seasonal multipliers; upkeep and stamina/mor
 per city in `Economy.improvement_effects`. Training and building count down in
 `_resolve_end_of_round`, and what finished is in `GameState.last_round_events` for the HUD.
 Military camps wait for combat engineers (step 5). Settlers don't eat yet.
+
+Borders and city screen (Dec 11, on top of step 4): a city claims free tiles out to
+`city_claim_radius` (2) and works only tiles within `city_work_radius` (1) plus developed tiles
+(`Economy.base_production`). `City.border_radius` grows a ring for every `borders.population_per_ring`
+people grown while morale >= `borders.high_morale` (`GameState._advance_border`, after the economy
+resolves), or when bought (`can_buy_border` / `buy_border`, gold price rises per ring). Growth never
+takes owned tiles and stops at `borders.max_radius`; a grown ring is a `"border"` round event. The
+city screen (`Hud.show_city_screen`) is a tabbed panel on the right: main.gd builds each tab as
+blocks (heading, text, numbered actions, choice rows) in `_city_pages`. Choice rows send
+`"pace:<id>"` / `"rations:<id>"` through `action_pressed`; Q/E switch tabs, 1-9 press the open tab's
+numbered buttons, Esc or Close shuts it.
 
 Web build: Project → Export → Add Web preset with Thread Support off (no special server headers
 needed). `project.godot` switches the web build to the Compatibility renderer.

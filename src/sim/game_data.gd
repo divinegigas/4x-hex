@@ -95,6 +95,12 @@ func econ(key: String, default_value: float = 0.0) -> float:
 	return float(economy.get(key, default_value))
 
 
+## A value from economy.json's "borders" block, e.g. border_value("high_morale").
+func border_value(key: String, default_value: float = 0.0) -> float:
+	var b: Dictionary = economy.get("borders", {})
+	return float(b.get(key, default_value))
+
+
 ## Storage cap for a resource, or INF when it has none.
 func storage_cap(resource: String) -> float:
 	var caps: Dictionary = economy.get("storage_caps", {})
@@ -206,9 +212,17 @@ func _validate() -> void:
 		for s in season_order:
 			if not Color.html_is_valid(str(colors.get(s, ""))):
 				errors.append("terrain.json: '%s' has no valid %s colour" % [id, s])
-	for key in ["food_per_pop", "manpower_per_pop", "starvation_shrink_rate", "growth_rate", "min_population", "city_claim_radius"]:
+	for key in ["food_per_pop", "manpower_per_pop", "starvation_shrink_rate", "growth_rate", "min_population", "city_claim_radius", "city_work_radius"]:
 		if not economy.has(key):
 			errors.append("economy.json: missing '%s'" % key)
+	var borders: Dictionary = economy.get("borders", {})
+	for key in ["high_morale", "population_per_ring", "max_radius", "buy_gold_base", "buy_gold_per_ring"]:
+		if not borders.has(key):
+			errors.append("economy.json: borders is missing '%s'" % key)
+	if float(borders.get("population_per_ring", 1.0)) <= 0.0:
+		errors.append("economy.json: borders.population_per_ring must be above 0")
+	if int(borders.get("max_radius", 0)) < int(economy.get("city_claim_radius", 0)):
+		errors.append("economy.json: borders.max_radius is below city_claim_radius")
 	var site_terrains: Array = economy.get("city_site_terrains", [])
 	for id in site_terrains:
 		if not terrains.has(str(id)):
