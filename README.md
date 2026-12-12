@@ -42,6 +42,15 @@ the next ring with gold on the Population tab.
 Touch controls still work for the Android port: drag to pan, pinch to zoom, tap to
 select, tap a blue tile to move.
 
+## Art credits
+
+Map tiles, cities and buildings come from the
+[KayKit Medieval Hexagon Pack](https://kaylousberg.itch.io/kaykit-medieval-hexagon) (free version 1.0)
+by Kay Lousberg ([www.kaylousberg.com](https://www.kaylousberg.com)), released under
+[CC0 1.0](http://creativecommons.org/publicdomain/zero/1.0/). Thank you, Kay. The models used are
+in `tools/kaykit_source` (with the pack's licence) and are baked into the dark-lit sprite sheet in
+`assets/tiles` by `tools/bake_tiles.gd` (see CLAUDE.md).
+
 ## Android export
 
 In the editor: Editor → Manage Export Templates (install 4.3 templates), set the

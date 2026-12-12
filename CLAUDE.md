@@ -19,6 +19,9 @@ src/main.gd  Wires sim -> view/ui. Only place that knows about all three.
 scenes/      main.tscn (just Main + script).
 tests/       Headless tests for src/sim (and pure view math).
 docs/        Design doc snapshot.
+assets/      Baked art (assets/tiles: KayKit sprite sheet + index). Generated, don't edit by hand.
+tools/       Offline tools: bake_tiles.gd and its settings; kaykit_source/ holds the KayKit models
+             (has .gdignore, so the game never imports or ships them).
 ```
 
 ## Conventions
@@ -77,7 +80,7 @@ CI (`.github/workflows/tests.yml`) runs the same tests on every push.
 11. [ ] City states (mini-AI)
 12. [ ] Rival player AI
 13. [ ] Tech tree depth and victory conditions
-14. [ ] Art, audio and polish
+14. [ ] Art, audio and polish (first pass Dec 12: KayKit tiles, buildings, dark lighting, fog)
 15. [ ] Additional races, then Grey Aliens
 
 Map notes: `src/sim/map_generator.gd` runs ocean -> coast buffer -> land terrain -> rivers ->
@@ -150,6 +153,31 @@ Citizens, production and districts (Dec 12, on top of borders):
   changed (and their neighbours, for border edges). Units, cities, highlights, hover, selection
   and citizen marks are on a separate overlay node. `IsoMapGeometry.pick` uses a grid of buckets.
   Call `map_view.refresh()` after changing game state, not `queue_redraw()`.
+
+Tile art (Dec 12): the map's look comes from the KayKit Medieval Hexagon Pack (free 1.0, CC0,
+Kay Lousberg; credited in README). The 3D models are not used at runtime. `tools/bake_tiles.gd`
+renders each tile, river piece and building with an orthographic camera tilted to match
+`iso_y_scale` and `hex_size`, under the dark lighting in `tools/kaykit_bake.json` (moonlight,
+violet ambient, colour grading, grass repainted to moss, winter copies with snow and ice), and
+packs them into `assets/tiles/kaykit_atlas.png` + `.json` (sprite rects, tile-centre origins,
+which hex sides each river piece's water reaches). Re-bake after changing the bake settings or
+`hex_size` / `iso_y_scale` (needs a display; on a server use Xvfb):
+`xvfb-run -a godot --path . --rendering-driver opengl3 --script res://tools/bake_tiles.gd`, then
+`godot --headless --import`. The atlas imports with mipmaps (`.import` file) for zoomed-out views.
+- `src/view/tile_art.gd` (pure, tested in `tests/test_tile_art.gd`) picks sprites: terrain variant
+  by coordinate hash, improvement ground swaps (fields and districts on plain ground, lumber camp
+  on felled trees), river piece by neighbouring rivers and water, building colour nearest the
+  owner's banner hue. Rules live in `view.json` `tile_art`.
+- `MapView` draws each tile, in back-to-front order inside its band mesh, as: walls (plain colour
+  from the atlas's white block), the ground sprite, a faint grid, then the city or improvement
+  sprite. One draw per band with the atlas texture. Tints (world, season, terrain, building,
+  ravaged) are vertex colours from `view.json`.
+- Above the bands: `FogLayer` (one rect with `src/view/fog.gdshader`, drifting noise), then
+  `BorderLayer` (all territory lines in one mesh, drawn above land and fog so borders always
+  read, even behind mountains), then the overlay (units, highlights). `make_vignette_layer` adds
+  a screen-edge shadow on CanvasLayer 1; the HUD is on layer 2. Cities are now sprites in the
+  band mesh (the band signature includes the city), not overlay drawings.
+- Units are still placeholder drawings (the free pack has none).
 
 Web build: Project → Export → Add Web preset with Thread Support off (no special server headers
 needed). `project.godot` switches the web build to the Compatibility renderer.

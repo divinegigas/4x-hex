@@ -1,0 +1,117 @@
+## Which baked KayKit sprite each tile, building and river shows.
+## Pure (no Nodes): reads the atlas index (assets/tiles/kaykit_atlas.json, made
+## by tools/bake_tiles.gd) and the picking rules in data/view.json `tile_art`,
+## so it can be tested headless.
+extends RefCounted
+
+const ATLAS_JSON := "res://assets/tiles/kaykit_atlas.json"
+const ATLAS_PNG := "res://assets/tiles/kaykit_atlas.png"
+
+## Atlas pixels per world pixel.
+var supersample := 1.5
+## name -> {"rect": Rect2 (atlas pixels), "origin": Vector2 (tile centre inside rect)}
+var sprites := {}
+## [{"name": String, "mask": int}] river sprites and the hex sides their water reaches.
+var rivers: Array = []
+## Atlas rect of a plain white block, for untextured shapes.
+var white := Rect2(2, 2, 8, 8)
+## data/view.json tile_art.
+var rules := {}
+var errors: PackedStringArray = []
+
+
+func _init(view_config: Dictionary = {}, atlas_path: String = ATLAS_JSON) -> void:
+	rules = view_config.get("tile_art", {})
+	if not FileAccess.file_exists(atlas_path):
+		errors.append("Missing tile atlas index %s" % atlas_path)
+		return
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(atlas_path))
+	if typeof(parsed) != TYPE_DICTIONARY:
+		errors.append("Could not parse %s" % atlas_path)
+		return
+	supersample = float(parsed.get("supersample", 1.5))
+	var w: Array = parsed.get("white", [2, 2, 8, 8])
+	white = Rect2(float(w[0]), float(w[1]), float(w[2]), float(w[3]))
+	var raw: Dictionary = parsed.get("sprites", {})
+	for name in raw:
+		var r: Array = raw[name]["rect"]
+		var o: Array = raw[name]["origin"]
+		sprites[name] = {
+			"rect": Rect2(float(r[0]), float(r[1]), float(r[2]), float(r[3])),
+			"origin": Vector2(float(o[0]), float(o[1])),
+		}
+	rivers = parsed.get("rivers", [])
+
+
+func has_sprite(name: String) -> bool:
+	return sprites.has(name)
+
+
+## Same coordinate -> same variant, so the map looks the same every time.
+static func variant_index(c: Vector2i, count: int) -> int:
+	if count <= 1:
+		return 0
+	var h: int = (c.x * 73856093) ^ (c.y * 19349663)
+	return posmod(h, count)
+
+
+## The ground sprite for a tile. `river_strong` / `river_weak` are the masks of
+## neighbouring river tiles and other water (only used for river terrain).
+func terrain_sprite(terrain: String, c: Vector2i, winter: bool, improvement: String = "", river_strong: int = 0, river_weak: int = 0) -> String:
+	var name := ""
+	var bases: Dictionary = rules.get("improvement_ground", {})
+	if improvement != "" and bases.has(improvement):
+		name = str(bases[improvement])
+	elif terrain == "river":
+		name = river_sprite(river_strong, river_weak)
+	else:
+		var by_terrain: Dictionary = rules.get("terrain", {})
+		var options: Array = by_terrain.get(terrain, [rules.get("fallback", "grass")])
+		name = str(options[variant_index(c, options.size())])
+	if winter and sprites.has(name + "@winter"):
+		return name + "@winter"
+	return name
+
+
+## Pick the river piece whose water best matches the wanted sides: river
+## neighbours count most, then lakes and the sea; water running into dry land
+## costs, and a river neighbour left unjoined costs a little.
+func river_sprite(strong: int, weak: int) -> String:
+	var best := ""
+	var best_score := -1000
+	for r in rivers:
+		var m := int(r["mask"])
+		var score := 3 * _bits(m & strong) + _bits(m & weak) - 2 * _bits(m & ~(strong | weak)) - _bits(strong & ~m)
+		if score > best_score or (score == best_score and str(r["name"]) < best):
+			best_score = score
+			best = str(r["name"])
+	return best if best != "" else str(rules.get("fallback", "grass"))
+
+
+static func _bits(v: int) -> int:
+	var n := 0
+	var x := v & 63
+	while x != 0:
+		n += x & 1
+		x >>= 1
+	return n
+
+
+## The building sprite for an improvement or "city", in the KayKit colour
+## closest to the owner's banner. "" if there is none.
+func building_sprite(kind: String, banner: Color) -> String:
+	if sprites.has(kind):
+		return kind
+	var best := ""
+	var best_d := 10.0
+	var colors: Dictionary = rules.get("building_hues", {"blue": 0.6, "red": 0.0, "green": 0.33, "yellow": 0.13})
+	for color in colors:
+		var name := "%s_%s" % [kind, color]
+		if not sprites.has(name):
+			continue
+		var d := absf(banner.h - float(colors[color]))
+		d = minf(d, 1.0 - d)
+		if d < best_d:
+			best_d = d
+			best = name
+	return best
