@@ -71,10 +71,12 @@ CI (`.github/workflows/tests.yml`) runs the same tests on every push.
 2. [x] One city: resources, food balance, storage cap
 3. [x] Pace, rations, stamina and morale for cities
 4. [x] City expansion: Settlers found cities; Engineers build adjoining districts, farms, mines over rounds
-5. [ ] Combat units, combat engineers, military camps and movement
+5. [ ] Combat units and armies led by generals, city reserves, reinforcements, combat engineers, military camps and movement
+   (plan in design doc section 15, "Step 5 plan": five PRs, units + reserve -> generals + armies -> reinforcements -> combat engineers + camps -> army orders/display; no fighting until step 7)
 6. [ ] Supply network: radius, camps, roads overlay, connectivity check, starvation
 7. [ ] Auto-resolved combat with the battle preview
-8. [ ] Commanders, officers and XP
+8. [ ] Lieutenants and splitting armies, general bonuses, the general pool and battle XP
+   ("general" = commander and "lieutenant" = officer in the design doc; every army has a general whose level caps it at up to 6 units)
 9. [ ] Savages and lair spawning
 10. [ ] Mercenaries and the bounty purse
 11. [ ] City states (mini-AI)
@@ -196,6 +198,12 @@ which hex sides each river piece's water reaches). Re-bake after changing the ba
 
 Web build: Project → Export → Add Web preset with Thread Support off (no special server headers
 needed). `project.godot` switches the web build to the Compatibility renderer.
+
+Army rules for step 5 (Arlo, Dec 12; numbers are placeholders for data files): one army per tile, up to 6 units
+capped by the general's level (2 at level 1, +1 per level), army moves at its slowest unit's speed; unit cost is
+food + gold + manpower; tier 1 = 100 health / 10 damage, +50% per tier; siege strong vs walls and camps, weak vs
+units. Trained units wait in the city reserve (defence), reinforce a general's army, or garrison a supply camp.
+Army art for now: the baked KayKit Adventurers figures (`unit_knight`, `unit_rogue`, `unit_mage`).
 
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

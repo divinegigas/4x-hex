@@ -39,7 +39,7 @@ func _claimed(state: GameState, city_id: int) -> int:
 func test_border_data_loads() -> void:
 	var data := GameData.new()
 	check(data.errors.is_empty(), ", ".join(data.errors))
-	check_eq(data.border_value("high_morale"), 120.0)
+	check_eq(data.border_value("high_morale"), 110.0)
 	check_eq(data.border_value("population_per_ring"), 2.0)
 
 

@@ -36,7 +36,7 @@ what is being made and what you can start; **Citizens** shows which tiles your p
 (one tile per person; click your city's land on the map to move them, or pick a focus);
 **Population** shows people, morale and the border; **Agriculture** shows food and rations;
 **Economics** shows income and districts. A city controls land 2 tiles out (outlined in
-blue). Keep morale at 120 or more and every 2 new people push the border out a ring, or buy
+blue). Keep morale at 110 or more and every 2 new people push the border out a ring, or buy
 the next ring with gold on the Population tab.
 
 Touch controls still work for the Android port: drag to pan, pinch to zoom, tap to
