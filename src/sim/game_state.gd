@@ -4,6 +4,8 @@
 extends RefCounted
 
 signal season_changed(season_id: String)
+## A tile's terrain changed (engineers cleared a forest); the view rebuilds it.
+signal terrain_changed(coord: Vector2i)
 
 const GameData = preload("res://src/sim/game_data.gd")
 const HexMap = preload("res://src/sim/hex_map.gd")
@@ -27,6 +29,7 @@ var _next_unit_id: int = 0
 ## What finished in the last end_round, for the HUD: dictionaries
 ## {"kind": "trained", "unit_id", "city_id"} and
 ## {"kind": "built", "improvement", "coord", "city_id"} and
+## {"kind": "cleared", "coord", "terrain", "gain"} when engineers clear a forest and
 ## {"kind": "border", "city_id", "radius", "claimed"} when a border grows.
 ## Also {"kind": "season", "season", "shift"} when the season changes or a
 ## shifted winter starts early or lingers ("shift" is "", "early" or "late").
@@ -142,12 +145,14 @@ func found_city(owner_id: int, at: Vector2i, display_name: String) -> City:
 	city.stamina = data.condition_value("stamina", "start", 100.0)
 	city.morale = data.condition_value("morale", "start", 100.0)
 	city.border_radius = int(data.econ("city_claim_radius", 1))
+	city.focus = str(data.economy.get("citizens", {}).get("default_focus", "balanced"))
 	cities.append(city)
 	var centre := map.get_tile(at)
 	centre.owner_id = owner_id
 	centre.city_id = city.id
 	_claim_within(city, city.border_radius)
 	centre.improvement = "city"
+	sync_citizens(city)
 	return city
 
 
@@ -193,6 +198,7 @@ func grow_border(city: City) -> int:
 		return -1
 	city.border_radius += 1
 	var claimed := _claim_within(city, city.border_radius)
+	sync_citizens(city)
 	last_round_events.append({"kind": "border", "city_id": city.id, "radius": city.border_radius, "claimed": claimed})
 	return claimed
 
@@ -237,6 +243,148 @@ func _advance_border(city: City, report: Dictionary) -> void:
 		grow_border(city)
 
 
+# --- Citizens: one worked tile per whole person (Arlo, Dec 11) ---
+
+## How many citizens the city has to put on tiles (the centre needs none).
+func citizen_slots(city: City) -> int:
+	return Economy.citizen_slots(city)
+
+
+## Citizens not working a tile (none are idle while workable tiles are free).
+func free_citizens(city: City) -> int:
+	return maxi(0, citizen_slots(city) - city.worked.size())
+
+
+func is_workable(city: City, c: Vector2i) -> bool:
+	return Economy.is_workable(data, map, city, c)
+
+
+## Claimed tiles a citizen could work, worked or not, best first for the city's focus.
+func workable_tiles(city: City) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for c in map.tiles:
+		if is_workable(city, c):
+			out.append(c)
+	_sort_by_score(city, out)
+	return out
+
+
+## Focus ids in economy.json order.
+func focus_ids() -> PackedStringArray:
+	return PackedStringArray(data.economy.get("citizens", {}).get("focus", {}).keys())
+
+
+func focus_name(focus_id: String) -> String:
+	var f: Dictionary = data.economy.get("citizens", {}).get("focus", {}).get(focus_id, {})
+	return str(f.get("name", focus_id.capitalize()))
+
+
+## How much the city's focus likes tile `c`: season-neutral yields x focus weights.
+func tile_score(city: City, c: Vector2i) -> float:
+	var weights: Dictionary = data.economy.get("citizens", {}).get("focus", {}).get(city.focus, {})
+	var s: Dictionary = map.get_tile(c).neutral_stats(data)
+	var score := 0.0
+	for k in Economy.YIELD_KEYS:
+		score += float(weights.get(k, 1.0)) * float(s[k])
+	return score
+
+
+## Best first; ties go to the lower coordinate so games replay exactly.
+func _sort_by_score(city: City, coords: Array[Vector2i]) -> void:
+	var scores := {}
+	for c in coords:
+		scores[c] = tile_score(city, c)
+	coords.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		if not is_equal_approx(float(scores[a]), float(scores[b])):
+			return float(scores[a]) > float(scores[b])
+		if a.y != b.y:
+			return a.y < b.y
+		return a.x < b.x
+	)
+
+
+## Keep the worked list valid: drop tiles the city can no longer work, send the
+## people from the worst tiles home when the city has shrunk, and put free
+## citizens on the best free tiles for the city's focus. Player choices stay.
+func sync_citizens(city: City) -> void:
+	var keep: Array[Vector2i] = []
+	for c in city.worked:
+		if is_workable(city, c) and not keep.has(c):
+			keep.append(c)
+	var slots := citizen_slots(city)
+	if keep.size() > slots:
+		var ranked := keep.duplicate()
+		_sort_by_score(city, ranked)
+		var drop := ranked.slice(slots)
+		keep = keep.filter(func(c: Vector2i) -> bool: return not drop.has(c))
+	city.worked = keep
+	if city.worked.size() < slots:
+		for c in workable_tiles(city):
+			if city.worked.size() >= slots:
+				break
+			if not city.worked.has(c):
+				city.worked.append(c)
+
+
+## "" when a citizen can be put on tile `c`, otherwise why not.
+func can_work_tile(city: City, c: Vector2i) -> String:
+	if c == city.coord:
+		return "The city centre is always worked"
+	var tile := map.get_tile(c)
+	if tile == null or tile.city_id != city.id:
+		return "Not %s's land" % city.city_name
+	if not is_workable(city, c):
+		return "Districts need no workers"
+	if city.worked.has(c):
+		return "Already worked"
+	if citizen_slots(city) == 0:
+		return "No citizens"
+	return ""
+
+
+## Put a citizen on tile `c`. With nobody free, the citizen on the worst worked
+## tile (for the city's focus) moves over. Returns the tile they left, the
+## tile itself when a free citizen took it, or null when it can't be worked.
+func work_tile(city: City, c: Vector2i) -> Variant:
+	if can_work_tile(city, c) != "":
+		return null
+	if free_citizens(city) > 0:
+		city.worked.append(c)
+		return c
+	var ranked := city.worked.duplicate()
+	_sort_by_score(city, ranked)
+	var moved_from: Vector2i = ranked[ranked.size() - 1]
+	city.worked.erase(moved_from)
+	city.worked.append(c)
+	return moved_from
+
+
+## Take the citizen off tile `c`; they stay idle until given a tile or the
+## round ends (idle citizens go to the best free tile at the end of the round).
+func stop_working(city: City, c: Vector2i) -> bool:
+	if not city.worked.has(c):
+		return false
+	city.worked.erase(c)
+	return true
+
+
+## Change the city's focus; new citizens follow it. `reassign` also moves
+## everybody to the best tiles for it.
+func set_city_focus(city: City, focus_id: String, reassign: bool = false) -> bool:
+	if not data.economy.get("citizens", {}).get("focus", {}).has(focus_id):
+		return false
+	city.focus = focus_id
+	if reassign:
+		reassign_citizens(city)
+	return true
+
+
+## Everybody back on the best tiles for the city's focus.
+func reassign_citizens(city: City) -> void:
+	city.worked.clear()
+	sync_citizens(city)
+
+
 func city_at(c: Vector2i) -> City:
 	for city in cities:
 		if city.coord == c:
@@ -269,6 +417,19 @@ func set_city_rations(city: City, rations_id: String) -> bool:
 ## What a city's economy will do at the end of this round (nothing is changed).
 func project_city(city: City) -> Dictionary:
 	return Economy.project(data, map, city, season())
+
+
+## Production the city puts into training and building each round.
+func production_rate(city: City) -> float:
+	return float(Economy.production_rate(data, map, city)["rate"])
+
+
+## Rounds to finish `work` more production at the city's current rate.
+func rounds_for(city: City, work: float) -> int:
+	var rate := production_rate(city) if city != null else 1.0
+	if work <= 0.0:
+		return 0
+	return maxi(1, ceili(work / maxf(rate, 0.001) - 0.0001))
 
 
 # --- Units and movement (build step 4: Settlers and Engineers; step 5 adds the rest) ---
@@ -368,7 +529,8 @@ func can_train(city: City, type_id: String) -> String:
 	if t.is_empty():
 		return "Unknown unit"
 	if city.training != "":
-		return "Already training %s (%d round%s left)" % [data.unit_name(city.training), city.training_rounds_left, "" if city.training_rounds_left == 1 else "s"]
+		var left := training_rounds_left(city)
+		return "Already training %s (%d round%s left)" % [data.unit_name(city.training), left, "" if left == 1 else "s"]
 	var pop_cost := float(t.get("train_population", 0.0))
 	var keep := float(t.get("min_city_population_after_training", 1.0))
 	if city.population - pop_cost < keep:
@@ -385,13 +547,26 @@ func start_training(city: City, type_id: String) -> bool:
 	_pay(city, t.get("train_cost", {}))
 	city.population -= float(t.get("train_population", 0.0))
 	city.training = type_id
-	city.training_rounds_left = maxi(1, int(t.get("train_rounds", 1)))
+	city.training_progress = 0.0
+	sync_citizens(city)
 	return true
 
 
-## Rounds a unit type takes to train.
-func train_rounds(type_id: String) -> int:
-	return maxi(1, int(data.unit_type(type_id).get("train_rounds", 1)))
+## Production a unit type needs.
+func train_work(type_id: String) -> float:
+	return maxf(1.0, float(data.unit_type(type_id).get("train_work", 1.0)))
+
+
+## Rounds a unit type would take to train in `city` at its current production.
+func train_rounds(type_id: String, city: City) -> int:
+	return rounds_for(city, train_work(type_id))
+
+
+## Rounds until the city's current training finishes (0 when idle).
+func training_rounds_left(city: City) -> int:
+	if city.training == "":
+		return 0
+	return rounds_for(city, train_work(city.training) - city.training_progress)
 
 
 ## The city tile if it is free, otherwise the nearest free walkable tile.
@@ -406,14 +581,17 @@ func free_tile_near(at: Vector2i) -> Variant:
 	return null
 
 
-## End of round: training counts down, finished units appear.
-func _advance_training() -> Array[Unit]:
+## End of round: training gains the city's production rate (`rates`: city id
+## -> rate at the start of resolution); finished units appear.
+func _advance_training(rates: Dictionary) -> Array[Unit]:
 	var done: Array[Unit] = []
 	for city in cities:
 		if city.training == "":
 			continue
-		city.training_rounds_left = maxi(0, city.training_rounds_left - 1)
-		if city.training_rounds_left > 0:
+		var work := train_work(city.training)
+		if city.training_progress < work:
+			city.training_progress = minf(work, city.training_progress + float(rates.get(city.id, 0.0)))
+		if city.training_progress < work - 0.0001:
 			continue
 		var spot = free_tile_near(city.coord)
 		if spot == null:
@@ -422,6 +600,7 @@ func _advance_training() -> Array[Unit]:
 		done.append(fresh)
 		last_round_events.append({"kind": "trained", "unit_id": fresh.id, "city_id": city.id})
 		city.training = ""
+		city.training_progress = 0.0
 	return done
 
 
@@ -453,6 +632,7 @@ func found_city_with(u: Unit) -> City:
 	var city := found_city(u.owner_id, u.coord, next_city_name(u.owner_id))
 	city.population = float(settle.get("population", 1.0))
 	city.food = float(settle.get("food", 0.0))
+	sync_citizens(city)
 	remove_unit(u)
 	return city
 
@@ -511,9 +691,32 @@ func improvement_city(owner_id: int, improvement_id: String, at: Vector2i) -> Ci
 	return best
 
 
-## Rounds an improvement takes to build.
-func build_rounds(improvement_id: String) -> int:
-	return maxi(1, int(data.improvement(improvement_id).get("build_rounds", 1)))
+## Production an improvement needs.
+func build_work(improvement_id: String) -> float:
+	return maxf(1.0, float(data.improvement(improvement_id).get("build_work", 1.0)))
+
+
+## Rounds an improvement would take for `city` at its current production.
+func build_rounds(improvement_id: String, city: City) -> int:
+	return rounds_for(city, build_work(improvement_id))
+
+
+## Rounds until the unit's job is done: improvements at their city's current
+## production, clearing at one a round. 0 when idle.
+func job_rounds_left(u: Unit) -> int:
+	if u.job == "":
+		return 0
+	var left := u.job_work - u.job_progress
+	if u.job == "clear":
+		return maxi(1, ceili(left - 0.0001))
+	return rounds_for(get_city(u.job_city_id), left)
+
+
+## What the unit is doing, for the HUD: "building a farm", "clearing the forest".
+func job_label(u: Unit) -> String:
+	if u.job == "clear":
+		return "clearing the %s" % data.terrain_name(map.get_tile(u.coord).terrain).to_lower()
+	return "building a %s" % data.improvement_name(u.job).to_lower()
 
 
 ## "" when this unit can start building the improvement where it stands,
@@ -522,7 +725,7 @@ func can_build(u: Unit, improvement_id: String) -> String:
 	if not bool(data.unit_type(u.type_id).get("builds", false)):
 		return "%s cannot build" % data.unit_name(u.type_id)
 	if u.job != "":
-		return "Already building a %s" % data.improvement_name(u.job).to_lower()
+		return "Already %s" % job_label(u)
 	var city := improvement_city(u.owner_id, improvement_id, u.coord)
 	if city == null:
 		var reason := "No city of yours can use this tile"
@@ -545,16 +748,88 @@ func start_building(u: Unit, improvement_id: String) -> bool:
 	_pay(city, data.improvement(improvement_id).get("cost", {}))
 	u.job = improvement_id
 	u.job_city_id = city.id
-	u.job_rounds_left = build_rounds(improvement_id)
+	u.job_progress = 0.0
+	u.job_work = build_work(improvement_id)
 	u.moves_left = 0.0
 	return true
+
+
+# --- Clearing terrain (engineers clear forests into plains, Arlo Dec 11) ---
+
+## The clearing rule for the terrain under `at` (improvements.json "clearing"), or {}.
+func clearing_for(at: Vector2i) -> Dictionary:
+	var tile := map.get_tile(at)
+	if tile == null:
+		return {}
+	var all: Dictionary = data.improvement_doc.get("clearing", {})
+	return all.get(tile.terrain, {})
+
+
+## "" when this unit can clear the terrain it stands on, otherwise why not.
+func can_clear(u: Unit) -> String:
+	if not bool(data.unit_type(u.type_id).get("builds", false)):
+		return "%s cannot clear land" % data.unit_name(u.type_id)
+	if u.job != "":
+		return "Already %s" % job_label(u)
+	var tile := map.get_tile(u.coord)
+	var rule := clearing_for(u.coord)
+	if rule.is_empty():
+		return "Nothing to clear on %s" % data.terrain_name(tile.terrain).to_lower()
+	if tile.improvement != "":
+		return "Not on a developed tile"
+	if tile.owner_id >= 0 and tile.owner_id != u.owner_id:
+		return "This land belongs to someone else"
+	var faction := get_faction(u.owner_id)
+	var short: PackedStringArray = []
+	var cost: Dictionary = rule.get("cost", {})
+	for k in cost:
+		var have := float(faction.treasury.get(k, 0.0)) if faction != null else 0.0
+		if have < float(cost[k]):
+			short.append("%s %d/%d" % [str(k).capitalize(), floori(have), ceili(float(cost[k]))])
+	if not short.is_empty():
+		return "Not enough: " + ", ".join(short)
+	return ""
+
+
+## Start clearing: pays now (treasury), the tile changes after `rounds` rounds.
+func start_clearing(u: Unit) -> bool:
+	if can_clear(u) != "":
+		return false
+	var rule := clearing_for(u.coord)
+	var faction := get_faction(u.owner_id)
+	var cost: Dictionary = rule.get("cost", {})
+	for k in cost:
+		faction.treasury[k] = float(faction.treasury.get(k, 0.0)) - float(cost[k])
+	u.job = "clear"
+	u.job_city_id = -1
+	u.job_progress = 0.0
+	u.job_work = maxf(1.0, float(rule.get("rounds", 1)))
+	u.moves_left = 0.0
+	return true
+
+
+## Finish clearing: the terrain changes and the gain goes to the treasury.
+func _finish_clearing(u: Unit) -> void:
+	var tile := map.get_tile(u.coord)
+	var rule := clearing_for(u.coord)
+	if rule.is_empty() or tile.improvement != "":
+		return
+	var faction := get_faction(u.owner_id)
+	var gain: Dictionary = rule.get("gain", {})
+	if faction != null:
+		for k in gain:
+			faction.treasury[k] = float(faction.treasury.get(k, 0.0)) + float(gain[k])
+	tile.terrain = str(rule.get("becomes", tile.terrain))
+	last_round_events.append({"kind": "cleared", "coord": u.coord, "terrain": tile.terrain, "gain": gain.duplicate()})
+	terrain_changed.emit(u.coord)
 
 
 ## Stop work: the engineer is free again; the work and its cost are lost.
 func stop_building(u: Unit) -> void:
 	u.job = ""
 	u.job_city_id = -1
-	u.job_rounds_left = 0
+	u.job_progress = 0.0
+	u.job_work = 0.0
 
 
 ## Put a finished improvement on the map and claim the tile for the city.
@@ -564,16 +839,23 @@ func place_improvement(city: City, improvement_id: String, at: Vector2i) -> void
 	tile.improvement = improvement_id
 	tile.owner_id = city.owner_id
 	tile.city_id = city.id
+	sync_citizens(city)
 
 
-## End of round: work counts down, finished improvements appear.
-func _advance_building() -> Array[Vector2i]:
+## End of round: improvements gain their city's production rate (`rates`),
+## clearing gains one round; finished work appears.
+func _advance_building(rates: Dictionary) -> Array[Vector2i]:
 	var done: Array[Vector2i] = []
 	for u in units:
 		if u.job == "":
 			continue
-		u.job_rounds_left = maxi(0, u.job_rounds_left - 1)
-		if u.job_rounds_left > 0:
+		var step := 1.0 if u.job == "clear" else float(rates.get(u.job_city_id, 0.0))
+		u.job_progress = minf(u.job_work, u.job_progress + step)
+		if u.job_progress < u.job_work - 0.0001:
+			continue
+		if u.job == "clear":
+			_finish_clearing(u)
+			stop_building(u)
 			continue
 		var city := get_city(u.job_city_id)
 		if city != null and map.get_tile(u.coord).improvement == "":
@@ -624,13 +906,19 @@ func _resolve_end_of_round() -> void:
 	last_round_events.clear()
 	# Food production and consumption use the season of the round just played.
 	# Stamina, morale and rebellion rolls resolve here too (doc section 8).
+	# Production rates are taken before anything changes, so this round's
+	# pace and morale set this round's building speed.
+	var rates := {}
+	for city in cities:
+		rates[city.id] = production_rate(city)
 	for city in cities:
 		var report := project_city(city)
 		var rebelled := rng.randf() < float(report["rebellion_chance"])
 		Economy.apply(data, report, city, get_faction(city.owner_id), rebelled)
 		_advance_border(city, report)
-	_advance_building()
-	_advance_training()
+		sync_citizens(city)
+	_advance_building(rates)
+	_advance_training(rates)
 	# Build steps 5-6: army condition, supply connectivity, army starvation.
 
 
