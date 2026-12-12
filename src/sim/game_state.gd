@@ -26,7 +26,8 @@ var units: Array[Unit] = []
 var _next_unit_id: int = 0
 ## What finished in the last end_round, for the HUD: dictionaries
 ## {"kind": "trained", "unit_id", "city_id"} and
-## {"kind": "built", "improvement", "coord", "city_id"}.
+## {"kind": "built", "improvement", "coord", "city_id"} and
+## {"kind": "border", "city_id", "radius", "claimed"} when a border grows.
 ## Also {"kind": "season", "season", "shift"} when the season changes or a
 ## shifted winter starts early or lingers ("shift" is "", "early" or "late").
 var last_round_events: Array = []
@@ -134,21 +135,106 @@ func get_faction(id: int) -> Faction:
 	return factions[id]
 
 
-## Found a city at `at` and claim unowned tiles within city_claim_radius.
+## Found a city at `at` and claim unowned tiles within city_claim_radius
+## (the city's starting control range).
 func found_city(owner_id: int, at: Vector2i, display_name: String) -> City:
 	var city := City.new(cities.size(), display_name, owner_id, at)
 	city.stamina = data.condition_value("stamina", "start", 100.0)
 	city.morale = data.condition_value("morale", "start", 100.0)
+	city.border_radius = int(data.econ("city_claim_radius", 1))
 	cities.append(city)
-	var radius := int(data.econ("city_claim_radius", 1))
-	for c in Hex.within(at, radius):
-		var tile := map.get_tile(c)
-		if tile == null or (tile.owner_id >= 0 and c != at):
-			continue
-		tile.owner_id = owner_id
-		tile.city_id = city.id
-	map.get_tile(at).improvement = "city"
+	var centre := map.get_tile(at)
+	centre.owner_id = owner_id
+	centre.city_id = city.id
+	_claim_within(city, city.border_radius)
+	centre.improvement = "city"
 	return city
+
+
+# --- Borders (control range): grow with population at high morale, or bought with gold ---
+
+## Claim every unowned tile within `radius` of the city. Tiles another city or
+## faction already owns are never taken. Returns how many tiles were claimed.
+func _claim_within(city: City, radius: int) -> int:
+	var claimed := 0
+	for c in Hex.within(city.coord, radius):
+		var tile := map.get_tile(c)
+		if tile == null or tile.owner_id >= 0:
+			continue
+		tile.owner_id = city.owner_id
+		tile.city_id = city.id
+		claimed += 1
+	return claimed
+
+
+## Unowned tiles the city's next ring of border would claim.
+func free_tiles_in_next_ring(city: City) -> int:
+	var count := 0
+	for c in Hex.within(city.coord, city.border_radius + 1):
+		var tile := map.get_tile(c)
+		if tile != null and tile.owner_id < 0:
+			count += 1
+	return count
+
+
+func border_max_radius() -> int:
+	return int(data.border_value("max_radius", 5.0))
+
+
+## True while the city's morale is high enough for growth to push its border out.
+func border_morale_ok(city: City) -> bool:
+	return city.morale >= data.border_value("high_morale", 120.0)
+
+
+## Push the border out one ring and claim what is free there. Returns the
+## number of tiles claimed, or -1 when the border is already at its maximum.
+func grow_border(city: City) -> int:
+	if city.border_radius >= border_max_radius():
+		return -1
+	city.border_radius += 1
+	var claimed := _claim_within(city, city.border_radius)
+	last_round_events.append({"kind": "border", "city_id": city.id, "radius": city.border_radius, "claimed": claimed})
+	return claimed
+
+
+## Gold for the next ring: base + per_ring x rings added since founding.
+func border_buy_cost(city: City) -> float:
+	var added := maxi(0, city.border_radius - int(data.econ("city_claim_radius", 1)))
+	return data.border_value("buy_gold_base", 40.0) + data.border_value("buy_gold_per_ring", 20.0) * added
+
+
+## "" when the city can buy its next ring of border now, otherwise why not.
+func can_buy_border(city: City) -> String:
+	if city.border_radius >= border_max_radius():
+		return "Border is at its widest (%d tiles)" % border_max_radius()
+	if free_tiles_in_next_ring(city) == 0:
+		return "No free land in the next ring"
+	return _missing_cost(city, {"gold": border_buy_cost(city)})
+
+
+## Pay gold and push the border out one ring. Returns false if it can't.
+func buy_border(city: City) -> bool:
+	if can_buy_border(city) != "":
+		return false
+	_pay(city, {"gold": border_buy_cost(city)})
+	grow_border(city)
+	return true
+
+
+## End of round: people grown while morale was high count toward the next ring.
+## Growth at lower morale, and people lost, don't move the border either way.
+func _advance_border(city: City, report: Dictionary) -> void:
+	var grown := float(report["population_after"]) - float(report["population_before"])
+	if grown <= 0.0 or float(report["morale_before"]) < data.border_value("high_morale", 120.0):
+		return
+	var per_ring := data.border_value("population_per_ring", 2.0)
+	if city.border_radius >= border_max_radius():
+		city.border_progress = minf(city.border_progress + grown, per_ring)
+		return
+	city.border_progress += grown
+	while city.border_progress >= per_ring and city.border_radius < border_max_radius():
+		city.border_progress -= per_ring
+		grow_border(city)
 
 
 func city_at(c: Vector2i) -> City:
@@ -542,6 +628,7 @@ func _resolve_end_of_round() -> void:
 		var report := project_city(city)
 		var rebelled := rng.randf() < float(report["rebellion_chance"])
 		Economy.apply(data, report, city, get_faction(city.owner_id), rebelled)
+		_advance_border(city, report)
 	_advance_building()
 	_advance_training()
 	# Build steps 5-6: army condition, supply connectivity, army starvation.
