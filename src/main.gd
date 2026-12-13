@@ -401,7 +401,7 @@ func _on_end_round() -> void:
 
 
 ## A new season: the blurred title card ("Summer, Year 1") while the tiles flip
-## in a sweep, then the season's effect (SeasonFx). With the transition off in
+## over like cards in a ripple, then the season's effect (SeasonFx). With the transition off in
 ## Options the map flips at once (MapView handles that itself).
 func _on_season_changed(season_id: String) -> void:
 	map_view.hold_season_change()
@@ -412,9 +412,11 @@ func _on_season_changed(season_id: String) -> void:
 			sub = "%s came a month early" % data.season_name(season_id)
 		"late":
 			sub = "%s is lasting a month longer" % data.season_name(season_id)
-	var flip_time := float(MapView.load_view_config().get("season_transition", {}).get("flip_time", 1.2))
+	var tr: Dictionary = MapView.load_view_config().get("season_transition", {})
+	var flip_time := float(tr.get("flip_time", 1.6))
+	var flip_wait := maxf(float(tr.get("flip_start", 1.0)) - float(tr.get("blur_in", 0.45)), 0.0)
 	season_fx.show_season(season_id, true, "%s, Year %d" % [data.season_name(season_id), state.year()], sub,
-		func() -> void: map_view.start_season_sweep(0.0, flip_time))
+		func() -> void: map_view.start_season_sweep(flip_wait, flip_time))
 	map_view.refresh()
 	if map_view.has_selection:
 		_show_selection(map_view.selected)

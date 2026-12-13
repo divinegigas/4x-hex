@@ -23,6 +23,9 @@ var _blur: ColorRect
 var _burst: CPUParticles2D
 var _title: Label
 var _subtitle: Label
+## Soft halo behind the title: copies of it with wide, faint outlines.
+var _glow: Array[Label] = []
+var _title_font: Font
 var _tween: Tween
 var _textures := {}
 var _blur_amount := 0.0
@@ -60,19 +63,52 @@ func _ready() -> void:
 	_burst.emitting = false
 	add_child(_burst)
 
-	_title = _make_label(int(_tr_cfg.get("title_px", 54)))
-	_subtitle = _make_label(int(_tr_cfg.get("title_px", 54)) / 3)
+	_title_font = _load_title_font()
+	var px := int(_tr_cfg.get("title_px", 54))
+	var glow := Color.html(str(_tr_cfg.get("glow_color", "#ffb35c")))
+	var layers: Array = _tr_cfg.get("glow_layers", [[8, 0.4], [16, 0.2], [28, 0.09]])
+	for i in range(layers.size() - 1, -1, -1):
+		var g := _make_label(px, _title_font)
+		g.label_settings.font_color = Color(glow, float(layers[i][1]))
+		g.label_settings.outline_size = int(layers[i][0])
+		g.label_settings.outline_color = Color(glow, float(layers[i][1]))
+		g.label_settings.shadow_size = 0
+		g.label_settings.shadow_color = Color(0, 0, 0, 0)
+		_glow.append(g)
+	_title = _make_label(px, _title_font)
+	_title.label_settings.outline_size = maxi(3, px / 12)
+	_title.label_settings.shadow_color = Color(0, 0, 0, 0.0)
+	_subtitle = _make_label(px / 3)
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 
 
-func _make_label(px: int) -> Label:
+## The season title's font (view.json season_transition.title_font, a variable font
+## set to title_weight). Falls back to the theme font if the file is missing.
+func _load_title_font() -> Font:
+	var path := str(_tr_cfg.get("title_font", ""))
+	if path == "" or not ResourceLoader.exists(path):
+		return null
+	var base := load(path) as Font
+	if base == null:
+		return null
+	var fv := FontVariation.new()
+	fv.base_font = base
+	var ts := TextServerManager.get_primary_interface()
+	fv.variation_opentype = {ts.name_to_tag("wght"): int(_tr_cfg.get("title_weight", 600))}
+	fv.spacing_glyph = int(_tr_cfg.get("title_spacing", 2))
+	return fv
+
+
+func _make_label(px: int, font: Font = null) -> Label:
 	var l := Label.new()
 	l.set_anchors_preset(Control.PRESET_FULL_RECT)
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	var ls := LabelSettings.new()
+	if font != null:
+		ls.font = font
 	ls.font_size = px
 	ls.font_color = Color.html(str(_tr_cfg.get("title_color", "#ecd9a8")))
 	ls.outline_size = maxi(4, px / 7)
@@ -93,14 +129,15 @@ func _screen() -> Vector2:
 func _layout() -> void:
 	var size := _screen()
 	(_rays.material as ShaderMaterial).set_shader_parameter("aspect", size.x / maxf(size.y, 1.0))
-	_subtitle.offset_top = int(_tr_cfg.get("title_px", 54)) * 1.1
+	_subtitle.offset_top = int(_tr_cfg.get("title_px", 54)) * 1.25
 	if _season != "":
 		_configure(_ambient, _season, false)
 
 
 ## Show season `id`'s steady effect. With `animate`, also run the season change:
-## blur, `title` (and `subtitle`) in the middle, and `on_flip` called when the tiles
-## should start to flip. Without the transition, `on_flip` is called at once.
+## blur, `title` (and `subtitle`) in the middle, and `on_flip` called at full blur
+## to set up the tile flip, which starts at `flip_start`. Without the transition,
+## `on_flip` is called at once.
 func show_season(id: String, animate: bool, title: String = "", subtitle: String = "", on_flip: Callable = Callable()) -> void:
 	_season = id
 	_apply_ambient()
@@ -110,14 +147,20 @@ func show_season(id: String, animate: bool, title: String = "", subtitle: String
 		return
 	if _tween != null and _tween.is_valid():
 		_tween.kill()
+	# Timeline: blur in with the title; the blur clears while the tiles flip over
+	# in a ripple (MapView), so the flip is seen; the title fades last.
 	var blur_in := float(_tr_cfg.get("blur_in", 0.45))
-	var hold := float(_tr_cfg.get("hold", 1.3))
-	var blur_out := float(_tr_cfg.get("blur_out", 0.8))
+	var hold := float(_tr_cfg.get("hold", 0.35))
+	var blur_out := float(_tr_cfg.get("blur_out", 0.6))
+	var title_hold := float(_tr_cfg.get("title_hold", 2.4))
+	var title_fade := float(_tr_cfg.get("title_fade", 0.6))
 	var mat := _blur.material as ShaderMaterial
 	mat.set_shader_parameter("radius", float(_tr_cfg.get("blur_radius", 5.0)))
 	mat.set_shader_parameter("darken", float(_tr_cfg.get("darken", 0.35)))
 	_title.text = title
 	_subtitle.text = subtitle
+	for g in _glow:
+		g.text = title
 	_blur.visible = true
 	if effects_enabled:
 		_configure(_burst, id, true)
@@ -125,20 +168,28 @@ func show_season(id: String, animate: bool, title: String = "", subtitle: String
 	_tween = create_tween()
 	_tween.set_parallel(true)
 	_tween.tween_method(_set_blur, _blur_amount, 1.0, blur_in).set_trans(Tween.TRANS_SINE)
-	_tween.tween_property(_title, "modulate:a", 1.0, blur_in)
-	_tween.tween_property(_subtitle, "modulate:a", 1.0, blur_in)
+	for l in _title_labels():
+		_tween.tween_property(l, "modulate:a", 1.0, blur_in)
 	if on_flip.is_valid():
-		_tween.tween_callback(on_flip).set_delay(float(_tr_cfg.get("flip_start", 0.25)))
+		# Called at full blur, so the map's set-up work is hidden; the tiles start
+		# turning `flip_start` seconds into the change (main.gd passes the gap on).
+		_tween.tween_callback(on_flip).set_delay(blur_in)
 	var out_at := blur_in + hold
 	_tween.tween_method(_set_blur, 1.0, 0.0, blur_out).set_delay(out_at).set_trans(Tween.TRANS_SINE)
-	_tween.tween_property(_title, "modulate:a", 0.0, blur_out).set_delay(out_at)
-	_tween.tween_property(_subtitle, "modulate:a", 0.0, blur_out).set_delay(out_at)
 	_tween.tween_callback(func() -> void: _blur.visible = false).set_delay(out_at + blur_out)
+	for l in _title_labels():
+		_tween.tween_property(l, "modulate:a", 0.0, title_fade).set_delay(title_hold)
+
+
+func _title_labels() -> Array[Label]:
+	var out: Array[Label] = [_title, _subtitle]
+	out.append_array(_glow)
+	return out
 
 
 ## True while the season change is on screen.
 func is_transitioning() -> bool:
-	return _blur.visible
+	return _blur.visible or _title.modulate.a > 0.01
 
 
 func _set_blur(v: float) -> void:

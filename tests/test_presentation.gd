@@ -63,3 +63,21 @@ func test_particle_shapes_are_drawn() -> void:
 				if img.get_pixel(x, y).a > 0.5:
 					solid += 1
 		check(solid > 6, "%s has a visible shape (%d pixels)" % [kind, solid])
+
+
+func test_season_title_font_loads_with_its_licence() -> void:
+	var tr: Dictionary = MapView.load_view_config().get("season_transition", {})
+	var path := str(tr.get("title_font", ""))
+	check(ResourceLoader.exists(path), "title font %s" % path)
+	var f = load(path)
+	check(f is Font, "a font")
+	if f is Font:
+		check(f.has_char("S".unicode_at(0)) and f.has_char("1".unicode_at(0)), "has letters and digits")
+	check(FileAccess.file_exists("res://assets/fonts/GrenzeGotisch-OFL.txt"), "OFL licence sits next to it")
+
+
+func test_card_flip_settings_fit_the_timeline() -> void:
+	var tr: Dictionary = MapView.load_view_config().get("season_transition", {})
+	check(float(tr.get("flip_tile_time", 0.0)) < float(tr.get("flip_time", 0.0)), "one tile flips faster than the ripple")
+	check(float(tr.get("flip_start", 0.0)) + float(tr.get("flip_time", 0.0)) <= float(tr.get("title_hold", 0.0)) + float(tr.get("title_fade", 0.0)) + 0.01, "the title stays up while tiles flip")
+	check(int(tr.get("flip_max_tiles", 0)) > 500, "a normal screen of tiles flips")

@@ -287,8 +287,14 @@ Presentation (Dec 13, after step 5):
   "Reinforcing n" for detachments) counter-scaled by zoom (`unit_badge`).
 - Season change: `src/view/season_fx.gd` (CanvasLayer 2, the HUD is layer 3) blurs the screen
   (`season_blur.gdshader`, use `textureLod` there: plain `texture` with jittered taps goes black),
-  shows "Season, Year n" in the middle, and calls back so `MapView.start_season_sweep` flips the bands
-  top to bottom (`hold_season_change` first, `band_season(i)` while it runs). Each season has a light
+  shows "Season, Year n" in the middle in Grenze Gotisch (`assets/fonts`, OFL) with a glow made of
+  wide faint outlines on copies of the label, and at full blur calls back so
+  `MapView.start_season_sweep(wait, time)` sets up the card flip (`hold_season_change` first). The
+  card flip (`FlipLayer`): each tile on screen gets old and new single-tile meshes and turns over
+  around its vertical axis (x scale about its centre, lifted mid-turn) in a ripple from the screen
+  centre while the blur clears; the bands on screen are hidden meanwhile and rebuilt one a frame
+  afterwards (`_card_flip_step`, ~20 ms a band, so never all at once). Above `flip_max_tiles` it
+  falls back to the band sweep (`band_season(i)`). Each season has a light
   effect (`view.json` `season_fx`: petals, sun rays via `sun_rays.gdshader`, leaves, snow) as
   CPUParticles2D with procedural textures. Both can be switched off in Options.
 - Music: `src/audio/music.gd` loops `data/audio.json` `music.track` with a fade-in; Options has a

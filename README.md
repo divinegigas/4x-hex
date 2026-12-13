@@ -75,6 +75,13 @@ also by Kay Lousberg under CC0 1.0. Their models (trimmed to a few poses by `too
 licences are in `tools/kaykit_source/characters`. The resource piles on improvements (stone, lumber,
 sacks, crates, barrels) are props from the Medieval Hexagon Pack.
 
+## Font
+
+The season title uses [Grenze Gotisch](https://github.com/Omnibus-Type/Grenze-Gotisch) by
+Omnibus-Type (Copyright 2020 The Grenze Gotisch Project Authors), under the SIL Open Font
+License 1.1, which allows bundling it in a game that is sold. The font and its licence are in
+`assets/fonts` (`GrenzeGotisch.ttf`, `GrenzeGotisch-OFL.txt`).
+
 ## Music
 
 The background loop `assets/audio/dark_ambient_loop.ogg` is original to this project: it is
