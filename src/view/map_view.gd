@@ -561,6 +561,10 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 		if geometry.centers.has(c):
 			_draw_citizen(canvas, geometry.centers[c], _citizen_color)
 
+	for city in state.cities:
+		if not city.reserve.is_empty() and geometry.centers.has(city.coord):
+			_draw_reserve(canvas, city)
+
 	for u in state.units:
 		var at: Vector2 = geometry.centers[u.coord]
 		if u.job != "":
@@ -575,6 +579,10 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 			_draw_engineers(canvas, at, banner, u.moves_left > 0.0)
 		else:
 			_draw_settlers(canvas, at, banner, u.moves_left > 0.0)
+
+	for city in state.cities:
+		if not city.reserve.is_empty() and geometry.centers.has(city.coord):
+			_reserve_tag(canvas, city)
 
 	if has_hover and geometry.tops.has(hovered) and not (has_selection and hovered == selected):
 		var hv: PackedVector2Array = geometry.tops[hovered]
@@ -619,9 +627,9 @@ func _draw_citizen(canvas: CanvasItem, center: Vector2, color: Color) -> void:
 ## A unit's KayKit figure (baked by tools/bake_tiles.gd) standing in a ring
 ## of its owner's colour, so whose unit it is reads at any zoom. Spent units
 ## (no movement left this round) are dimmed. Settings: view.json unit_ring.
-func _draw_unit_sprite(canvas: CanvasItem, sprite: String, at: Vector2, banner: Color, can_move: bool) -> void:
+func _draw_unit_sprite(canvas: CanvasItem, sprite: String, at: Vector2, banner: Color, can_move: bool, scale: float = 1.0) -> void:
 	var ring: Dictionary = _cfg.get("unit_ring", {})
-	var r := layout.size * float(ring.get("radius", 0.3))
+	var r := layout.size * float(ring.get("radius", 0.3)) * scale
 	var spent := _cfg_color_in("unit_ring", "spent_tint", Color(0.6, 0.6, 0.6))
 	var tint := Color.WHITE if can_move else spent
 	canvas.draw_set_transform(at, 0.0, Vector2(1.0, layout.y_scale))
@@ -631,9 +639,38 @@ func _draw_unit_sprite(canvas: CanvasItem, sprite: String, at: Vector2, banner: 
 	var sp: Dictionary = art.sprites[sprite]
 	var rect: Rect2 = sp["rect"]
 	var origin: Vector2 = sp["origin"]
-	var pos := at - origin / art.supersample
+	var pos := at - origin * scale / art.supersample
 	var figure := _cfg_color_in("unit_ring", "tint", Color.WHITE)
-	canvas.draw_texture_rect_region(atlas, Rect2(pos, rect.size / art.supersample), rect, figure * tint)
+	canvas.draw_texture_rect_region(atlas, Rect2(pos, rect.size * scale / art.supersample), rect, figure * tint)
+
+
+## A city's reserve (build step 5): a small figure of its first combat unit on
+## the left of the keep. The number waiting is drawn later (_reserve_tag) so
+## figures in front don't hide it.
+func _draw_reserve(canvas: CanvasItem, city) -> void:
+	var at: Vector2 = geometry.centers[city.coord] + Vector2(-layout.size * 0.36, layout.size * 0.2)
+	var banner := _faction_color(city.owner_id)
+	var sprite := art.unit_sprite(city.reserve[0].type_id)
+	var cfg: Dictionary = _cfg.get("reserve_marker", {})
+	var scale := float(cfg.get("scale", 0.7))
+	if sprite != "" and atlas != null:
+		_draw_unit_sprite(canvas, sprite, at, banner, true, scale)
+
+
+func _reserve_tag(canvas: CanvasItem, city) -> void:
+	var at: Vector2 = geometry.centers[city.coord] + Vector2(-layout.size * 0.62, -layout.size * 0.32)
+	_draw_count(canvas, at, str(city.reserve.size()), _faction_color(city.owner_id))
+
+
+## A small number on a dark tag, for unit counts beside figures.
+func _draw_count(canvas: CanvasItem, at: Vector2, text: String, accent: Color) -> void:
+	var font := ThemeDB.fallback_font
+	var size := int(maxf(10.0, layout.size * 0.3))
+	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var box := Rect2(at - Vector2(3, size * 0.85), Vector2(w + 6, size * 1.05))
+	canvas.draw_rect(box, Color(0.06, 0.05, 0.08, 0.85))
+	canvas.draw_rect(box, accent, false, 1.5)
+	canvas.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(0.95, 0.92, 0.85))
 
 
 ## The dark ground under a lair's skeletons: a flat ellipse as a polygon.

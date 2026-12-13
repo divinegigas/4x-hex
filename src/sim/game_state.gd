@@ -14,6 +14,7 @@ const Faction = preload("res://src/sim/faction.gd")
 const City = preload("res://src/sim/city.gd")
 const Economy = preload("res://src/sim/economy.gd")
 const Unit = preload("res://src/sim/unit.gd")
+const Troop = preload("res://src/sim/troop.gd")
 
 var data: GameData
 var map: HexMap
@@ -26,8 +27,10 @@ var rng := RandomNumberGenerator.new()
 var cities: Array[City] = []
 var units: Array[Unit] = []
 var _next_unit_id: int = 0
+var _next_troop_id: int = 0
 ## What finished in the last end_round, for the HUD: dictionaries
-## {"kind": "trained", "unit_id", "city_id"} and
+## {"kind": "trained", "unit_id", "city_id"} (a civilian on the map) and
+## {"kind": "trained", "troop_id", "type_id", "city_id"} (a combat unit in the reserve) and
 ## {"kind": "built", "improvement", "coord", "city_id"} and
 ## {"kind": "cleared", "coord", "terrain", "gain"} when engineers clear a forest and
 ## {"kind": "border", "city_id", "radius", "claimed"} when a border grows.
@@ -523,11 +526,29 @@ func move_unit(u: Unit, dest: Vector2i) -> bool:
 
 # --- Training (doc section 6: one unit at a time per city, over several rounds) ---
 
+## Training cost of a unit type at `tier`: train_cost x (1 + cost_growth_per_tier)^(tier - 1).
+func train_cost(type_id: String, tier: int = 1) -> Dictionary:
+	var base: Dictionary = data.unit_type(type_id).get("train_cost", {})
+	var mult := pow(1.0 + data.combat_value("cost_growth_per_tier", 0.5), maxi(0, tier - 1))
+	var out := {}
+	for k in base:
+		out[k] = float(base[k]) * mult
+	return out
+
+
 ## "" when the city can start training this unit type now, otherwise the reason it can't.
-func can_train(city: City, type_id: String) -> String:
+## `tier` matters for combat units only.
+func can_train(city: City, type_id: String, tier: int = 1) -> String:
 	var t: Dictionary = data.unit_type(type_id)
 	if t.is_empty():
 		return "Unknown unit"
+	if data.is_combat_unit(type_id):
+		if tier < 1 or tier > data.max_tier():
+			return "No tier %d" % tier
+		if tier > data.unlocked_tier():
+			return "Tier %d needs military tech (not in the game yet)" % tier
+	elif tier != 1:
+		return "%s have no tiers" % data.unit_name(type_id)
 	if city.training != "":
 		var left := training_rounds_left(city)
 		return "Already training %s (%d round%s left)" % [data.unit_name(city.training), left, "" if left == 1 else "s"]
@@ -535,38 +556,74 @@ func can_train(city: City, type_id: String) -> String:
 	var keep := float(t.get("min_city_population_after_training", 1.0))
 	if city.population - pop_cost < keep:
 		return "Needs population %.0f (has %.1f)" % [pop_cost + keep, city.population]
-	return _missing_cost(city, t.get("train_cost", {}))
+	return _missing_cost(city, train_cost(type_id, tier))
 
 
 ## Start training: the cost and the people leave the city now, the unit
 ## appears when train_rounds have passed. Returns false if it can't start.
-func start_training(city: City, type_id: String) -> bool:
-	if can_train(city, type_id) != "":
+func start_training(city: City, type_id: String, tier: int = 1) -> bool:
+	if can_train(city, type_id, tier) != "":
 		return false
 	var t: Dictionary = data.unit_type(type_id)
-	_pay(city, t.get("train_cost", {}))
+	_pay(city, train_cost(type_id, tier))
 	city.population -= float(t.get("train_population", 0.0))
 	city.training = type_id
+	city.training_tier = tier
 	city.training_progress = 0.0
 	sync_citizens(city)
 	return true
 
 
-## Production a unit type needs.
-func train_work(type_id: String) -> float:
-	return maxf(1.0, float(data.unit_type(type_id).get("train_work", 1.0)))
+## Production a unit type needs (higher tiers need more, like their cost).
+func train_work(type_id: String, tier: int = 1) -> float:
+	var mult := pow(1.0 + data.combat_value("cost_growth_per_tier", 0.5), maxi(0, tier - 1))
+	return maxf(1.0, float(data.unit_type(type_id).get("train_work", 1.0)) * mult)
 
 
 ## Rounds a unit type would take to train in `city` at its current production.
-func train_rounds(type_id: String, city: City) -> int:
-	return rounds_for(city, train_work(type_id))
+func train_rounds(type_id: String, city: City, tier: int = 1) -> int:
+	return rounds_for(city, train_work(type_id, tier))
 
 
 ## Rounds until the city's current training finishes (0 when idle).
 func training_rounds_left(city: City) -> int:
 	if city.training == "":
 		return 0
-	return rounds_for(city, train_work(city.training) - city.training_progress)
+	return rounds_for(city, train_work(city.training, city.training_tier) - city.training_progress)
+
+
+# --- Combat units (build step 5): stats and the city reserve ---
+
+## Full health of a combat unit at a tier: base_health x tier multiplier.
+func troop_max_health(type_id: String, tier: int) -> float:
+	return data.combat_value("base_health", 100.0) * data.tier_multiplier(tier) * float(data.unit_type(type_id).get("health_scale", 1.0))
+
+
+## Damage of a combat unit at a tier: base_damage x tier multiplier (before the
+## step 7 battle multipliers: type, morale, stamina, general, season, luck).
+func troop_damage(type_id: String, tier: int) -> float:
+	return data.combat_value("base_damage", 10.0) * data.tier_multiplier(tier) * float(data.unit_type(type_id).get("damage_scale", 1.0))
+
+
+## A new combat unit at full health (not placed anywhere yet).
+func make_troop(owner_id: int, type_id: String, tier: int = 1) -> Troop:
+	var t := Troop.new(_next_troop_id, type_id, owner_id, tier)
+	_next_troop_id += 1
+	t.health = troop_max_health(type_id, tier)
+	return t
+
+
+## "Infantry (tier 1)" for lists.
+func troop_label(t: Troop) -> String:
+	return "%s (tier %d)" % [data.unit_name(t.type_id), t.tier]
+
+
+## Find a troop in a city's reserve by id, or null.
+func reserve_troop(city: City, troop_id: int) -> Troop:
+	for t in city.reserve:
+		if t.id == troop_id:
+			return t
+	return null
 
 
 ## The city tile if it is free, otherwise the nearest free walkable tile.
@@ -588,10 +645,19 @@ func _advance_training(rates: Dictionary) -> Array[Unit]:
 	for city in cities:
 		if city.training == "":
 			continue
-		var work := train_work(city.training)
+		var work := train_work(city.training, city.training_tier)
 		if city.training_progress < work:
 			city.training_progress = minf(work, city.training_progress + float(rates.get(city.id, 0.0)))
 		if city.training_progress < work - 0.0001:
+			continue
+		if data.is_combat_unit(city.training):
+			# Combat units wait in the city's reserve, not on the map.
+			var troop := make_troop(city.owner_id, city.training, city.training_tier)
+			city.reserve.append(troop)
+			last_round_events.append({"kind": "trained", "troop_id": troop.id, "type_id": troop.type_id, "city_id": city.id})
+			city.training = ""
+			city.training_tier = 1
+			city.training_progress = 0.0
 			continue
 		var spot = free_tile_near(city.coord)
 		if spot == null:
@@ -600,6 +666,7 @@ func _advance_training(rates: Dictionary) -> Array[Unit]:
 		done.append(fresh)
 		last_round_events.append({"kind": "trained", "unit_id": fresh.id, "city_id": city.id})
 		city.training = ""
+		city.training_tier = 1
 		city.training_progress = 0.0
 	return done
 
@@ -866,7 +933,7 @@ func _advance_building(rates: Dictionary) -> Array[Vector2i]:
 	return done
 
 
-## "" when city food + faction treasury cover `cost`, else what is missing.
+## "" when city food and manpower + faction treasury cover `cost`, else what is missing.
 func _missing_cost(city: City, cost: Dictionary) -> String:
 	var faction := get_faction(city.owner_id)
 	var short: PackedStringArray = []
@@ -875,6 +942,8 @@ func _missing_cost(city: City, cost: Dictionary) -> String:
 		var have := 0.0
 		if k == "food":
 			have = city.food
+		elif k == "manpower":
+			have = city.manpower
 		elif faction != null:
 			have = float(faction.treasury.get(k, 0.0))
 		if have < need:
@@ -889,6 +958,8 @@ func _pay(city: City, cost: Dictionary) -> void:
 	for k in cost:
 		if k == "food":
 			city.food -= float(cost[k])
+		elif k == "manpower":
+			city.manpower -= float(cost[k])
 		elif faction != null:
 			faction.treasury[k] = float(faction.treasury.get(k, 0.0)) - float(cost[k])
 
