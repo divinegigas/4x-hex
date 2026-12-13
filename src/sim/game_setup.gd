@@ -28,6 +28,7 @@ static func start(data, map) -> GameState:
 	city.manpower = float(start_res.get("manpower", 0.0))
 	state.sync_citizens(city)
 	place_starting_units(state, faction.id, city.coord, race.get("starting_units", {}))
+	state.setup_generals(faction, city)
 	return state
 
 

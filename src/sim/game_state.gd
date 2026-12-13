@@ -15,6 +15,7 @@ const City = preload("res://src/sim/city.gd")
 const Economy = preload("res://src/sim/economy.gd")
 const Unit = preload("res://src/sim/unit.gd")
 const Troop = preload("res://src/sim/troop.gd")
+const General = preload("res://src/sim/general.gd")
 
 var data: GameData
 var map: HexMap
@@ -28,6 +29,9 @@ var cities: Array[City] = []
 var units: Array[Unit] = []
 var _next_unit_id: int = 0
 var _next_troop_id: int = 0
+## Every general in the game (General), waiting in a city or leading an army.
+var generals: Array = []
+var _next_general_id: int = 0
 ## What finished in the last end_round, for the HUD: dictionaries
 ## {"kind": "trained", "unit_id", "city_id"} (a civilian on the map) and
 ## {"kind": "trained", "troop_id", "type_id", "city_id"} (a combat unit in the reserve) and
@@ -452,6 +456,8 @@ func unit_at(c: Vector2i) -> Unit:
 
 
 func unit_max_moves(u: Unit) -> float:
+	if u.type_id == "army":
+		return army_moves(u)
 	return float(data.unit_type(u.type_id).get("moves", 1.0))
 
 
@@ -624,6 +630,261 @@ func reserve_troop(city: City, troop_id: int) -> Troop:
 		if t.id == troop_id:
 			return t
 	return null
+
+
+# --- Generals and armies (build step 5, piece 2; design doc section 11) ---
+
+func general_value(key: String, default: Variant = null) -> Variant:
+	return data.generals.get(key, default)
+
+
+func get_general(id: int) -> General:
+	for g in generals:
+		if g.id == id:
+			return g
+	return null
+
+
+## Generals waiting in a city (not leading an army).
+func generals_in(city: City) -> Array:
+	return generals.filter(func(g) -> bool: return g.city_id == city.id and g.army_id < 0)
+
+
+func faction_generals(owner_id: int) -> Array:
+	return generals.filter(func(g) -> bool: return g.owner_id == owner_id)
+
+
+## Give a new faction its starting generals (in `capital`) and its hiring pool,
+## named in order from the race's general_names.
+func setup_generals(faction: Faction, capital: City) -> void:
+	var names: Array = data.race(faction.race_id).get("general_names", [])
+	var start := int(general_value("start_generals", 1))
+	var pool := int(general_value("pool_size", 3))
+	for i in start + pool:
+		var n := str(names[i]) if i < names.size() else "General %d" % (i + 1)
+		if i < start:
+			_add_general(faction.id, n, capital)
+		else:
+			faction.general_pool.append(n)
+
+
+func _add_general(owner_id: int, display_name: String, city: City) -> General:
+	var g := General.new(_next_general_id, display_name, owner_id)
+	_next_general_id += 1
+	g.city_id = city.id if city != null else -1
+	generals.append(g)
+	return g
+
+
+func general_max_level() -> int:
+	return maxi(1, (general_value("level_xp", [0]) as Array).size())
+
+
+## XP needed for the general's next level, or -1 at max level.
+func general_next_xp(g: General) -> float:
+	var lx: Array = general_value("level_xp", [0])
+	return float(lx[g.level]) if g.level < lx.size() else -1.0
+
+
+## How many units the general's army may hold: 2 at level 1, +1 a level, 6 at most.
+func army_cap(g: General) -> int:
+	var size: Dictionary = general_value("army_size", {})
+	var cap := int(size.get("at_level_1", 2)) + int(size.get("per_level", 1)) * (g.level - 1)
+	return mini(cap, int(size.get("max", 6)))
+
+
+func hire_cost() -> Dictionary:
+	return general_value("hire_cost", {"gold": 60})
+
+
+func can_hire_general(city: City) -> String:
+	var f := get_faction(city.owner_id)
+	if f == null or f.general_pool.is_empty():
+		return "No generals left to hire (more come in a later build step)"
+	return _missing_cost(city, hire_cost())
+
+
+## Hire the next general from the pool; they wait in `city`.
+func hire_general(city: City) -> General:
+	if can_hire_general(city) != "":
+		return null
+	_pay(city, hire_cost())
+	var f := get_faction(city.owner_id)
+	var n: String = f.general_pool.pop_front()
+	return _add_general(city.owner_id, n, city)
+
+
+## Armies move at their slowest unit's speed.
+func army_moves(u: Unit) -> float:
+	if u.troops.is_empty():
+		return 0.0
+	var best := INF
+	for t in u.troops:
+		best = minf(best, float(data.unit_type(t.type_id).get("moves", 1.0)))
+	return best
+
+
+## The faction's city an army can swap units with: the one it stands on, or one next to it.
+func army_city(u: Unit) -> City:
+	var best: City = null
+	for city in cities:
+		if city.owner_id != u.owner_id:
+			continue
+		var d := Hex.distance(city.coord, u.coord)
+		if d <= 1 and (best == null or d < Hex.distance(best.coord, u.coord)):
+			best = city
+	return best
+
+
+## Display name of a map piece: "Aldric Vane's army", or the unit type's name.
+func unit_label(u: Unit) -> String:
+	if u.type_id == "army":
+		var g := army_general(u)
+		return ("%s's army" % g.general_name) if g != null else "Army"
+	return data.unit_name(u.type_id)
+
+
+func army_general(u: Unit) -> General:
+	return get_general(u.general_id)
+
+
+func army_room(u: Unit) -> int:
+	var g := army_general(u)
+	return (army_cap(g) if g != null else 0) - u.troops.size()
+
+
+## Where a new army from `city` would stand: the city tile, or a free tile next to it.
+func army_spawn_tile(city: City) -> Variant:
+	if unit_at(city.coord) == null:
+		return city.coord
+	for c in Hex.ring(city.coord, 1):
+		if map.get_tile(c) != null and is_walkable(c) and unit_at(c) == null:
+			return c
+	return null
+
+
+func can_form_army(city: City, general_id: int, troop_ids: Array) -> String:
+	var g := get_general(general_id)
+	if g == null or g.city_id != city.id or g.army_id >= 0:
+		return "That general isn't waiting in %s" % city.city_name
+	if troop_ids.is_empty():
+		return "The reserve is empty: train units in the Military tab first"
+	if troop_ids.size() > army_cap(g):
+		return "%s can lead %d units at level %d" % [g.general_name, army_cap(g), g.level]
+	for id in troop_ids:
+		if reserve_troop(city, int(id)) == null:
+			return "That unit isn't in %s's reserve" % city.city_name
+	if army_spawn_tile(city) == null:
+		return "No free tile in or next to %s for the army" % city.city_name
+	return ""
+
+
+## The general leads the chosen reserve units out as an army.
+func form_army(city: City, general_id: int, troop_ids: Array) -> Unit:
+	if can_form_army(city, general_id, troop_ids) != "":
+		return null
+	var g := get_general(general_id)
+	var u := Unit.new(_next_unit_id, "army", city.owner_id, army_spawn_tile(city))
+	_next_unit_id += 1
+	u.general_id = g.id
+	for id in troop_ids:
+		var t := reserve_troop(city, int(id))
+		city.reserve.erase(t)
+		u.troops.append(t)
+	u.moves_left = army_moves(u)
+	units.append(u)
+	g.city_id = -1
+	g.army_id = u.id
+	return u
+
+
+## The reserve units of `city` that fill an army for this general, in reserve order.
+func default_army_troops(city: City, g: General) -> Array:
+	var ids: Array = []
+	for t in city.reserve:
+		if ids.size() >= army_cap(g):
+			break
+		ids.append(t.id)
+	return ids
+
+
+func can_add_to_army(u: Unit, troop_id: int) -> String:
+	var city := army_city(u)
+	if city == null:
+		return "The army must be in or next to one of your cities"
+	if reserve_troop(city, troop_id) == null:
+		return "That unit isn't in %s's reserve" % city.city_name
+	if army_room(u) <= 0:
+		var g := army_general(u)
+		return "%s can lead %d units at level %d" % [g.general_name, army_cap(g), g.level]
+	return ""
+
+
+## Take a unit from the nearby city's reserve into the army. The army keeps the
+## moves it has left, cut to the new unit's speed if that is slower.
+func add_to_army(u: Unit, troop_id: int) -> bool:
+	if can_add_to_army(u, troop_id) != "":
+		return false
+	var city := army_city(u)
+	var t := reserve_troop(city, troop_id)
+	city.reserve.erase(t)
+	u.troops.append(t)
+	u.moves_left = minf(u.moves_left, army_moves(u))
+	return true
+
+
+func can_return_to_reserve(u: Unit, troop_id: int) -> String:
+	if army_city(u) == null:
+		return "The army must be in or next to one of your cities"
+	if u.troops.size() <= 1:
+		return "An army needs at least one unit: disband it instead"
+	for t in u.troops:
+		if t.id == troop_id:
+			return ""
+	return "That unit isn't in this army"
+
+
+## Send one of the army's units back to the nearby city's reserve.
+func return_to_reserve(u: Unit, troop_id: int) -> bool:
+	if can_return_to_reserve(u, troop_id) != "":
+		return false
+	for t in u.troops:
+		if t.id == troop_id:
+			u.troops.erase(t)
+			army_city(u).reserve.append(t)
+			return true
+	return false
+
+
+func can_disband_army(u: Unit) -> String:
+	if army_city(u) == null:
+		return "The army must be in or next to one of your cities"
+	return ""
+
+
+## All the army's units go back to the nearby city's reserve and the general waits there.
+func disband_army(u: Unit) -> bool:
+	if can_disband_army(u) != "":
+		return false
+	var city := army_city(u)
+	city.reserve.append_array(u.troops)
+	u.troops.clear()
+	var g := army_general(u)
+	if g != null:
+		g.army_id = -1
+		g.city_id = city.id
+	remove_unit(u)
+	return true
+
+
+## End of round: every general gains a little XP and levels up at the thresholds.
+func _advance_generals() -> void:
+	var gain := float(general_value("xp_per_round", 1.0))
+	for g in generals:
+		g.xp += gain
+		while g.level < general_max_level() and g.xp >= general_next_xp(g):
+			g.level += 1
+			last_round_events.append({"kind": "general_level", "general_id": g.id, "level": g.level})
 
 
 ## The city tile if it is free, otherwise the nearest free walkable tile.
@@ -990,6 +1251,7 @@ func _resolve_end_of_round() -> void:
 		sync_citizens(city)
 	_advance_building(rates)
 	_advance_training(rates)
+	_advance_generals()
 	# Build steps 5-6: army condition, supply connectivity, army starvation.
 
 

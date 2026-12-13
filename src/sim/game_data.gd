@@ -20,6 +20,8 @@ var map_types: Dictionary = {}
 var units: Dictionary = {}
 ## Combat rules for units (units.json "combat"): tier stats and growth.
 var combat: Dictionary = {}
+## generals.json: start, pool, hiring, XP and army size by level.
+var generals: Dictionary = {}
 ## City improvements (improvements.json "improvements").
 var improvements: Dictionary = {}
 ## The whole improvements.json (its "clearing" block too).
@@ -46,6 +48,7 @@ func _init(data_dir: String = "res://data") -> void:
 	var unit_doc := _load_json(data_dir.path_join("units.json"))
 	units = unit_doc.get("units", {})
 	combat = unit_doc.get("combat", {})
+	generals = _load_json(data_dir.path_join("generals.json"))
 	improvement_doc = _load_json(data_dir.path_join("improvements.json"))
 	improvements = improvement_doc.get("improvements", {})
 	_validate()
@@ -171,6 +174,8 @@ func unit_type(id: String) -> Dictionary:
 
 
 func unit_name(id: String) -> String:
+	if id == "army":
+		return "Army"
 	return str(unit_type(id).get("name", id.capitalize()))
 
 
@@ -340,6 +345,15 @@ func _validate() -> void:
 	for key in ["base_health", "base_damage", "tier_growth", "max_tier", "unlocked_tier"]:
 		if not combat.has(key):
 			errors.append("units.json: combat is missing '%s'" % key)
+	for key in ["start_generals", "pool_size", "hire_cost", "xp_per_round", "level_xp", "army_size"]:
+		if not generals.has(key):
+			errors.append("generals.json: missing '%s'" % key)
+	var lx: Array = generals.get("level_xp", [])
+	for i in range(1, lx.size()):
+		if float(lx[i]) <= float(lx[i - 1]):
+			errors.append("generals.json: level_xp must rise")
+	if units.has("army"):
+		errors.append("units.json: 'army' is reserved for armies")
 	if unlocked_tier() < 1 or unlocked_tier() > max_tier():
 		errors.append("units.json: combat.unlocked_tier must be between 1 and max_tier")
 	if improvements.is_empty():
