@@ -38,7 +38,16 @@ func _ready() -> void:
 	player.stream = stream
 	_fade = 0.0 if _fade_time > 0.0 else 1.0
 	_apply()
+	# No screen means no speakers either (the CI smoke run): playing there only
+	# leaves the track's playback behind at exit, which Godot reports as an error.
+	if DisplayServer.get_name() == "headless":
+		return
 	player.play()
+
+
+func _exit_tree() -> void:
+	if player != null:
+		player.stop()
 
 
 func _process(delta: float) -> void:
