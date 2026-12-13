@@ -19,8 +19,13 @@ var job_city_id: int = -1
 var job_progress: float = 0.0
 var job_work: float = 0.0
 ## Armies: the general leading it and its combat units (Troop).
+## Detachments (type_id "detachment") carry troops too, but have no general.
 var general_id: int = -1
 var troops: Array = []
+## Detachments: the army they march to join (-1: heading home) and the city
+## they came from, which takes them back if the army is gone.
+var target_id: int = -1
+var home_city_id: int = -1
 
 
 func _init(unit_id: int = 0, unit_type: String = "", owner: int = -1, at: Vector2i = Vector2i.ZERO) -> void:

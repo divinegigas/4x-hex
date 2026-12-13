@@ -45,7 +45,9 @@ Armies: the Military tab also lists the generals waiting in the city. Hire more 
 have one lead units out of the reserve as an army (2 units at level 1, one more per level, 6 at
 level 5). Select an army on the map to move it at its slowest unit's speed, or, while it is in
 or next to one of your cities, to add units, send them back or disband it. Generals gain
-experience every round. Fighting comes in a later build step.
+experience every round. A city can also send reserve units to an army anywhere on the map:
+they march on their own at the end of each round and join when they reach it. Fighting comes
+in a later build step.
 
 Touch controls still work for the Android port: drag to pan, pinch to zoom, tap to
 select, tap a blue tile to move.
