@@ -61,6 +61,7 @@ var hovered: Vector2i
 var has_hover := false
 var _shade_left := 0.25
 var _shade_right := 0.45
+var _city_font: Font = null
 var _bands: Array[TerrainBand] = []
 var _overlay: Overlay
 var _borders: BorderLayer
@@ -373,8 +374,9 @@ func start_season_sweep(delay: float, seconds: float) -> void:
 
 
 ## The card flip: every tile on screen (plus a margin) gets an old-season and a
-## new-season mesh of its own and turns over in a ripple from the middle of the
-## screen, starting after `delay`, over `seconds`. The bands on screen are hidden
+## new-season mesh of its own and turns over in a sweep from the left edge of the
+## screen to the right (view.json season_transition flip_direction; "ripple"
+## turns them from the middle out instead), starting after `delay`, over `seconds`. The bands on screen are hidden
 ## meanwhile. Rebuilding the bands for the new season is the slow part (about
 ## 20 ms a band), so it waits until the tiles have turned and then goes one band a
 ## frame, the ones on screen first (see _process). Returns false, and the plain
@@ -403,13 +405,16 @@ func _start_card_flip(delay: float, seconds: float) -> bool:
 	var new_season := state.season()
 	var mid := view_rect.get_center()
 	var reach := maxf(view_rect.size.length() * 0.5, 1.0)
+	var sweep_left := area.position.x
+	var sweep_width := maxf(area.size.x, 1.0)
+	var left_to_right := str(tr.get("flip_direction", "left_to_right")) == "left_to_right"
 	var tile_time := clampf(float(tr.get("flip_tile_time", 0.45)), 0.05, seconds)
 	var spread := maxf(seconds - tile_time, 0.0)
 	_flip.tiles.clear()
 	for c in picked:
 		var center: Vector2 = geometry.centers[c]
 		var one: Array[Vector2i] = [c]
-		var d := clampf(center.distance_to(mid) / reach, 0.0, 1.0)
+		var d := flip_delay_fraction(center, sweep_left, sweep_width) if left_to_right else clampf(center.distance_to(mid) / reach, 0.0, 1.0)
 		_flip.tiles.append([c, center, d * spread, _build_band_mesh(one, _wave_old), _build_band_mesh(one, new_season)])
 	_flip_bands = on_screen
 	for i in on_screen:
@@ -448,6 +453,12 @@ func _card_flip_step() -> void:
 		_wave_flipped.clear()
 		_drawn_season = state.season()
 		_flip_time = 0.0
+
+
+## How far through the card flip a tile at `center` starts turning (0 = first,
+## at the left edge of the flipped area; 1 = last, at its right edge).
+static func flip_delay_fraction(center: Vector2, left: float, width: float) -> float:
+	return clampf((center.x - left) / maxf(width, 1.0), 0.0, 1.0)
 
 
 ## True while tiles are turning over.
@@ -889,6 +900,9 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 	for camp in state.camps:
 		if geometry.centers.has(camp.coord):
 			_camp_tags(canvas, camp)
+	for city in state.cities:
+		if geometry.centers.has(city.coord):
+			_draw_city_banner(canvas, city, zoom)
 	if _route.size() > 1:
 		_draw_route(canvas)
 
@@ -1115,6 +1129,61 @@ static func draw_role_icon(canvas: CanvasItem, c: Vector2, s: float, icon: Strin
 			canvas.draw_rect(Rect2(c + Vector2(-s * 0.65, -s * 0.05), Vector2(s * 1.3, s * 0.95)), color)
 		_:
 			canvas.draw_circle(c, s * 0.5, color)
+
+
+## The banner over a city keep: the city's name in the gothic title font on a
+## dark cloth edged and tailed in the owner's colour, with the population on a
+## disc at its left. Kept a steady size on screen as you zoom out (up to
+## city_banner.max_scale), hidden when zoomed far out. Settings: view.json city_banner.
+func _draw_city_banner(canvas: CanvasItem, city, zoom: float) -> void:
+	var cfg: Dictionary = _cfg.get("city_banner", {})
+	if zoom < float(cfg.get("hide_below_zoom", 0.2)):
+		return
+	var k := clampf(1.0 / maxf(zoom, 0.01), 1.0, float(cfg.get("max_scale", 1.8)))
+	var font := _banner_font()
+	var fs := int(round(float(cfg.get("font_px", 15)) * k))
+	var text: String = city.city_name
+	var pop := str(int(floor(city.population)))
+	var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var h := fs * 1.5
+	var disc := h * 0.62
+	var w := tw + fs * 1.0 + disc * 1.4
+	var col := _faction_color(city.owner_id)
+	var anchor: Vector2 = geometry.centers[city.coord] - Vector2(0, layout.size * float(cfg.get("lift", 1.05)))
+	var box := Rect2(anchor + Vector2(-w * 0.5, -h), Vector2(w, h))
+	# Swallow tails hanging under the cloth, then the cloth, then its trim.
+	var tail := h * 0.45
+	for side in [-1.0, 1.0]:
+		var x0: float = box.get_center().x + side * w * 0.28
+		var half := w * 0.11
+		canvas.draw_colored_polygon(PackedVector2Array([
+			Vector2(x0 - half, box.end.y), Vector2(x0 + half, box.end.y),
+			Vector2(x0 + half, box.end.y + tail), Vector2(x0, box.end.y + tail * 0.6),
+			Vector2(x0 - half, box.end.y + tail)]), col.darkened(0.25))
+	canvas.draw_rect(box.grow(1.5 * k), Color(0, 0, 0, 0.55))
+	canvas.draw_rect(box, Color(0.07, 0.05, 0.07, 0.92))
+	canvas.draw_rect(Rect2(box.position, Vector2(w, maxf(2.0, h * 0.12))), col)
+	canvas.draw_rect(box, col, false, maxf(1.0, k * 1.2))
+	var dc := box.position + Vector2(disc * 0.75 + 2.0 * k, h * 0.55)
+	canvas.draw_circle(dc, disc * 0.5, col)
+	canvas.draw_arc(dc, disc * 0.5, 0.0, TAU, 20, Color(0, 0, 0, 0.6), maxf(1.0, k))
+	var pfs := int(round(fs * 0.78))
+	var pw := ThemeDB.fallback_font.get_string_size(pop, HORIZONTAL_ALIGNMENT_LEFT, -1, pfs).x
+	canvas.draw_string(ThemeDB.fallback_font, dc + Vector2(-pw * 0.5, pfs * 0.36), pop, HORIZONTAL_ALIGNMENT_LEFT, -1, pfs, Color(0.06, 0.05, 0.06))
+	var tc := _cfg_color_in("city_banner", "text_color", Color(0.95, 0.9, 0.75))
+	var tx := dc.x + disc * 0.5 + fs * 0.45
+	canvas.draw_string(font, Vector2(tx, box.position.y + h * 0.5 + fs * 0.4), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tc)
+
+
+## The gothic title font (season_transition.title_font) for city banners.
+func _banner_font() -> Font:
+	if _city_font == null:
+		var path := str(_cfg.get("season_transition", {}).get("title_font", ""))
+		if path != "" and ResourceLoader.exists(path):
+			_city_font = load(path) as Font
+		if _city_font == null:
+			_city_font = ThemeDB.fallback_font
+	return _city_font
 
 
 ## A small number on a dark tag, for unit counts beside figures.

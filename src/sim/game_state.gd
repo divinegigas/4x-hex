@@ -17,6 +17,7 @@ const Unit = preload("res://src/sim/unit.gd")
 const Troop = preload("res://src/sim/troop.gd")
 const General = preload("res://src/sim/general.gd")
 const Camp = preload("res://src/sim/camp.gd")
+const Supply = preload("res://src/sim/supply.gd")
 
 var data: GameData
 var map: HexMap
@@ -542,6 +543,7 @@ func move_unit(u: Unit, dest: Vector2i) -> bool:
 	if not options.has(dest):
 		return false
 	u.marching = false
+	u.laying_road = false
 	u.coord = dest
 	u.moves_left = float(options[dest])
 	return true
@@ -1073,6 +1075,7 @@ func order_march(u: Unit, dest: Vector2i) -> bool:
 	if can_march(u, dest) != "":
 		return false
 	u.marching = true
+	u.laying_road = false
 	u.march_to = dest
 	_step_march(u)
 	return true
@@ -1113,6 +1116,171 @@ func _step_march(u: Unit) -> void:
 	if u.coord == u.march_to:
 		u.marching = false
 		last_round_events.append({"kind": "march_done", "unit_id": u.id})
+
+
+# --- Supply network and roads (build step 6, src/sim/supply.gd) ---
+
+func supply_network(owner_id: int) -> Dictionary:
+	return Supply.network(self, owner_id)
+
+
+## Tiles the faction supplies: coord -> true (a city or connected camp reaches
+## it) or false (only a cut-off camp's store does).
+func supply_zone(owner_id: int, net: Variant = null) -> Dictionary:
+	return Supply.zone(self, owner_id, net if net != null else Supply.network(self, owner_id))
+
+
+## True when one of the faction's cities or connected camps supplies `c`.
+func in_supply(owner_id: int, c: Vector2i, net: Variant = null) -> bool:
+	var n: Dictionary = net if net != null else Supply.network(self, owner_id)
+	var src := Supply.source_at(self, owner_id, c, n)
+	return str(src["kind"]) == "city" or str(src["kind"]) == "camp"
+
+
+## Where an army standing on `c` would eat from this turn (Supply.source_at).
+func supply_source(owner_id: int, c: Vector2i, net: Variant = null) -> Dictionary:
+	return Supply.source_at(self, owner_id, c, net if net != null else Supply.network(self, owner_id))
+
+
+func has_road(c: Vector2i) -> bool:
+	var tile := map.get_tile(c)
+	return tile != null and tile.road_owner >= 0
+
+
+func road_cost() -> Dictionary:
+	return data.supply.get("road", {}).get("cost", {})
+
+
+func road_rounds() -> int:
+	return maxi(1, int(data.supply.get("road", {}).get("rounds", 1)))
+
+
+## True when `c` still needs a road of `owner_id`'s (their cities and camps count as road).
+func needs_road(owner_id: int, c: Vector2i) -> bool:
+	return not Supply.carries_supply(self, owner_id, c)
+
+
+## "" when this unit can lay a road where it stands, otherwise why not.
+func can_build_road(u: Unit) -> String:
+	if not bool(data.unit_type(u.type_id).get("builds_roads", false)):
+		return "%s cannot lay roads" % unit_label(u)
+	if u.job != "":
+		return "Already %s" % job_label(u)
+	if not needs_road(u.owner_id, u.coord):
+		return "There is already a road here"
+	if not is_walkable(u.coord):
+		return "Roads need open ground"
+	var tile := map.get_tile(u.coord)
+	if tile.owner_id >= 0 and tile.owner_id != u.owner_id:
+		return "This land belongs to someone else"
+	return _treasury_missing(u.owner_id, road_cost())
+
+
+## Lay a road on the unit's tile: pays now, done after road_rounds.
+func start_road(u: Unit) -> bool:
+	if can_build_road(u) != "":
+		return false
+	_pay_treasury(u.owner_id, road_cost())
+	u.job = "road"
+	u.job_city_id = -1
+	u.job_progress = 0.0
+	u.job_work = float(road_rounds())
+	u.moves_left = 0.0
+	return true
+
+
+## The route a road order to `dest` would follow (the unit's tile first).
+func road_path(u: Unit, dest: Vector2i) -> Array[Vector2i]:
+	return find_path(u.coord, dest, [], u.owner_id)
+
+
+## Tiles on the route that still need a road.
+func road_tiles_needed(u: Unit, path: Array) -> int:
+	var n := 0
+	for c in path:
+		if needs_road(u.owner_id, c):
+			n += 1
+	return n
+
+
+func can_lay_road_to(u: Unit, dest: Vector2i) -> String:
+	if not bool(data.unit_type(u.type_id).get("builds_roads", false)):
+		return "%s cannot lay roads" % unit_label(u)
+	if u.job != "" and u.job != "road":
+		return "Already %s" % job_label(u)
+	if dest == u.coord:
+		return "Pick another tile"
+	var path := road_path(u, dest)
+	if path.is_empty():
+		return "No way to lay a road there"
+	for c in path:
+		var tile := map.get_tile(c)
+		if tile.owner_id >= 0 and tile.owner_id != u.owner_id:
+			return "The road would cross someone else's land"
+	var need := road_tiles_needed(u, path)
+	var cost := {}
+	for k in road_cost():
+		cost[k] = float(road_cost()[k]) * need
+	var short := _treasury_missing(u.owner_id, cost)
+	return "" if short == "" else short + " for %d tiles of road" % need
+
+
+## Order the unit to lay road tile by tile to `dest`: each turn it lays the
+## tile it stands on (paying for it then), then steps on along the route.
+func order_road(u: Unit, dest: Vector2i) -> bool:
+	if can_lay_road_to(u, dest) != "":
+		return false
+	u.marching = false
+	u.laying_road = true
+	u.road_to = dest
+	if u.job == "":
+		_step_road(u)
+	return true
+
+
+func cancel_road(u: Unit) -> void:
+	u.laying_road = false
+
+
+## One road-order step: lay the current tile if it needs it, else walk on.
+func _step_road(u: Unit) -> void:
+	while u.laying_road:
+		if needs_road(u.owner_id, u.coord):
+			if can_build_road(u) == "":
+				start_road(u)
+			else:
+				u.laying_road = false
+				last_round_events.append({"kind": "road_stalled", "unit_id": u.id, "why": can_build_road(u)})
+			return
+		if u.coord == u.road_to:
+			u.laying_road = false
+			last_round_events.append({"kind": "road_done", "unit_id": u.id})
+			return
+		if u.moves_left <= 0.0:
+			return
+		var path := road_path(u, u.road_to)
+		if path.size() < 2 or (unit_at(path[1]) != null and unit_at(path[1]) != u):
+			u.laying_road = false
+			last_round_events.append({"kind": "road_blocked", "unit_id": u.id})
+			return
+		u.moves_left = maxf(0.0, u.moves_left - move_cost(path[1]))
+		u.coord = path[1]
+
+
+## An army whose last unit starved: it breaks up and its general goes to the
+## nearest city of theirs (Supply._starve).
+func starve_out_army(u: Unit) -> void:
+	var g := army_general(u)
+	var home: City = null
+	for city in cities:
+		if city.owner_id == u.owner_id and (home == null or Hex.distance(city.coord, u.coord) < Hex.distance(home.coord, u.coord)):
+			home = city
+	if g != null:
+		g.army_id = -1
+		g.city_id = home.id if home != null else -1
+	last_round_events.append({"kind": "army_lost", "unit_id": u.id, "owner_id": u.owner_id,
+		"general_id": g.id if g != null else -1, "city_id": home.id if home != null else -1})
+	remove_unit(u)
 
 
 # --- Reinforcements (build step 5, piece 3) ---
@@ -1346,6 +1514,8 @@ func can_build_camp(u: Unit) -> String:
 		return "This land belongs to someone else"
 	if city_at(u.coord) != null:
 		return "Not on a city"
+	if bool(data.supply.get("camps_need_supply", true)) and not in_supply(u.owner_id, u.coord):
+		return "Camps must go inside your supply zone (near a city or a connected camp)"
 	var gap := int(camp_value("min_distance", 3))
 	for camp in camps:
 		if Hex.distance(camp.coord, u.coord) < gap:
@@ -1706,7 +1876,7 @@ func job_rounds_left(u: Unit) -> int:
 	if u.job == "":
 		return 0
 	var left := u.job_work - u.job_progress
-	if u.job == "clear" or u.job == "camp":
+	if u.job == "clear" or u.job == "camp" or u.job == "road":
 		return maxi(1, ceili(left - 0.0001))
 	if u.job == "repair":
 		var camp := camp_near(u.owner_id, u.coord)
@@ -1724,6 +1894,8 @@ func job_label(u: Unit) -> String:
 		return "building a camp"
 	if u.job == "repair":
 		return "repairing the camp"
+	if u.job == "road":
+		return "laying a road"
 	return "building a %s" % data.improvement_name(u.job).to_lower()
 
 
@@ -1860,12 +2032,16 @@ func _advance_building(rates: Dictionary) -> Array[Vector2i]:
 		if u.job == "repair":
 			_advance_repair(u)
 			continue
-		var step := 1.0 if (u.job == "clear" or u.job == "camp") else float(rates.get(u.job_city_id, 0.0))
+		var step := 1.0 if (u.job == "clear" or u.job == "camp" or u.job == "road") else float(rates.get(u.job_city_id, 0.0))
 		u.job_progress = minf(u.job_work, u.job_progress + step)
 		if u.job_progress < u.job_work - 0.0001:
 			continue
 		if u.job == "camp":
 			_finish_camp(u)
+			stop_building(u)
+			continue
+		if u.job == "road":
+			map.get_tile(u.coord).road_owner = u.owner_id
 			stop_building(u)
 			continue
 		if u.job == "clear":
@@ -1940,7 +2116,8 @@ func _resolve_end_of_round() -> void:
 	_advance_training(rates)
 	_advance_detachments()
 	_advance_generals()
-	# Build steps 5-6: army condition, supply connectivity, army starvation.
+	# Build step 6: supply connectivity, feeding and starvation (src/sim/supply.gd).
+	Supply.resolve(self)
 
 
 func _begin_round() -> void:
@@ -1956,5 +2133,8 @@ func _begin_round() -> void:
 	for u in units.duplicate():
 		if u.marching:
 			_step_march(u)
+	for u in units:
+		if u.laying_road and u.job == "":
+			_step_road(u)
 	if changed:
 		season_changed.emit(now)
