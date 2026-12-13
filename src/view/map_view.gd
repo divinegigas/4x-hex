@@ -49,6 +49,10 @@ var has_selection := false
 ## Groups of tiles outlined in a highlight colour (unit reach, build sites):
 ## an Array of [Array[Vector2i], Color].
 var _highlight_groups: Array = []
+## Route preview for march orders: tiles in order and, per tile, the round
+## the piece gets there (1 = this round). Empty when none is shown.
+var _route: Array = []
+var _route_rounds: Array = []
 ## Tiles marked with a small citizen figure (worked tiles on the citizens tab).
 var _citizen_marks: Array = []
 var _citizen_color := Color.WHITE
@@ -334,6 +338,21 @@ func clear_highlights() -> void:
 	_redraw_overlay()
 
 
+## Show a march route: `path` (start first) with `rounds` from GameState.march_schedule.
+func set_route(path: Array, rounds: Array) -> void:
+	_route = path.duplicate()
+	_route_rounds = rounds.duplicate()
+	_redraw_overlay()
+
+
+func clear_route() -> void:
+	if _route.is_empty():
+		return
+	_route.clear()
+	_route_rounds.clear()
+	_redraw_overlay()
+
+
 ## Mark tiles with a small citizen figure (cleared by clear_highlights).
 func set_citizen_marks(coords: Array, color: Color) -> void:
 	_citizen_marks = coords.duplicate()
@@ -599,6 +618,8 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 	for camp in state.camps:
 		if geometry.centers.has(camp.coord):
 			_camp_tags(canvas, camp)
+	if _route.size() > 1:
+		_draw_route(canvas)
 
 	if has_hover and geometry.tops.has(hovered) and not (has_selection and hovered == selected):
 		var hv: PackedVector2Array = geometry.tops[hovered]
@@ -658,6 +679,32 @@ func _draw_unit_sprite(canvas: CanvasItem, sprite: String, at: Vector2, banner: 
 	var pos := at - origin * scale / art.supersample
 	var figure := _cfg_color_in("unit_ring", "tint", Color.WHITE)
 	canvas.draw_texture_rect_region(atlas, Rect2(pos, rect.size * scale / art.supersample), rect, figure * tint)
+
+
+## The march preview: a gold line through the route, a dot on each tile and,
+## where a round's movement ends, how many rounds it takes to get there.
+func _draw_route(canvas: CanvasItem) -> void:
+	var col := _cfg_color_in("route", "color", Color("#e8c46a"))
+	var pts := PackedVector2Array()
+	for c in _route:
+		if geometry.centers.has(c):
+			pts.append(geometry.centers[c])
+	if pts.size() < 2:
+		return
+	canvas.draw_polyline(pts, Color(0, 0, 0, 0.5), 6.0, true)
+	canvas.draw_polyline(pts, col, 3.0, true)
+	for i in range(1, _route.size()):
+		var at: Vector2 = geometry.centers[_route[i]]
+		var last := i == _route.size() - 1
+		var ends_round := last or int(_route_rounds[i + 1]) != int(_route_rounds[i])
+		if not ends_round:
+			canvas.draw_circle(at, 3.0, col)
+			continue
+		canvas.draw_circle(at, 7.0, Color(0.06, 0.05, 0.08, 0.9))
+		canvas.draw_arc(at, 7.0, 0.0, TAU, 20, col, 2.0)
+		var wait := int(_route_rounds[i]) - 1
+		if wait >= 1:
+			_draw_count(canvas, at + Vector2(6, -6), str(wait), col)
 
 
 ## A military camp (build step 5): the tent figure behind anything standing

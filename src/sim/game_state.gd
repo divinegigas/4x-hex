@@ -514,7 +514,7 @@ func reachable(u: Unit) -> Dictionary:
 		if left <= 0.0:
 			continue
 		for n in map.neighbors_of(c):
-			if not is_walkable(n) or (unit_at(n) != null and n != u.coord):
+			if not is_walkable(n) or (unit_at(n) != null and n != u.coord) or blocks(u.owner_id, n):
 				continue
 			var after := maxf(0.0, left - move_cost(n))
 			if not best.has(n) or after > float(best[n]):
@@ -525,10 +525,23 @@ func reachable(u: Unit) -> Dictionary:
 	return best
 
 
+## Another faction's city or camp: no one else may enter it until fighting
+## arrives in build step 7.
+func blocks(owner_id: int, c: Vector2i) -> bool:
+	if owner_id < 0:
+		return false
+	var city := city_at(c)
+	if city != null and city.owner_id != owner_id:
+		return true
+	var camp := camp_at(c)
+	return camp != null and camp.owner_id != owner_id
+
+
 func move_unit(u: Unit, dest: Vector2i) -> bool:
 	var options := reachable(u)
 	if not options.has(dest):
 		return false
+	u.marching = false
 	u.coord = dest
 	u.moves_left = float(options[dest])
 	return true
@@ -895,9 +908,9 @@ func disband_army(u: Unit) -> bool:
 ## Cheapest walkable route from `from` to `to` (both included), using
 ## season-adjusted move costs. Tiles with other pieces on them are blocked,
 ## except the goal itself and tiles in `allow`. Empty when there is no route.
-func find_path(from: Vector2i, to: Vector2i, allow: Array = []) -> Array[Vector2i]:
+func find_path(from: Vector2i, to: Vector2i, allow: Array = [], owner_id: int = -1) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
-	if map.get_tile(to) == null or not is_walkable(to):
+	if map.get_tile(to) == null or not is_walkable(to) or blocks(owner_id, to):
 		return out
 	if from == to:
 		out.append(from)
@@ -918,7 +931,7 @@ func find_path(from: Vector2i, to: Vector2i, allow: Array = []) -> Array[Vector2
 		if c == to:
 			break
 		for n in map.neighbors_of(c):
-			if not is_walkable(n):
+			if not is_walkable(n) or blocks(owner_id, n):
 				continue
 			if n != to and not allow.has(n) and unit_at(n) != null:
 				continue
@@ -951,6 +964,98 @@ func path_rounds(path: Array, moves: float) -> int:
 			left = moves
 		left -= move_cost(path[i])
 	return rounds
+
+
+# --- March orders (build step 5, piece 5) ---
+
+## The route a piece would march to `dest`, start included; empty when it
+## can't get there (blocked, enemy city or camp, or another piece on `dest`).
+func march_path(u: Unit, dest: Vector2i) -> Array[Vector2i]:
+	var none: Array[Vector2i] = []
+	if dest == u.coord or (unit_at(dest) != null) or u.type_id == "detachment" or u.job != "":
+		return none
+	return find_path(u.coord, dest, [], u.owner_id)
+
+
+## For each tile of `path`, the round the piece gets there: 1 is this round
+## (with the moves it has left), 2 the next, and so on. Index 0 (the start) is 0.
+func march_schedule(u: Unit, path: Array) -> Array[int]:
+	var out: Array[int] = []
+	if path.is_empty():
+		return out
+	out.append(0)
+	var full := unit_max_moves(u)
+	var left := u.moves_left
+	var round_n := 1
+	for i in range(1, path.size()):
+		if left <= 0.0:
+			round_n += 1
+			left = full
+		left -= move_cost(path[i])
+		out.append(round_n)
+	return out
+
+
+func can_march(u: Unit, dest: Vector2i) -> String:
+	if u.type_id == "detachment":
+		return "Reinforcements march on their own"
+	if u.job != "":
+		return "Busy: %s" % job_label(u)
+	if blocks(u.owner_id, dest):
+		return "Can't enter another faction's city or camp until fighting comes"
+	if unit_at(dest) != null:
+		return "Another piece stands there"
+	if march_path(u, dest).is_empty():
+		return "No way through"
+	return ""
+
+
+## Give a march order: the piece sets off now with the moves it has left and
+## carries on at the start of each round until it arrives.
+func order_march(u: Unit, dest: Vector2i) -> bool:
+	if can_march(u, dest) != "":
+		return false
+	u.marching = true
+	u.march_to = dest
+	_step_march(u)
+	return true
+
+
+func cancel_march(u: Unit) -> void:
+	u.marching = false
+
+
+## Rounds to wait for a piece to reach the end of `path`: marching pieces
+## move at the start of each round, so a tile scheduled for round k is reached
+## after k - 1 round ends (at least 1 for a tile reached later this round).
+func rounds_to_reach(sched: Array) -> int:
+	if sched.is_empty():
+		return 0
+	return maxi(1, int(sched[-1]) - 1)
+
+
+## Rounds a marching piece still needs to arrive.
+func march_rounds_left(u: Unit) -> int:
+	if not u.marching:
+		return 0
+	return rounds_to_reach(march_schedule(u, march_path(u, u.march_to)))
+
+
+func _step_march(u: Unit) -> void:
+	var path := march_path(u, u.march_to)
+	if path.is_empty():
+		if u.coord != u.march_to:
+			last_round_events.append({"kind": "march_blocked", "unit_id": u.id})
+		u.marching = false
+		return
+	var i := 1
+	while i < path.size() and u.moves_left > 0.0:
+		u.moves_left = maxf(0.0, u.moves_left - move_cost(path[i]))
+		u.coord = path[i]
+		i += 1
+	if u.coord == u.march_to:
+		u.marching = false
+		last_round_events.append({"kind": "march_done", "unit_id": u.id})
 
 
 # --- Reinforcements (build step 5, piece 3) ---
@@ -1045,7 +1150,7 @@ func detachment_path(d: Unit) -> Array[Vector2i]:
 	if goal == null:
 		var none: Array[Vector2i] = []
 		return none
-	return find_path(d.coord, goal)
+	return find_path(d.coord, goal, [], d.owner_id)
 
 
 ## Rounds until the detachment stands next to its goal (1: it arrives at the end of this round).
@@ -1791,5 +1896,8 @@ func _begin_round() -> void:
 		last_round_events.append({"kind": "season", "season": now, "shift": shift})
 	for u in units:
 		u.moves_left = 0.0 if u.job != "" else unit_max_moves(u)
+	for u in units.duplicate():
+		if u.marching:
+			_step_march(u)
 	if changed:
 		season_changed.emit(now)
