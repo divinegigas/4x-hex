@@ -1,7 +1,7 @@
 # Dark Fantasy Hex 4X
 
 Turn-based dark fantasy 4X for PC first (Linux), with an Android port later, built in Godot 4.3 (GDScript). Every round
-is one month on a hex map (3 months a season, 12 a year; `seasons.json` `winter_shift` gives a
+(shown to the player as a "turn"; code and JSON keep the name "round") is one month on a hex map (3 months a season, 12 a year; `seasons.json` `winter_shift` gives a
 small seeded chance of an early or late winter, see `GameState.season_at`); depth comes from food, logistics, stamina and morale.
 
 The design lives in `docs/design.md` (a snapshot of the living Claude Docs design doc;
@@ -49,7 +49,7 @@ tools/       Offline tools: bake_tiles.gd and its settings; kaykit_source/ holds
 - **PC first, touch kept working.** Landscape, `canvas_items` stretch from 1280x720.
   Mouse and keyboard (`camera_controller.gd`, `main._unhandled_input`): left click selects,
   right click moves the selected unit, left or middle drag and WASD/arrows pan, wheel and
-  +/- zoom, Enter or Space ends the round, Tab selects the next unit, Esc deselects, 1-9
+  +/- zoom, Enter or Space ends the turn, M mutes the music, Tab selects the next unit, Esc deselects, 1-9
   press the numbered actions (on the open city tab when the city screen is up), Q/E switch city tabs. HUD buttons take no keyboard focus so keys reach the game.
   Touch still works for the Android port (tap selects, tap a blue tile moves, drag pans,
   pinch zooms); mouse events the engine makes up from touches are ignored.
@@ -148,7 +148,7 @@ Citizens, production and districts (Dec 12, on top of borders):
   with `job_city_id` -1; finishing changes the terrain, adds a `"cleared"` event and emits
   `GameState.terrain_changed`. New buildables: lumber camp (kind `lumber`, forest only), market and
   manufacturing districts (kind `district`; yields / `production`).
-- Map: 90 x 62 (about 5x the old area); river sources scale with tile count
+- Map: 156 x 107 since Dec 13 (about 3x the area of 90 x 62); river sources scale with tile count
   (`map_types.json` `river_reference_tiles`). Borders use the race `border_color`.
 - View speed: `MapView` caches the terrain in bands of `BAND_ROWS` rows, each one `ArrayMesh`
   (tops, walls, outlines, border edges) plus glyphs; `refresh()` rebuilds only bands whose tiles
@@ -277,6 +277,26 @@ Step 5, piece 5 (army orders, Dec 13):
 - UI: right-click a tile out of reach to march there; hovering shows the route (`map_view.set_route`, gold
   line, ring and round count at each round's end). Army panel shows moves, a "Stop marching" button and
   hints. Tab skips marching units; Shift+Tab cycles armies.
+
+Presentation (Dec 13, after step 5):
+- Wording: the player sees "turn" (End turn, "3 turns left", Turn n in the top bar). Code, JSON keys
+  and events keep "round"; only change player-facing strings.
+- Unit roles: `TileArt.unit_role` (combat, support, settler, civilian) picks the colour and icon in
+  `view.json` `unit_roles` (kept clear of border blue). `MapView` fills the disc under each figure with
+  it and draws a name plate (`_draw_unit_badge`, `unit_badge_text`: "General n/cap" for armies,
+  "Reinforcing n" for detachments) counter-scaled by zoom (`unit_badge`).
+- Season change: `src/view/season_fx.gd` (CanvasLayer 2, the HUD is layer 3) blurs the screen
+  (`season_blur.gdshader`, use `textureLod` there: plain `texture` with jittered taps goes black),
+  shows "Season, Year n" in the middle, and calls back so `MapView.start_season_sweep` flips the bands
+  top to bottom (`hold_season_change` first, `band_season(i)` while it runs). Each season has a light
+  effect (`view.json` `season_fx`: petals, sun rays via `sun_rays.gdshader`, leaves, snow) as
+  CPUParticles2D with procedural textures. Both can be switched off in Options.
+- Music: `src/audio/music.gd` loops `data/audio.json` `music.track` with a fade-in; Options has a
+  volume slider and mute (M). The track is original, made by `tools/make_music.py` (rerun to remake).
+  Settings are saved in `user://settings.cfg` by `main.gd`.
+- Path finding: `GameState.find_path` uses a binary heap (`_path_heap_*`); ties break by the order
+  tiles were reached, as the old scan did. Lakes next to the sea become coast until none are left
+  (`map_generator.gd`).
 
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

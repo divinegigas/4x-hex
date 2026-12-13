@@ -56,6 +56,9 @@ can't enter other factions' cities, camps or armies yet: fighting comes in a lat
 Touch controls still work for the Android port: drag to pan, pinch to zoom, tap to
 select, tap a blue tile to move.
 
+Options (top bar): music volume, mute (also the M key), season effects and the season-change
+transition, saved to `user://settings.cfg`.
+
 ## Art credits
 
 Map tiles, cities and buildings come from the
@@ -71,6 +74,12 @@ Unit figures and the skeleton camps on savage lairs come from
 also by Kay Lousberg under CC0 1.0. Their models (trimmed to a few poses by `tools/glb_trim.py`) and
 licences are in `tools/kaykit_source/characters`. The resource piles on improvements (stone, lumber,
 sacks, crates, barrels) are props from the Medieval Hexagon Pack.
+
+## Music
+
+The background loop `assets/audio/dark_ambient_loop.ogg` is original to this project: it is
+generated from code by `tools/make_music.py` (numpy and ffmpeg), so there is no outside licence
+to follow. Rerun the script to change or remake it.
 
 ## Android export
 

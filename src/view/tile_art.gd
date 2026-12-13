@@ -43,6 +43,24 @@ func _init(view_config: Dictionary = {}, atlas_path: String = ATLAS_JSON) -> voi
 	rivers = parsed.get("rivers", [])
 
 
+## What a map piece is for, which picks its badge colour and icon (view.json
+## `unit_roles`): "combat" (armies, reinforcements, combat units), "support"
+## (anything that builds: engineers, combat engineers), "settler" (founds
+## cities) or "civilian". `unit_def` is the type's units.json entry ({} for the
+## reserved army / detachment types).
+static func unit_role(type_id: String, unit_def: Dictionary) -> String:
+	if type_id == "army" or type_id == "detachment":
+		return "combat"
+	var cls := str(unit_def.get("class", ""))
+	if cls == "combat":
+		return "combat"
+	if cls == "support" or unit_def.has("builds") or unit_def.has("builds_camps"):
+		return "support"
+	if unit_def.has("founds_city"):
+		return "settler"
+	return "civilian"
+
+
 func has_sprite(name: String) -> bool:
 	return sprites.has(name)
 
