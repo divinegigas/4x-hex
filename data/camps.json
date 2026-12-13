@@ -1,0 +1,16 @@
+{
+  "_notes": "Military camps (design doc section 10, build step 5 piece 4). Combat engineers build a camp on the walkable tile they stand on for cost (from the treasury) over build_rounds rounds. Not on a city tile, and at least min_distance tiles from another camp. A camp has max_health; engineers repair a damaged camp they stand on or next to by repair_per_round health a round for repair_cost a round (treasury). garrison_cap units can be stationed there by an army standing on or next to it, or sent from a city's reserve as reinforcements. Camp stores, supply lines and fighting over camps come in steps 6 and 7. All numbers are placeholders.",
+  "cost": {
+    "wood": 30,
+    "stone": 10,
+    "gold": 20
+  },
+  "build_rounds": 4,
+  "max_health": 200,
+  "min_distance": 3,
+  "garrison_cap": 6,
+  "repair_per_round": 50,
+  "repair_cost": {
+    "wood": 5
+  }
+}

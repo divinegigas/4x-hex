@@ -117,6 +117,12 @@ func building_sprite(kind: String, banner: Color) -> String:
 	return best
 
 
+## The military camp sprite (tile_art.camp), or "" when the atlas has none.
+func camp_sprite() -> String:
+	var name := str(rules.get("camp", ""))
+	return name if sprites.has(name) else ""
+
+
 ## The sprite for a unit type (data/view.json tile_art.units), or "" when it
 ## has none (the map then draws a placeholder). Engineers at work use the
 ## "_working" pose when the atlas has one.

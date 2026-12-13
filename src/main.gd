@@ -278,6 +278,25 @@ func _on_end_round() -> void:
 				if int(e.get("waiting", 0)) > 0:
 					line += " (%d wait beside it: the army is full)" % int(e["waiting"])
 				news.append(line)
+		elif e["kind"] == "garrisoned":
+			var camp = state.get_camp(int(e["camp_id"]))
+			if camp != null and camp.owner_id == 0:
+				var line := "%d unit%s stationed at %s" % [int(e["count"]), "" if int(e["count"]) == 1 else "s", camp.camp_name]
+				if int(e.get("waiting", 0)) > 0:
+					line += " (%d wait beside it: the camp is full)" % int(e["waiting"])
+				news.append(line)
+		elif e["kind"] == "camp_built":
+			var camp = state.get_camp(int(e["camp_id"]))
+			if camp != null and camp.owner_id == 0:
+				news.append("%s is built" % camp.camp_name)
+		elif e["kind"] == "camp_repaired":
+			var camp = state.get_camp(int(e["camp_id"]))
+			if camp != null and camp.owner_id == 0:
+				news.append("%s is repaired" % camp.camp_name)
+		elif e["kind"] == "repair_stalled":
+			var camp = state.get_camp(int(e["camp_id"]))
+			if camp != null and camp.owner_id == 0:
+				news.append("Repairs at %s paused: not enough wood" % camp.camp_name)
 		elif e["kind"] == "detachment_home":
 			news.append("%d unit%s returned to %s's reserve" % [int(e["count"]), "" if int(e["count"]) == 1 else "s", where])
 		elif e["kind"] == "general_level":
@@ -330,6 +349,8 @@ func _show_selection(c: Vector2i) -> void:
 			notes.append("%s: no moves left this round" % uname)
 		if unit.type_id == "army":
 			_army_panel(unit, notes, actions)
+		if bool(data.unit_type(unit.type_id).get("builds_camps", false)) and unit.job == "":
+			_camp_builder_actions(unit, actions)
 		if data.unit_type(unit.type_id).has("founds_city"):
 			var why := state.can_found_city(unit)
 			actions.append({"id": "found", "label": "Found city here", "detail": "Uses up the settlers", "enabled": why == "", "why": why})
@@ -417,13 +438,13 @@ func _find_action(id: String) -> Dictionary:
 func _train_actions(city, combat := false) -> Array:
 	var actions: Array = []
 	for type_id in data.units:
-		if data.is_combat_unit(type_id) != combat:
+		if data.is_military_unit(type_id) != combat:
 			continue
 		var t: Dictionary = data.unit_type(type_id)
-		var tier := data.unlocked_tier() if combat else 1
+		var tier := data.unlocked_tier() if data.is_combat_unit(type_id) else 1
 		var why := state.can_train(city, type_id, tier)
 		var label := "Train %s" % data.unit_name(type_id)
-		if combat:
+		if data.is_combat_unit(type_id):
 			label += " (tier %d)" % tier
 		actions.append({"id": "train:%s:%d" % [type_id, tier], "label": label,
 			"detail": _cost_text(state.train_cost(type_id, tier), float(t.get("train_population", 0.0)), state.train_rounds(type_id, city, tier)),
@@ -446,7 +467,7 @@ func _unit_tooltip(type_id: String, tier: int) -> String:
 
 
 ## Rounds for reinforcements from `city` to reach `army` (marching at their slowest unit's speed).
-func _eta(city, army, ids: Array) -> int:
+func _eta(city, army, ids: Array) -> int:  # `army` may also be a camp: only its coord is used
 	var moves := INF
 	for id in ids:
 		var t = state.reserve_troop(city, int(id))
@@ -493,6 +514,21 @@ func _general_line(g) -> String:
 	return "%s · level %d (%s) · leads up to %d" % [g.general_name, g.level, xp, state.army_cap(g)]
 
 
+## Combat engineers: build a camp here, or repair one on or next to this tile.
+func _camp_builder_actions(u, actions: Array) -> void:
+	var why := state.can_build_camp(u)
+	actions.append({"id": "build_camp", "label": "Build a camp here",
+		"detail": _cost_text(data.camps.get("cost", {}), 0.0, int(data.camps.get("build_rounds", 4))) + " · holds %d units" % int(data.camps.get("garrison_cap", 6)),
+		"enabled": why == "", "why": why})
+	var camp = state.camp_near(u.owner_id, u.coord)
+	if camp != null:
+		var rwhy := state.can_repair_camp(u)
+		actions.append({"id": "repair_camp", "label": "Repair %s" % camp.camp_name,
+			"detail": "health %d / %d · %s a round, +%d health a round" % [roundi(camp.health), roundi(camp.max_health),
+				_cost_text(data.camps.get("repair_cost", {}), 0.0, 0), int(data.camps.get("repair_per_round", 50))],
+			"enabled": rwhy == "", "why": rwhy})
+
+
 ## Selected reinforcements: where they are going, their route and a recall button.
 func _detachment_panel(d, notes: PackedStringArray, actions: Array) -> void:
 	var path: Array = state.detachment_path(d)
@@ -501,16 +537,21 @@ func _detachment_panel(d, notes: PackedStringArray, actions: Array) -> void:
 	var when := "at the end of this round" if rounds <= 1 else "in about %d rounds" % rounds
 	notes.append("%s: %s" % [state.unit_label(d), _troop_summary(d.troops)])
 	var army = state.get_unit(d.target_id)
+	var camp = state.get_camp(d.target_camp_id) if army == null else null
 	if path.is_empty():
 		notes.append("No route right now: they wait here")
 	elif army != null and state.army_room(army) <= 0 and Hex.distance(d.coord, army.coord) <= 1:
 		notes.append("The army is full, so they wait beside it until there is room")
+	elif camp != null and state.garrison_room(camp) <= 0 and Hex.distance(d.coord, camp.coord) <= 1:
+		notes.append("The camp is full, so they wait beside it until there is room")
 	elif army != null:
 		notes.append("They reach the army %s. The gold line shows the route." % when)
+	elif camp != null:
+		notes.append("They reach %s %s. The gold line shows the route." % [camp.camp_name, when])
 	else:
 		notes.append("They reach home %s." % when)
 	notes.append("Reinforcements march on their own at the end of each round and can't fight")
-	if army != null:
+	if army != null or camp != null:
 		actions.append({"id": "detach_home", "label": "Send them home", "detail": "back to the reserve they came from"})
 
 
@@ -520,9 +561,22 @@ func _army_panel(army, notes: PackedStringArray, actions: Array) -> void:
 	if g != null:
 		notes.append(_general_line(g))
 	notes.append("%d / %d units: %s" % [army.troops.size(), army.troops.size() + state.army_room(army), _troop_summary(army.troops)])
+	var camp = state.camp_near(army.owner_id, army.coord)
+	if camp != null:
+		notes.append("%s: %d / %d stationed%s" % [camp.camp_name, camp.garrison.size(), state.garrison_cap(camp),
+			(": " + _troop_summary(camp.garrison)) if not camp.garrison.is_empty() else ""])
+		for t in _first_of_each(army.troops):
+			var why := state.can_station(army, t.id)
+			actions.append({"id": "station:%d" % t.id, "label": "Station one %s" % state.troop_label(t),
+				"detail": "leave it at %s" % camp.camp_name, "enabled": why == "", "why": why})
+		for t in _first_of_each(camp.garrison):
+			var why := state.can_take_from_garrison(army, t.id)
+			actions.append({"id": "ungarrison:%d" % t.id, "label": "Take one %s" % state.troop_label(t),
+				"detail": "from %s" % camp.camp_name, "enabled": why == "", "why": why})
 	var city = state.army_city(army)
 	if city == null:
-		notes.append("Bring the army into or next to one of your cities to add or send back units")
+		if camp == null:
+			notes.append("Bring the army into or next to one of your cities or camps to add or leave units")
 		return
 	for t in _first_of_each(army.troops):
 		var why := state.can_return_to_reserve(army, t.id)
@@ -581,7 +635,8 @@ func _military_page(city) -> Array:
 	page.append({"actions": gen_actions})
 	page.append({"text": "A general leads up to 2 units at level 1, one more each level, 6 at level 5. Generals gain experience every round. Select an army on the map to add or send back units while it is in or next to one of your cities. %d more general%s can be hired." % [f.general_pool.size() if f != null else 0, "" if f != null and f.general_pool.size() == 1 else "s"]})
 	var armies: Array = state.units.filter(func(u) -> bool: return u.type_id == "army" and u.owner_id == city.owner_id)
-	if not armies.is_empty() or not city.reserve.is_empty():
+	var my_camps: Array = state.camps.filter(func(cp) -> bool: return cp.owner_id == city.owner_id)
+	if not armies.is_empty() or not my_camps.is_empty() or not city.reserve.is_empty():
 		page.append({"heading": "Reinforcements"})
 		var r_actions: Array = []
 		for army in armies:
@@ -594,6 +649,15 @@ func _military_page(city) -> Array:
 				detail = "%d unit%s · %s" % [ids.size(), "" if ids.size() == 1 else "s", eta]
 			r_actions.append({"id": "reinforce:%d" % army.id, "label": "Send units to %s" % state.unit_label(army),
 				"detail": detail, "enabled": why == "", "why": why})
+		for cp in my_camps:
+			var ids: Array = state.default_garrison(city, cp)
+			var why := state.can_send_to_camp(city, cp, ids)
+			var detail := "garrison %d / %d" % [cp.garrison.size(), state.garrison_cap(cp)]
+			if why == "":
+				var e := _eta(city, cp, ids)
+				detail += " · sends %d unit%s · about %d round%s away" % [ids.size(), "" if ids.size() == 1 else "s", e, "" if e == 1 else "s"]
+			r_actions.append({"id": "garrison:%d" % cp.id, "label": "Send units to %s" % cp.camp_name,
+				"detail": detail, "enabled": why == "", "why": why})
 		if not r_actions.is_empty():
 			page.append({"actions": r_actions})
 		var lines: PackedStringArray = []
@@ -601,9 +665,10 @@ func _military_page(city) -> Array:
 			if d.type_id == "detachment" and d.home_city_id == city.id:
 				var rl := state.detachment_rounds_left(d)
 				var target = state.get_unit(d.target_id)
-				var where_to: String = ("to " + state.unit_label(target)) if target != null else "coming home"
+				var tcamp = state.get_camp(d.target_camp_id)
+				var where_to: String = ("to " + state.unit_label(target)) if target != null else (("to " + tcamp.camp_name) if tcamp != null else "coming home")
 				lines.append("On the way: %s %s, %s" % [_troop_summary(d.troops), where_to, ("about %d rounds" % rl) if rl > 1 else "arriving this round"])
-		lines.append("Units from the reserve fill the army's free places. Away from the city they march on their own as reinforcements, which can't fight, and join when they reach the army." if not armies.is_empty() else "Lead an army out first, then send it more units from here.")
+		lines.append("Units from the reserve fill the free places of an army or a camp. Away from the city they march on their own as reinforcements, which can't fight, and join when they arrive." if not (armies.is_empty() and my_camps.is_empty()) else "Lead an army out or build a camp first, then send it units from here.")
 		page.append({"text": "\n".join(lines)})
 	page.append({"heading": "Train"})
 	page.append({"actions": _train_actions(city, true)})
@@ -909,6 +974,27 @@ func _on_action(action_id: String) -> void:
 				hud.show_message("%d unit%s joined %s" % [ids.size(), "" if ids.size() == 1 else "s", state.unit_label(army)])
 			elif sent != null:
 				hud.show_message("%d unit%s set out for %s: about %d round%s" % [ids.size(), "" if ids.size() == 1 else "s", state.unit_label(army), state.detachment_rounds_left(sent), "" if state.detachment_rounds_left(sent) == 1 else "s"])
+	elif action_id.begins_with("garrison:"):
+		var city = state.city_at(c)
+		var camp = state.get_camp(int(action_id.get_slice(":", 1)))
+		if city != null and camp != null:
+			var ids: Array = state.default_garrison(city, camp)
+			var sent = state.send_to_camp(city, camp, ids)
+			if sent != null:
+				var r := state.detachment_rounds_left(sent)
+				hud.show_message("%d unit%s set out for %s: about %d round%s" % [ids.size(), "" if ids.size() == 1 else "s", camp.camp_name, r, "" if r == 1 else "s"])
+	elif action_id == "build_camp":
+		if unit != null and state.start_camp(unit):
+			hud.show_message("Camp started: ready in %d rounds" % state.job_rounds_left(unit))
+	elif action_id == "repair_camp":
+		if unit != null and state.start_repair(unit):
+			hud.show_message("Repairs started: about %d rounds" % state.job_rounds_left(unit))
+	elif action_id.begins_with("station:"):
+		if unit != null and state.station_troop(unit, int(action_id.get_slice(":", 1))):
+			hud.show_message("Unit stationed at %s" % state.camp_near(unit.owner_id, unit.coord).camp_name)
+	elif action_id.begins_with("ungarrison:"):
+		if unit != null and state.take_from_garrison(unit, int(action_id.get_slice(":", 1))):
+			hud.show_message("Unit joined %s" % state.unit_label(unit))
 	elif action_id == "detach_home":
 		if unit != null and unit.type_id == "detachment":
 			state.recall_detachment(unit)
@@ -954,6 +1040,9 @@ func _on_ravage() -> void:
 	if not map_view.has_selection:
 		return
 	state.map.get_tile(map_view.selected).ravaged_seasons = 2
+	var camp = state.camp_at(map_view.selected)
+	if camp != null:
+		state.damage_camp(camp, camp.max_health * 0.6)  # debug: lets you try repairs before fighting exists
 	map_view.refresh()
 	_show_selection(map_view.selected)
 
@@ -1004,6 +1093,11 @@ func _describe_tile(c: Vector2i) -> String:
 			lines.append("%s  ·  moves %.1f / %.0f" % [state.unit_label(unit), unit.moves_left, state.unit_max_moves(unit)])
 			if unit.type_id == "army":
 				lines.append("%d unit%s: %s" % [unit.troops.size(), "" if unit.troops.size() == 1 else "s", _troop_summary(unit.troops)])
+	var camp = state.camp_at(c)
+	if camp != null:
+		lines.append("%s  ·  health %d / %d  ·  garrison %d / %d" % [camp.camp_name, roundi(camp.health), roundi(camp.max_health), camp.garrison.size(), state.garrison_cap(camp)])
+		if not camp.garrison.is_empty():
+			lines.append(_troop_summary(camp.garrison))
 	if tile.savage_spawn:
 		lines.append("Savage lair")
 	if tile.is_ravaged():
