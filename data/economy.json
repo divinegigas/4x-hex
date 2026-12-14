@@ -1,5 +1,5 @@
 {
-  "_notes": "City economy (design doc section 7). Resolved once per city at the end of every round, using that round's season. Food and manpower are stored in the city; wood, stone and gold go to the owning faction's treasury. Until farms and mines exist (build step 4), every tile a city claims yields its raw terrain stats. Values marked suggested in the doc: starvation_shrink_rate (10%). Everything else is a placeholder to tune. growth_rate is NOT in the doc yet: population grows by this share in any round where food produced exceeds food eaten (set to 0 to disable). city_min_distance: settlers cannot found a city closer than this many tiles to another city (placeholder, build step 4).",
+  "_notes": "City economy (design doc section 7). Resolved once per city at the end of every round, using that round's season. Food and manpower are stored in the city; wood, stone and gold go to the owning faction's treasury. Until farms and mines exist (build step 4), every tile a city claims yields its raw terrain stats. Values marked suggested in the doc: starvation_shrink_rate (10%). Everything else is a placeholder to tune. growth_rate is NOT in the doc yet: population grows by this share in any round where food produced exceeds food eaten (set to 0 to disable). city_min_distance: settlers cannot found a city closer than this many tiles to another city (placeholder, build step 4). city_claim_radius: a new city claims every unowned tile this many tiles out from its centre (its control range; Arlo, Dec 11: 2). borders: how a city's control range grows after founding (Arlo, Dec 11). While the city's morale is at least high_morale, every population_per_ring people it grows push its border out one more ring (people lost or gained at lower morale don't count). A ring can also be bought: gold cost = buy_gold_base + buy_gold_per_ring x rings already added. max_radius caps the border. Growing never takes tiles another city or faction already owns. All borders numbers are placeholders to tune. city_work_radius: tiles within this many tiles of the centre yield their raw terrain stats; claimed tiles further out yield only once they hold a farm, mine or district (so a wider border reserves land without multiplying output; placeholder, Dec 11).",
   "food_per_pop": 1.0,
   "manpower_per_pop": 0.5,
   "storage_caps": {
@@ -8,7 +8,8 @@
   "starvation_shrink_rate": 0.1,
   "growth_rate": 0.03,
   "min_population": 1.0,
-  "city_claim_radius": 1,
+  "city_claim_radius": 2,
+  "city_work_radius": 1,
   "city_centre_bonus": {
     "food": 2.0,
     "wood": 0.0,
@@ -20,5 +21,12 @@
     "plains"
   ],
   "city_min_lair_distance": 4,
-  "city_min_distance": 4
+  "city_min_distance": 4,
+  "borders": {
+    "high_morale": 120.0,
+    "population_per_ring": 2.0,
+    "max_radius": 5,
+    "buy_gold_base": 40.0,
+    "buy_gold_per_ring": 20.0
+  }
 }

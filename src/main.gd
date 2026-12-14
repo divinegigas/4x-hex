@@ -25,6 +25,7 @@ var _focus_city := false
 
 const REACH_COLOR := Color("#9fd3ff")
 const BUILD_COLOR := Color("#7ee07e")
+const CITY_COLOR := Color(0.91, 0.76, 0.35, 0.55)
 
 
 func _ready() -> void:
@@ -52,9 +53,8 @@ func _ready() -> void:
 	map_type = str(data.setup.get("map_type", "continents"))
 	hud.show_map_type(data.map_type_name(map_type))
 	hud.ravage_pressed.connect(_on_ravage)
-	hud.pace_selected.connect(_on_pace_selected)
-	hud.rations_selected.connect(_on_rations_selected)
 	hud.action_pressed.connect(_on_action)
+	hud.city_screen_closed.connect(_deselect)
 
 	_start_game(int(data.setup.get("seed", 0)))
 
@@ -149,8 +149,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		_deselect()
 	elif key >= KEY_1 and key <= KEY_9:
 		var i := key - KEY_1
-		if i < _actions.size() and bool(_actions[i].get("enabled", true)):
+		if hud.city_screen_open():
+			var id := hud.city_action_id(i)
+			var a := _find_action(id)
+			if id != "" and bool(a.get("enabled", true)):
+				_on_action(id)
+		elif i < _actions.size() and bool(_actions[i].get("enabled", true)):
 			_on_action(str(_actions[i]["id"]))
+	elif (key == KEY_Q or key == KEY_E) and hud.city_screen_open():
+		hud.cycle_city_tab(-1 if key == KEY_Q else 1)
 	else:
 		return
 	get_viewport().set_input_as_handled()
@@ -179,7 +186,7 @@ func _deselect() -> void:
 	map_view.clear_highlights()
 	hud.hide_tile()
 	hud.hide_actions()
-	hud.hide_city_controls()
+	hud.hide_city_screen()
 
 
 func _move_selected(c: Vector2i) -> void:
@@ -226,6 +233,8 @@ func _on_end_round() -> void:
 				news.append("%s ready in %s" % [data.unit_name(u.type_id), where])
 		elif e["kind"] == "built":
 			news.append("%s finished for %s" % [data.improvement_name(str(e["improvement"])), where])
+		elif e["kind"] == "border":
+			news.append("%s's border grew to %d tiles" % [where, int(e["radius"])])
 	if not news.is_empty():
 		hud.show_message(" · ".join(news))
 
@@ -248,10 +257,6 @@ func _show_selection(c: Vector2i) -> void:
 	if not both:
 		_focus_city = false
 	var show_city := city != null and city.owner_id == 0 and (not both or _focus_city)
-	if show_city:
-		hud.show_city_controls(city.pace, city.rations)
-	else:
-		hud.hide_city_controls()
 
 	var notes: PackedStringArray = []
 	var actions: Array = []
@@ -293,18 +298,159 @@ func _show_selection(c: Vector2i) -> void:
 		selected_unit_id = -1
 
 	if show_city:
+		_actions = _city_actions(city)
+		hud.hide_actions()
+		var title := city.city_name
 		if both:
-			notes.append("%s  ·  click again for the %s" % [city.city_name, data.unit_name(unit.type_id).to_lower()])
-		if city.training != "":
-			notes.append("%s: training %s, %d round%s left" % [city.city_name, data.unit_name(city.training), city.training_rounds_left, "" if city.training_rounds_left == 1 else "s"])
-		for type_id in ["settler", "engineer"]:
-			var t: Dictionary = data.unit_type(type_id)
-			var why := state.can_train(city, type_id)
-			actions.append({"id": "train:" + type_id, "label": "Train %s" % data.unit_name(type_id),
-				"detail": _cost_text(t.get("train_cost", {}), float(t.get("train_population", 0.0)), state.train_rounds(type_id)),
-				"enabled": why == "", "why": why})
+			title += "  ·  click the tile again for the %s" % data.unit_name(unit.type_id).to_lower()
+		hud.show_city_screen(title, _city_pages(city))
+		map_view.set_highlights(_border_tiles(city), CITY_COLOR)
+		return
+	hud.hide_city_screen()
 	_actions = actions
 	hud.show_actions("\n".join(notes), actions)
+
+
+## Every action the city screen offers (all tabs), so number keys can check them.
+func _city_actions(city) -> Array:
+	var all: Array = _train_actions(city)
+	all.append(_buy_border_action(city))
+	return all
+
+
+func _find_action(id: String) -> Dictionary:
+	for a in _actions:
+		if str(a.get("id", "")) == id:
+			return a
+	return {}
+
+
+func _train_actions(city) -> Array:
+	var actions: Array = []
+	for type_id in ["settler", "engineer"]:
+		var t: Dictionary = data.unit_type(type_id)
+		var why := state.can_train(city, type_id)
+		actions.append({"id": "train:" + type_id, "label": "Train %s" % data.unit_name(type_id),
+			"detail": _cost_text(t.get("train_cost", {}), float(t.get("train_population", 0.0)), state.train_rounds(type_id)),
+			"enabled": why == "", "why": why})
+	return actions
+
+
+func _buy_border_action(city) -> Dictionary:
+	var why := state.can_buy_border(city)
+	var free := state.free_tiles_in_next_ring(city)
+	return {"id": "buy_border", "label": "Buy the next ring of land",
+		"detail": "%d gold · claims %d free tile%s" % [roundi(state.border_buy_cost(city)), free, "" if free == 1 else "s"],
+		"enabled": why == "", "why": why}
+
+
+## Tiles this city claims, for the map highlight while its screen is open.
+func _border_tiles(city) -> Array:
+	var out: Array = []
+	for c in state.map.tiles:
+		if state.map.get_tile(c).city_id == city.id:
+			out.append(c)
+	return out
+
+
+## The four city tabs: Production, Population, Agriculture, Economics.
+func _city_pages(city) -> Dictionary:
+	var r := state.project_city(city)
+	var prod: Dictionary = r["production"]
+	var plural := func(n: int) -> String: return "" if n == 1 else "s"
+
+	# Production: what is being made now, what can be made, and the work pace.
+	var production: Array = [{"heading": "In production"}]
+	var now: PackedStringArray = []
+	if city.training != "":
+		now.append("Training %s: %d round%s left" % [data.unit_name(city.training), city.training_rounds_left, plural.call(city.training_rounds_left)])
+	for u in state.units:
+		if u.job != "" and u.job_city_id == city.id:
+			now.append("%s at (%d, %d): %d round%s left, by %s" % [data.improvement_name(u.job), u.coord.x, u.coord.y,
+				u.job_rounds_left, plural.call(u.job_rounds_left), data.unit_name(u.type_id)])
+	if now.is_empty():
+		now.append("Nothing is being made right now.")
+	production.append({"text": "\n".join(now)})
+	production.append({"heading": "Available"})
+	production.append({"actions": _train_actions(city)})
+	var imps: PackedStringArray = []
+	for imp_id in data.improvements:
+		imps.append("%s (%d rounds)" % [data.improvement_name(imp_id).to_lower(), state.build_rounds(imp_id)])
+	production.append({"text": "Engineers build " + ", ".join(imps) + ". Select an Engineers unit on a green tile next to the city."})
+	production.append({"heading": "Work pace"})
+	production.append({"choice": "pace", "title": "Pace", "options": [["low", "Low"], ["normal", "Normal"], ["high", "High"]], "selected": city.pace})
+	var pace: Dictionary = data.pace(city.pace)
+	production.append({"text": "Output ×%.2f · stamina %+d a round" % [float(pace.get("output", 1.0)), roundi(float(pace.get("stamina", 0.0)))]})
+	production.append({"text": "All output ×%.2f now (pace ×%.2f · morale ×%.2f)" % [r["output_multiplier"], r["pace_multiplier"], r["morale_multiplier"]]})
+
+	# Population: people, stamina, morale, manpower and the border.
+	var population: Array = [{"heading": "People"}]
+	var lines: PackedStringArray = []
+	lines.append("Population %.1f  →  %.1f" % [r["population_before"], r["population_after"]])
+	lines.append("Stamina %d%%  →  %d%%" % [roundi(r["stamina_before"]), roundi(r["stamina_after"])])
+	lines.append("Morale %d  →  %d" % [roundi(r["morale_before"]), roundi(r["morale_after"])])
+	var why: PackedStringArray = []
+	var changes: Dictionary = r["morale_changes"]
+	for k in changes:
+		why.append("%s %+d" % [k, roundi(changes[k])])
+	if not why.is_empty():
+		lines.append("   morale: " + ", ".join(why))
+	if float(r["rebellion_chance"]) > 0.0:
+		lines.append("REBELLION RISK %d%% this round" % roundi(float(r["rebellion_chance"]) * 100.0))
+	if city.last_report.get("rebelled", false):
+		lines.append("%.1f people rebelled last round" % float(city.last_report["rebels"]))
+	lines.append("Manpower %.1f  (+%.1f a round, ×%.2f stamina)" % [city.manpower, r["manpower_produced"], r["stamina_multiplier"]])
+	population.append({"text": "\n".join(lines)})
+	population.append({"heading": "Borders"})
+	var high := data.border_value("high_morale", 120.0)
+	var per_ring := data.border_value("population_per_ring", 2.0)
+	var blines: PackedStringArray = []
+	blines.append("Control range %d tiles · %d tiles claimed, %d worked" % [city.border_radius, r["tiles_claimed"], r["tiles_worked"]])
+	if city.border_radius >= state.border_max_radius():
+		blines.append("The border is at its widest.")
+	else:
+		blines.append("Next ring: %.1f of %d new people" % [city.border_progress, roundi(per_ring)])
+		if state.border_morale_ok(city):
+			blines.append("Morale is high, so new people push the border out.")
+		else:
+			blines.append("Growth only counts while morale is %d or more (now %d)." % [roundi(high), roundi(city.morale)])
+	population.append({"text": "\n".join(blines)})
+	population.append({"actions": [_buy_border_action(city)]})
+
+	# Agriculture: the food balance and rations.
+	var agriculture: Array = [{"heading": "Food"}]
+	var cap: float = r["food_cap"]
+	var flines: PackedStringArray = []
+	flines.append("Stored %.1f / %s" % [r["food_before"], ("%d" % cap) if cap < INF else "∞"])
+	flines.append("Grown +%.1f  ·  eaten −%.1f  ·  next round %.1f" % [prod["food"], r["food_eaten"], r["food_after"]])
+	if float(r["food_wasted"]) > 0.0:
+		flines.append("%.1f food spoils (storage full)" % r["food_wasted"])
+	if r["starving"]:
+		flines.append("STARVING: short %.1f food, population shrinks" % r["food_shortfall"])
+	var farms := 0
+	for c in state.map.tiles:
+		var t = state.map.get_tile(c)
+		if t.city_id == city.id and data.improvement(t.improvement).get("kind", "") == "farm":
+			farms += 1
+	flines.append("Farms %d  ·  %s farm output ×%.2f" % [farms, data.season_name(state.season()), data.season_value(state.season(), "farm_output", 1.0)])
+	agriculture.append({"text": "\n".join(flines)})
+	agriculture.append({"heading": "Rations"})
+	agriculture.append({"choice": "rations", "title": "Rations", "options": [["half", "Half"], ["normal", "Normal"], ["extra", "Extra"]], "selected": city.rations})
+	var rat: Dictionary = data.rations(city.rations)
+	agriculture.append({"text": "Each person eats ×%.1f · stamina %+d, morale %+d a round" % [
+		float(rat.get("food_use", 1.0)), roundi(float(rat.get("stamina", 0.0))), roundi(float(rat.get("morale", 0.0)))]})
+
+	# Economics: a placeholder until trade and taxes exist.
+	var economics: Array = [{"heading": "This city each round"}]
+	var elines: PackedStringArray = []
+	elines.append("Gold %+.1f · Wood %+.1f · Stone %+.1f" % [prod["gold"], prod["wood"], prod["stone"]])
+	var upkeep: Dictionary = r.get("upkeep", {})
+	if float(upkeep.get("gold", 0.0)) > 0.0 or float(upkeep.get("food", 0.0)) > 0.0:
+		elines.append("After upkeep of %.1f food and %.1f gold" % [upkeep.get("food", 0.0), upkeep.get("gold", 0.0)])
+	economics.append({"text": "\n".join(elines)})
+	economics.append({"text": "Taxes, trade and markets will live here later."})
+
+	return {"production": production, "population": population, "agriculture": agriculture, "economics": economics}
 
 
 func _cost_text(cost: Dictionary, people: float, rounds: int) -> String:
@@ -338,6 +484,18 @@ func _on_action(action_id: String) -> void:
 		var type_id := action_id.trim_prefix("train:")
 		if city != null and state.start_training(city, type_id):
 			hud.show_message("%s will be ready in %s in %d rounds" % [data.unit_name(type_id), city.city_name, state.train_rounds(type_id)])
+	elif action_id.begins_with("pace:"):
+		var city = state.city_at(c)
+		if city != null:
+			state.set_city_pace(city, action_id.trim_prefix("pace:"))
+	elif action_id.begins_with("rations:"):
+		var city = state.city_at(c)
+		if city != null:
+			state.set_city_rations(city, action_id.trim_prefix("rations:"))
+	elif action_id == "buy_border":
+		var city = state.city_at(c)
+		if city != null and state.buy_border(city):
+			hud.show_message("%s's border now reaches %d tiles" % [city.city_name, city.border_radius])
 	elif action_id.begins_with("build:"):
 		var imp_id := action_id.trim_prefix("build:")
 		if unit != null and state.start_building(unit, imp_id):
@@ -345,24 +503,6 @@ func _on_action(action_id: String) -> void:
 	_refresh_round()
 	map_view.queue_redraw()
 	_show_selection(c)
-
-
-func _selected_city():
-	if not map_view.has_selection:
-		return null
-	return state.city_at(map_view.selected)
-
-
-func _on_pace_selected(pace_id: String) -> void:
-	var city = _selected_city()
-	if city != null and state.set_city_pace(city, pace_id):
-		_show_selection(city.coord)
-
-
-func _on_rations_selected(rations_id: String) -> void:
-	var city = _selected_city()
-	if city != null and state.set_city_rations(city, rations_id):
-		_show_selection(city.coord)
 
 
 func _on_ravage() -> void:
@@ -416,44 +556,5 @@ func _describe_tile(c: Vector2i) -> String:
 	var city := state.city_at(c)
 	if city != null:
 		lines.append("")
-		lines.append_array(_describe_city(city))
+		lines.append("%s  ·  population %.1f  ·  morale %d  ·  food %d" % [city.city_name, city.population, roundi(city.morale), roundi(city.food)])
 	return "\n".join(lines)
-
-
-## The city's numbers for the round in progress, with the math shown.
-func _describe_city(city) -> PackedStringArray:
-	var r := state.project_city(city)
-	var prod: Dictionary = r["production"]
-	var lines: PackedStringArray = []
-	lines.append("— %s —" % city.city_name)
-	lines.append("Population %.1f  →  %.1f" % [r["population_before"], r["population_after"]])
-	lines.append("Stamina %d%%  →  %d%%     Morale %d  →  %d" % [
-		roundi(r["stamina_before"]), roundi(r["stamina_after"]), roundi(r["morale_before"]), roundi(r["morale_after"])])
-	var why: PackedStringArray = []
-	var changes: Dictionary = r["morale_changes"]
-	for k in changes:
-		why.append("%s %+d" % [k, roundi(changes[k])])
-	if not why.is_empty():
-		lines.append("   morale: " + ", ".join(why))
-	lines.append("Output ×%.2f  (pace ×%.2f · morale ×%.2f)   manpower also ×%.2f stamina" % [
-		r["output_multiplier"], r["pace_multiplier"], r["morale_multiplier"], r["stamina_multiplier"]])
-	var cap: float = r["food_cap"]
-	lines.append("Food %.1f / %s   +%.1f grown  −%.1f eaten  →  %.1f" % [
-		r["food_before"], ("%d" % cap) if cap < INF else "∞", prod["food"], r["food_eaten"], r["food_after"]])
-	if float(r["food_wasted"]) > 0.0:
-		lines.append("   %.1f food spoils (storage full)" % r["food_wasted"])
-	if float(r["ration_multiplier"]) != 1.0:
-		lines.append("   eating ×%.1f (%s)" % [r["ration_multiplier"], data.rations(city.rations).get("name", city.rations)])
-	if r["starving"]:
-		lines.append("   STARVING: short %.1f food, population shrinks" % r["food_shortfall"])
-	if float(r["rebellion_chance"]) > 0.0:
-		lines.append("   REBELLION RISK %d%% this round" % roundi(float(r["rebellion_chance"]) * 100.0))
-	if city.last_report.get("rebelled", false):
-		lines.append("   %.1f people rebelled last round" % float(city.last_report["rebels"]))
-	lines.append("Manpower %.1f  (+%.1f)" % [city.manpower, r["manpower_produced"]])
-	lines.append("Per round: Gold %+.1f · Wood %+.1f · Stone %+.1f" % [prod["gold"], prod["wood"], prod["stone"]])
-	var upkeep: Dictionary = r.get("upkeep", {})
-	if float(upkeep.get("gold", 0.0)) > 0.0 or float(upkeep.get("food", 0.0)) > 0.0:
-		lines.append("   after upkeep: %.1f food, %.1f gold" % [upkeep.get("food", 0.0), upkeep.get("gold", 0.0)])
-	lines.append("(%d tiles worked · %s)" % [r["tiles_worked"], data.season_name(state.season())])
-	return lines

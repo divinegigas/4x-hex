@@ -7,13 +7,15 @@
 ##   Food eaten = population x food_per_pop x rations
 ##   Food_next  = clamp(Food_now + Output_food - Food eaten, 0, Cap)
 ##
-## Base yield: every tile the city claims (season-adjusted terrain yields) plus the
+## Base yield: every tile the city works (season-adjusted terrain yields) plus the
 ## city-centre bonus (food part scaled by the season's farm output). Improvements
 ## (farms, mines, districts) add their yields to their tile; their upkeep and their
 ## stamina/morale effects are charged per city (see `improvement_effects`).
 ## Starvation: the stock would go below zero -> food 0, population shrinks, morale
 ## drops and stamina cannot recover. Stamina and morale changes take effect next round.
 extends RefCounted
+
+const Hex = preload("res://src/sim/hex.gd")
 
 const YIELD_KEYS := ["food", "wood", "stone", "gold"]
 
@@ -22,12 +24,19 @@ static func morale_multiplier(data, morale: float) -> float:
 	return maxf(morale / 100.0, data.condition_value("morale", "output_floor", 0.0))
 
 
-## Season-adjusted yield of the city's tiles plus the centre bonus, before modifiers.
+## Season-adjusted yield of the city's worked tiles plus the centre bonus, before
+## modifiers. Worked: claimed tiles within city_work_radius of the centre, and any
+## claimed tile with an improvement on it. The rest of the border is controlled
+## land that yields nothing until it is developed. "claimed" counts all its tiles.
 static func base_production(data, map, city, season_id: String) -> Dictionary:
-	var production := {"food": 0.0, "wood": 0.0, "stone": 0.0, "gold": 0.0, "tiles": 0}
+	var production := {"food": 0.0, "wood": 0.0, "stone": 0.0, "gold": 0.0, "tiles": 0, "claimed": 0}
+	var work_radius := int(data.econ("city_work_radius", 1))
 	for c in map.tiles:
 		var tile = map.tiles[c]
 		if tile.city_id != city.id:
+			continue
+		production["claimed"] = int(production["claimed"]) + 1
+		if tile.improvement == "" and Hex.distance(c, city.coord) > work_radius:
 			continue
 		var s: Dictionary = tile.stats(data, season_id)
 		for k in YIELD_KEYS:
@@ -128,6 +137,7 @@ static func project(data, map, city, season_id: String) -> Dictionary:
 	return {
 		"season": season_id,
 		"tiles_worked": int(base["tiles"]),
+		"tiles_claimed": int(base["claimed"]),
 		"base_production": base,
 		"pace": city.pace,
 		"rations": city.rations,
