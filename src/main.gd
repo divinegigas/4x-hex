@@ -36,10 +36,13 @@ func _ready() -> void:
 
 	map_view = MapView.new()
 	add_child(map_view)
+	RenderingServer.set_default_clear_color(map_view.background_color())
+	add_child(map_view.make_vignette_layer())
 	camera = CameraController.new()
 	add_child(camera)
 	camera.make_current()
 	hud = Hud.new()
+	hud.layer = 2  # above the vignette (layer 1)
 	add_child(hud)
 
 	camera.ui_hit_test = hud.covers

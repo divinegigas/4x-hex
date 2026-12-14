@@ -61,7 +61,7 @@ Winter is deliberately harsh (slow, hungry, demoralising) but doubles XP. That t
 The world is a hex tile map. Each tile has four seasonal states, each with its own art and stats.
 
 - **Tile data:** terrain type, owner, improvement (district, farm, mine, camp, road), resource yields, movement cost, and a stat block per season.
-- **Seasonal art:** four versions of every terrain type. Art source still to decide: asset packs, AI-generated art or simple stylised tiles.
+- **Seasonal art:** four versions of every terrain type. First art pass (Dec 12): the free KayKit Medieval Hexagon Pack (CC0), baked to sprites under dark moonlit lighting, with a colour cast per season and snow and ice in winter. Later: Blender recolours per race, the paid KayKit version (units, season textures), generated portraits and icons.
 - **Savage spawn tiles:** caves, swamps and similar terrain where savages appear. How many there are is set in game setup.
 - **Ravaged tiles:** pillaged or ravaged land loses yield for a period (length to be decided).
 - **Season-only features:** resources or sites that only appear in one season.

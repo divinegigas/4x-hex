@@ -1,0 +1,299 @@
+{
+  "_notes": "Settings for tools/bake_tiles.gd, which renders the KayKit Medieval Hexagon models (tools/kaykit_source, CC0, Kay Lousberg) into the 2D sprite atlas the map draws (assets/tiles/kaykit_atlas.png + .json). The camera matches data/view.json: an orthographic view tilted so the ground squashes by iso_y_scale, at hex_size pixels from tile centre to corner. Re-run the bake after changing anything here (see CLAUDE.md). supersample: atlas pixels per world pixel (sharper when zoomed in). base_y_scale squashes the hex slab's height (KayKit slabs are thick; the map draws its own raised walls). building_scale shrinks buildings to fit a tile (a building's own scale replaces it). light/ambient: the dark fantasy lighting baked in (a cold moon from the back left, a low warm fill, dim violet ambient). grade: colour grading applied to every baked pixel (saturation 1 = unchanged; shadows and highlights are tinted toward their colours by the given amounts). winter: 'snow' bakes a winter copy where faces that point up turn to snow (land) or ice_color (water); 'none' keeps the summer art (ocean). palette_overrides repaints a cell [column, row] of KayKit's 8 x 4 gradient palette (top to bottom colours) before baking. tiles: sprite name -> list of models placed together (x, z in KayKit units from the tile centre, rot in degrees about the vertical axis, scale). rivers: river pieces baked in all 6 rotations; the bake records which hex sides each one's water reaches. buildings: sprite name -> model, with {color} replaced by each of building_colors.",
+  "supersample": 1.5,
+  "base_y_scale": 0.3,
+  "building_scale": 0.62,
+  "viewport": [
+    320,
+    448
+  ],
+  "light": {
+    "rotation_deg": [
+      -48,
+      -135,
+      0
+    ],
+    "color": "#b9c6f0",
+    "energy": 1.15,
+    "shadows": true
+  },
+  "fill_light": {
+    "rotation_deg": [
+      -20,
+      60,
+      0
+    ],
+    "color": "#ff9a5a",
+    "energy": 0.22
+  },
+  "ambient": {
+    "color": "#4a4266",
+    "energy": 0.55
+  },
+  "grade": {
+    "saturation": 0.68,
+    "contrast": 1.12,
+    "brightness": 0.86,
+    "shadow_tint": "#1c1630",
+    "shadow_amount": 0.35,
+    "highlight_tint": "#e9dcc4",
+    "highlight_amount": 0.12
+  },
+  "winter": {
+    "snow_color": "#d3d9e4",
+    "ice_color": "#7f9db3",
+    "threshold": 0.6
+  },
+  "tiles": {
+    "grass": {
+      "winter": "snow",
+      "parts": [
+        {
+          "model": "hex_grass"
+        }
+      ]
+    },
+    "water": {
+      "winter": "snow",
+      "parts": [
+        {
+          "model": "hex_water"
+        }
+      ]
+    },
+    "ocean": {
+      "winter": "none",
+      "parts": [
+        {
+          "model": "hex_water"
+        }
+      ]
+    },
+    "forest_a": {
+      "winter": "snow",
+      "parts": [
+        {
+          "model": "hex_grass"
+        },
+        {
+          "model": "trees_A_large"
+        }
+      ]
+    },
+    "forest_b": {
+      "winter": "snow",
+      "parts": [
+        {
+          "model": "hex_grass"
+        },
+        {
+          "model": "trees_B_large"
+        }
+      ]
+    },
+    "forest_c": {
+      "winter": "snow",
+      "parts": [
+        {
+          "model": "hex_grass"
+        },
+        {
+          "model": "trees_A_medium",
+          "rot": 60
+        }
+      ]
+    },
+    "forest_cut": {
+      "winter": "snow",
+      "parts": [
+        {
+          "model": "hex_grass"
+        },
+        {
+          "model": "trees_A_cut"
+        }
+      ]
+    },
+    "hills_a": {
+      "winter": "snow",
+      "parts": [
+        {
+          "model": "hex_grass"
+        },
+        {
+          "model": "hills_A_trees"
+        }
+      ]
+    },
+    "hills_b": {
+      "winter": "snow",
+      "parts": [
+        {
+          "model": "hex_grass"
+        },
+        {
+          "model": "hills_B"
+        }
+      ]
+    },
+    "hills_c": {
+      "winter": "snow",
+      "parts": [
+        {
+          "model": "hex_grass"
+        },
+        {
+          "model": "hills_C_trees"
+        }
+      ]
+    },
+    "mountains_a": {
+      "winter": "snow",
+      "parts": [
+        {
+          "model": "hex_grass"
+        },
+        {
+          "model": "mountain_A"
+        }
+      ]
+    },
+    "mountains_b": {
+      "winter": "snow",
+      "parts": [
+        {
+          "model": "hex_grass"
+        },
+        {
+          "model": "mountain_B"
+        }
+      ]
+    },
+    "mountains_c": {
+      "winter": "snow",
+      "parts": [
+        {
+          "model": "hex_grass"
+        },
+        {
+          "model": "mountain_C"
+        }
+      ]
+    },
+    "swamp_a": {
+      "winter": "snow",
+      "parts": [
+        {
+          "model": "hex_water"
+        },
+        {
+          "model": "waterplant_A",
+          "x": -0.35,
+          "z": -0.2,
+          "y": -0.05
+        },
+        {
+          "model": "waterlily_A",
+          "x": 0.35,
+          "z": 0.25,
+          "y": -0.05
+        },
+        {
+          "model": "tree_single_B",
+          "x": 0.3,
+          "z": -0.45,
+          "scale": 0.8,
+          "y": -0.05
+        }
+      ]
+    },
+    "swamp_b": {
+      "winter": "snow",
+      "parts": [
+        {
+          "model": "hex_water"
+        },
+        {
+          "model": "waterplant_B",
+          "x": 0.3,
+          "z": -0.15,
+          "y": -0.05
+        },
+        {
+          "model": "waterlily_B",
+          "x": -0.3,
+          "z": 0.3,
+          "y": -0.05
+        },
+        {
+          "model": "waterplant_A",
+          "x": -0.4,
+          "z": -0.45,
+          "scale": 0.8,
+          "y": -0.05
+        }
+      ]
+    }
+  },
+  "rivers": {
+    "winter": "snow",
+    "pieces": [
+      "hex_river_A",
+      "hex_river_A_curvy",
+      "hex_river_B",
+      "hex_river_C",
+      "hex_river_D",
+      "hex_river_E",
+      "hex_river_F",
+      "hex_river_G",
+      "hex_river_H",
+      "hex_river_I",
+      "hex_river_J",
+      "hex_river_K",
+      "hex_river_L"
+    ]
+  },
+  "building_colors": [
+    "blue",
+    "red",
+    "green",
+    "yellow"
+  ],
+  "buildings": {
+    "city": {
+      "model": "building_castle_{color}",
+      "scale": 0.45
+    },
+    "mine": {
+      "model": "building_mine_{color}"
+    },
+    "lumber_camp": {
+      "model": "building_lumbermill_{color}"
+    },
+    "market": {
+      "model": "building_market_{color}"
+    },
+    "manufacturing": {
+      "model": "building_blacksmith_{color}"
+    },
+    "entertainment": {
+      "model": "building_tavern_{color}"
+    },
+    "farm": {
+      "model": "building_grain",
+      "scale": 0.9,
+      "colorless": true
+    }
+  },
+  "palette_overrides": [
+    {
+      "cell": [
+        0,
+        2
+      ],
+      "top": "#7d8c48",
+      "bottom": "#3a4522",
+      "_why": "grass: KayKit's bright yellow-green becomes dark moss"
+    }
+  ]
+}

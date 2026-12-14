@@ -1,20 +1,24 @@
 ## Draws the hex map in 2.5D isometric for the current season and handles tile selection.
-## Tiles are raised blocks (terrain elevation) drawn back to front.
-## Placeholder art: one flat colour per terrain per season (data/terrain.json);
-## view settings come from data/view.json.
+## Tiles are raised blocks (terrain elevation) drawn back to front. Each tile's
+## top is a sprite baked from the KayKit Medieval Hexagon Pack (CC0, Kay Lousberg;
+## assets/tiles, see tools/bake_tiles.gd), as are cities and improvements;
+## `TileArt` picks which. Tints, fog and the vignette give the dark fantasy look;
+## all view settings come from data/view.json.
 ##
 ## Speed (the map is 90 x 62): the terrain is split into bands of rows, each its
 ## own child node holding one mesh (tops, walls, outlines and border lines in
 ## draw order) plus its glyphs. A band is rebuilt only when something on it
 ## changes (`refresh`), and bands off screen are skipped by the engine. Things
-## that change often (units, cities, highlights, hover, selection) are drawn by
-## a separate overlay node on top.
+## that change often (units, highlights, hover, selection) are drawn by a
+## separate overlay node on top. Territory borders and the drifting fog are
+## their own nodes between the land and the overlay, so borders always read.
 extends Node2D
 
 signal tile_selected(coord: Vector2i)
 
 const HexLayout = preload("res://src/view/hex_layout.gd")
 const IsoMapGeometry = preload("res://src/view/iso_map_geometry.gd")
+const TileArt = preload("res://src/view/tile_art.gd")
 const GameState = preload("res://src/sim/game_state.gd")
 
 const VIEW_CONFIG_PATH := "res://data/view.json"
@@ -24,19 +28,12 @@ const LAIR_COLOR := Color("#5b0f12")
 const LAIR_RIM_COLOR := Color("#c23b2e")
 const RAVAGED_COLOR := Color("#2a1208")
 const STONE_COLOR := Color("#3a3640")
-const STONE_DARK := Color("#24212a")
 const ROOF_COLOR := Color("#1a1719")
-const FARM_COLOR := Color("#d9b44a")
-const FARM_DARK := Color("#8a6a22")
-const MINE_COLOR := Color("#120f12")
 const TIMBER_COLOR := Color("#6b4a2a")
 const LANTERN_COLOR := Color("#f2a83b")
 const WAGON_COVER := Color("#e8dcc2")
 const WAGON_WOOD := Color("#5a3b22")
 const BORDER_SHADOW := Color(0.02, 0.03, 0.08, 0.85)
-const MARKET_COLOR := Color("#b0473a")
-const FORGE_GLOW := Color("#ff7a2a")
-const LOG_COLOR := Color("#8a5a32")
 ## Rows of tiles per terrain band.
 const BAND_ROWS := 6
 ## Hex direction index (Hex.DIRECTIONS) -> index of the top-face edge facing it
@@ -62,6 +59,20 @@ var _shade_left := 0.25
 var _shade_right := 0.45
 var _bands: Array[TerrainBand] = []
 var _overlay: Overlay
+var _borders: BorderLayer
+var _fog: FogLayer
+var art: TileArt
+var atlas: Texture2D
+var _atlas_size := Vector2.ONE
+var _cfg := {}
+var _world_tint := Color.WHITE
+var _building_tint := Color.WHITE
+var _wall_color := Color("#1d1820")
+var _wall_mix := 0.65
+var _grid_alpha := 0.1
+var _ravaged_darken := 0.45
+## coord -> owner id of the city there (rebuilt on refresh).
+var _city_owner := {}
 
 
 ## One band of rows: a cached mesh of its tiles plus their glyphs.
@@ -73,8 +84,25 @@ class TerrainBand extends Node2D:
 
 	func _draw() -> void:
 		if mesh != null:
-			draw_mesh(mesh, null)
+			draw_mesh(mesh, view.atlas)
 		view._draw_glyphs(self, coords)
+
+
+## Territory lines for the whole map, above the land and fog.
+class BorderLayer extends Node2D:
+	var mesh: ArrayMesh
+
+	func _draw() -> void:
+		if mesh != null:
+			draw_mesh(mesh, null)
+
+
+## Drifting mist over the land (a noise shader on one big rectangle).
+class FogLayer extends Node2D:
+	var rect := Rect2()
+
+	func _draw() -> void:
+		draw_rect(rect, Color.WHITE)
 
 
 ## Everything above the terrain.
@@ -91,6 +119,32 @@ func _init() -> void:
 	geometry = IsoMapGeometry.new(layout, float(cfg.get("height_unit", 10.0)), float(cfg.get("base_thickness", 6.0)))
 	_shade_left = float(cfg.get("wall_shade_left", 0.25))
 	_shade_right = float(cfg.get("wall_shade_right", 0.45))
+	_cfg = cfg
+	_world_tint = _cfg_color("world_tint", Color.WHITE)
+	_building_tint = _cfg_color("building_tint", Color.WHITE)
+	_wall_color = _cfg_color("wall_color", _wall_color)
+	_wall_mix = float(cfg.get("wall_mix", _wall_mix))
+	_grid_alpha = float(cfg.get("grid_alpha", _grid_alpha))
+	_ravaged_darken = float(cfg.get("ravaged_darken", _ravaged_darken))
+	art = TileArt.new(cfg)
+	for err in art.errors:
+		push_error(err)
+	atlas = load(TileArt.ATLAS_PNG) as Texture2D
+	if atlas == null:
+		push_error("Missing tile atlas %s (run tools/bake_tiles.gd)" % TileArt.ATLAS_PNG)
+	else:
+		_atlas_size = Vector2(atlas.get_size())
+
+
+func _cfg_color(key: String, fallback: Color) -> Color:
+	var v := str(_cfg.get(key, ""))
+	return Color.html(v) if Color.html_is_valid(v) else fallback
+
+
+func _cfg_color_in(group: String, key: String, fallback: Color) -> Color:
+	var d: Dictionary = _cfg.get(group, {})
+	var v := str(d.get(key, ""))
+	return Color.html(v) if Color.html_is_valid(v) else fallback
 
 
 static func load_view_config() -> Dictionary:
@@ -116,9 +170,10 @@ func bind(game_state: GameState) -> void:
 		remove_child(b)
 		b.queue_free()
 	_bands.clear()
-	if _overlay != null:
-		remove_child(_overlay)
-		_overlay.queue_free()
+	for n in [_overlay, _borders, _fog]:
+		if n != null:
+			remove_child(n)
+			n.queue_free()
 	var by_band := {}
 	for c in geometry.order:
 		@warning_ignore("integer_division")
@@ -131,14 +186,47 @@ func bind(game_state: GameState) -> void:
 	for key in keys:
 		var band := TerrainBand.new()
 		band.view = self
+		band.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		for c in by_band[key]:
 			band.coords.append(c)
 		add_child(band)
 		_bands.append(band)
+	_fog = _make_fog()
+	add_child(_fog)
+	_borders = BorderLayer.new()
+	add_child(_borders)
 	_overlay = Overlay.new()
 	_overlay.view = self
 	add_child(_overlay)
 	refresh()
+
+
+func _make_fog() -> FogLayer:
+	var fog := FogLayer.new()
+	var f: Dictionary = _cfg.get("fog", {})
+	var b := geometry.bounds().grow(layout.size * 4.0)
+	fog.rect = b
+	if float(f.get("density", 0.0)) <= 0.0:
+		fog.visible = false
+		return fog
+	var noise := FastNoiseLite.new()
+	noise.seed = 7
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.frequency = 0.02
+	noise.fractal_octaves = 4
+	var img := noise.get_seamless_image(256, 256)
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://src/view/fog.gdshader")
+	mat.set_shader_parameter("noise_tex", ImageTexture.create_from_image(img))
+	mat.set_shader_parameter("fog_color", _cfg_color_in("fog", "color", Color(0.55, 0.53, 0.66)))
+	mat.set_shader_parameter("density", float(f.get("density", 0.3)))
+	mat.set_shader_parameter("noise_scale", float(f.get("scale", 0.0012)))
+	var sp: Array = f.get("speed", [0.006, 0.003])
+	mat.set_shader_parameter("speed", Vector2(float(sp[0]), float(sp[1])))
+	mat.set_shader_parameter("low", float(f.get("low", 0.45)))
+	mat.set_shader_parameter("high", float(f.get("high", 0.85)))
+	fog.material = mat
+	return fog
 
 
 ## Rebuild the terrain bands whose tiles changed (owner, improvement, terrain,
@@ -148,6 +236,9 @@ func refresh() -> void:
 	if state == null:
 		return
 	var season := state.season()
+	_city_owner.clear()
+	for city in state.cities:
+		_city_owner[city.coord] = city.owner_id
 	var dirty := {}
 	for i in _bands.size():
 		var band := _bands[i]
@@ -161,6 +252,9 @@ func refresh() -> void:
 		var band := _bands[i]
 		band.mesh = _build_band_mesh(band.coords, season)
 		band.queue_redraw()
+	if not dirty.is_empty():
+		_borders.mesh = _build_border_mesh()
+		_borders.queue_redraw()
 	_overlay.queue_redraw()
 
 
@@ -168,7 +262,7 @@ func _band_signature(band: TerrainBand, season: String) -> int:
 	var parts := PackedStringArray([season])
 	for c in band.coords:
 		var t = state.map.tiles[c]
-		parts.append("%s%d%s%d" % [t.terrain, t.owner_id, t.improvement, int(t.ravaged_seasons > 0)])
+		parts.append("%s%d%s%d%d" % [t.terrain, t.owner_id, t.improvement, int(t.ravaged_seasons > 0), int(_city_owner.get(c, -1))])
 	return "".join(parts).hash()
 
 
@@ -277,21 +371,123 @@ func _on_terrain_changed(c: Vector2i) -> void:
 
 func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 	var verts := PackedVector2Array()
+	var uvs := PackedVector2Array()
 	var cols := PackedColorArray()
+	var winter := season == "winter"
+	var season_tint := _cfg_color_in("season_tint", season, Color.WHITE)
+	var tint_group := "terrain_tint_winter" if winter and _cfg.has("terrain_tint_winter") else "terrain_tint"
+	var white_uv := (art.white.position + art.white.size * 0.5) / _atlas_size
+	var grid := Color(0, 0, 0, _grid_alpha)
 	for c in coords:
 		var tile = state.map.get_tile(c)
-		var color := state.data.terrain_color(tile.terrain, season)
+		var tint := _world_tint * season_tint * _cfg_color_in(tint_group, tile.terrain, Color.WHITE)
 		if tile.is_ravaged():
-			color = color.darkened(0.35)
+			tint = tint.darkened(_ravaged_darken)
+		var wall := state.data.terrain_color(tile.terrain, season).darkened(0.35).lerp(_wall_color, _wall_mix)
 		var w: Array = geometry.walls[c]
-		_add_poly(verts, cols, w[0], color.darkened(_shade_left))
-		_add_poly(verts, cols, w[1], color.darkened(_shade_right))
+		_add_poly_uv(verts, uvs, cols, w[0], wall.darkened(_shade_left), white_uv)
+		_add_poly_uv(verts, uvs, cols, w[1], wall.darkened(_shade_right), white_uv)
+		var center: Vector2 = geometry.centers[c]
+		var strong := 0
+		var weak := 0
+		if tile.terrain == "river":
+			for d in 6:
+				var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
+				if n == null:
+					continue
+				if n.terrain == "river":
+					strong |= 1 << d
+				elif state.data.terrain_water(n.terrain) != "":
+					weak |= 1 << d
+		var ground := art.terrain_sprite(tile.terrain, c, winter, tile.improvement, strong, weak)
+		_add_sprite(verts, uvs, cols, ground, center, tint)
 		var top: PackedVector2Array = geometry.tops[c]
-		_add_poly(verts, cols, top, color)
-		for i in 6:
-			_add_line(verts, cols, top[i], top[(i + 1) % 6], 1.5, OUTLINE_COLOR)
-		if tile.owner_id >= 0:
-			_add_border_edges(verts, cols, c, tile.owner_id, top, geometry.centers[c])
+		if _grid_alpha > 0.0:
+			for i in 6:
+				_add_line_uv(verts, uvs, cols, top[i], top[(i + 1) % 6], 1.0, grid, white_uv)
+		var kind := ""
+		var owner: int = tile.owner_id
+		if _city_owner.has(c):
+			kind = "city"
+			owner = int(_city_owner[c])
+		elif tile.improvement != "":
+			kind = tile.improvement
+		if kind != "":
+			var building := art.building_sprite(kind, _faction_color(owner))
+			if building != "":
+				var off: Array = _cfg.get("building_offset", {}).get(tile.terrain, [0, 0])
+				var btint := _building_tint * season_tint
+				if tile.is_ravaged():
+					btint = btint.darkened(_ravaged_darken)
+				_add_sprite(verts, uvs, cols, building, center + Vector2(float(off[0]), float(off[1])), btint)
+	if verts.is_empty():
+		return null
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_COLOR] = cols
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+## One baked sprite as a textured quad, its tile-centre origin at `at`.
+func _add_sprite(verts: PackedVector2Array, uvs: PackedVector2Array, cols: PackedColorArray, sprite_name: String, at: Vector2, tint: Color) -> void:
+	if not art.sprites.has(sprite_name):
+		return
+	var sp: Dictionary = art.sprites[sprite_name]
+	var rect: Rect2 = sp["rect"]
+	var origin: Vector2 = sp["origin"]
+	var pos := at - origin / art.supersample
+	var size := rect.size / art.supersample
+	var p := [pos, pos + Vector2(size.x, 0), pos + size, pos + Vector2(0, size.y)]
+	var u := [rect.position / _atlas_size, (rect.position + Vector2(rect.size.x, 0)) / _atlas_size,
+		rect.end / _atlas_size, (rect.position + Vector2(0, rect.size.y)) / _atlas_size]
+	for i in [0, 1, 2, 0, 2, 3]:
+		verts.append(p[i])
+		uvs.append(u[i])
+		cols.append(tint)
+
+
+static func _add_poly_uv(verts: PackedVector2Array, uvs: PackedVector2Array, cols: PackedColorArray, poly: PackedVector2Array, color: Color, uv: Vector2) -> void:
+	var start := verts.size()
+	_add_poly(verts, cols, poly, color)
+	for i in verts.size() - start:
+		uvs.append(uv)
+
+
+static func _add_line_uv(verts: PackedVector2Array, uvs: PackedVector2Array, cols: PackedColorArray, a: Vector2, b: Vector2, width: float, color: Color, uv: Vector2) -> void:
+	var start := verts.size()
+	_add_line(verts, cols, a, b, width, color)
+	for i in verts.size() - start:
+		uvs.append(uv)
+
+
+## Territory: a bold line along each edge that faces land of another owner (or
+## the map edge), with a dark shadow under it so it reads on any terrain.
+## One mesh for the whole map, drawn above the land.
+func _build_border_mesh() -> ArrayMesh:
+	var verts := PackedVector2Array()
+	var cols := PackedColorArray()
+	var width := float(_cfg.get("border_width", 4.0))
+	var shadow := float(_cfg.get("border_shadow_width", 8.0))
+	for c in geometry.order:
+		var tile = state.map.get_tile(c)
+		if tile.owner_id < 0:
+			continue
+		var color := _border_color(tile.owner_id)
+		var top: PackedVector2Array = geometry.tops[c]
+		var center: Vector2 = geometry.centers[c]
+		for d in 6:
+			var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
+			if n != null and n.owner_id == tile.owner_id:
+				continue
+			var e: int = DIR_TO_EDGE[d]
+			var a: Vector2 = center + (top[e] - center) * 0.9
+			var b: Vector2 = center + (top[(e + 1) % 6] - center) * 0.9
+			_add_line(verts, cols, a, b, shadow, BORDER_SHADOW)
+			_add_line(verts, cols, a, b, width, color)
 	if verts.is_empty():
 		return null
 	var arrays := []
@@ -301,21 +497,6 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
-
-
-## Territory: a bold line along each edge that faces land of another owner (or
-## the map edge), with a dark shadow under it so it reads on any terrain.
-func _add_border_edges(verts: PackedVector2Array, cols: PackedColorArray, c: Vector2i, owner: int, top: PackedVector2Array, center: Vector2) -> void:
-	var color := _border_color(owner)
-	for d in 6:
-		var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
-		if n != null and n.owner_id == owner:
-			continue
-		var e: int = DIR_TO_EDGE[d]
-		var a: Vector2 = center + (top[e] - center) * 0.9
-		var b: Vector2 = center + (top[(e + 1) % 6] - center) * 0.9
-		_add_line(verts, cols, a, b, 6.5, BORDER_SHADOW)
-		_add_line(verts, cols, a, b, 3.5, color)
 
 
 ## A convex polygon as a triangle fan.
@@ -340,7 +521,7 @@ static func _add_line(verts: PackedVector2Array, cols: PackedColorArray, a: Vect
 		cols.append(color)
 
 
-## Glyphs on a band's tiles (lairs, ravage marks, improvements), drawn by the band.
+## Glyphs on a band's tiles (lairs, ravage marks), drawn by the band.
 func _draw_glyphs(canvas: CanvasItem, coords: Array[Vector2i]) -> void:
 	for c in coords:
 		var tile = state.map.get_tile(c)
@@ -352,27 +533,11 @@ func _draw_glyphs(canvas: CanvasItem, coords: Array[Vector2i]) -> void:
 			canvas.draw_line(center + Vector2(-sx, sy), center + Vector2(sx, -sy), RAVAGED_COLOR, 3.0)
 		if tile.savage_spawn:
 			_draw_lair(canvas, center)
-		match tile.improvement:
-			"farm":
-				_draw_farm(canvas, center)
-			"mine":
-				_draw_mine(canvas, center)
-			"entertainment":
-				_draw_district(canvas, center)
-			"lumber_camp":
-				_draw_lumber_camp(canvas, center)
-			"market":
-				_draw_market(canvas, center)
-			"manufacturing":
-				_draw_manufacturing(canvas, center)
 
 
 func _draw_overlay(canvas: CanvasItem) -> void:
 	if state == null:
 		return
-	for city in state.cities:
-		_draw_city(canvas, geometry.centers[city.coord], _faction_color(city.owner_id))
-
 	var inset := 0.78
 	for group in _highlight_groups:
 		for c in group[0]:
@@ -442,34 +607,6 @@ func _draw_citizen(canvas: CanvasItem, center: Vector2, color: Color) -> void:
 	canvas.draw_circle(base + Vector2(0, -s * 0.17), s * 0.055, color)
 
 
-## Placeholder city: a stone keep with two towers and a banner in the owner's colour.
-func _draw_city(canvas: CanvasItem, center: Vector2, banner: Color) -> void:
-	var s := layout.size
-	var base_y := center.y + s * 0.18
-	var hall := Rect2(center.x - s * 0.38, base_y - s * 0.42, s * 0.76, s * 0.42)
-	canvas.draw_rect(hall, STONE_COLOR)
-	canvas.draw_colored_polygon(PackedVector2Array([
-		Vector2(hall.position.x - s * 0.05, hall.position.y),
-		Vector2(center.x, hall.position.y - s * 0.28),
-		Vector2(hall.end.x + s * 0.05, hall.position.y),
-	]), ROOF_COLOR)
-	for side in [-1.0, 1.0]:
-		var tx: float = center.x + side * s * 0.42
-		var tower := Rect2(tx - s * 0.12, base_y - s * 0.72, s * 0.24, s * 0.72)
-		canvas.draw_rect(tower, STONE_DARK)
-		canvas.draw_colored_polygon(PackedVector2Array([
-			Vector2(tower.position.x - s * 0.03, tower.position.y),
-			Vector2(tx, tower.position.y - s * 0.22),
-			Vector2(tower.end.x + s * 0.03, tower.position.y),
-		]), ROOF_COLOR)
-	canvas.draw_rect(Rect2(center.x - s * 0.08, base_y - s * 0.2, s * 0.16, s * 0.2), ROOF_COLOR)  # gate
-	var pole_top := Vector2(center.x, hall.position.y - s * 0.62)
-	canvas.draw_line(Vector2(center.x, hall.position.y - s * 0.26), pole_top, ROOF_COLOR, 2.0)
-	canvas.draw_colored_polygon(PackedVector2Array([
-		pole_top, pole_top + Vector2(s * 0.3, s * 0.07), pole_top + Vector2(0, s * 0.15),
-	]), banner)
-
-
 ## A lair is a dark pit: an ellipse lying flat on the tile.
 func _draw_lair(canvas: CanvasItem, center: Vector2) -> void:
 	var r := layout.size * 0.26
@@ -477,43 +614,6 @@ func _draw_lair(canvas: CanvasItem, center: Vector2) -> void:
 	canvas.draw_circle(Vector2.ZERO, r, LAIR_COLOR)
 	canvas.draw_arc(Vector2.ZERO, r, 0.0, TAU, 24, LAIR_RIM_COLOR, 2.5)
 	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-
-
-## Placeholder farm: golden furrows lying flat on the tile.
-func _draw_farm(canvas: CanvasItem, center: Vector2) -> void:
-	var s := layout.size
-	canvas.draw_set_transform(center, 0.0, Vector2(1.0, layout.y_scale))
-	for i in range(-2, 3):
-		var y := float(i) * s * 0.13
-		canvas.draw_line(Vector2(-s * 0.42, y), Vector2(s * 0.42, y), FARM_COLOR if i % 2 == 0 else FARM_DARK, s * 0.07)
-	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-
-
-## Placeholder mine: a timber-framed dark entrance.
-func _draw_mine(canvas: CanvasItem, center: Vector2) -> void:
-	var s := layout.size
-	var base := center + Vector2(0, s * 0.12)
-	canvas.draw_colored_polygon(PackedVector2Array([
-		base + Vector2(-s * 0.26, 0), base + Vector2(-s * 0.18, -s * 0.36),
-		base + Vector2(s * 0.18, -s * 0.36), base + Vector2(s * 0.26, 0),
-	]), MINE_COLOR)
-	canvas.draw_line(base + Vector2(-s * 0.22, 0), base + Vector2(-s * 0.16, -s * 0.4), TIMBER_COLOR, 3.0)
-	canvas.draw_line(base + Vector2(s * 0.22, 0), base + Vector2(s * 0.16, -s * 0.4), TIMBER_COLOR, 3.0)
-	canvas.draw_line(base + Vector2(-s * 0.22, -s * 0.4), base + Vector2(s * 0.22, -s * 0.4), TIMBER_COLOR, 3.0)
-
-
-## Placeholder entertainment district: a timber hall with a lit lantern.
-func _draw_district(canvas: CanvasItem, center: Vector2) -> void:
-	var s := layout.size
-	var base_y := center.y + s * 0.12
-	var hall := Rect2(center.x - s * 0.3, base_y - s * 0.32, s * 0.6, s * 0.32)
-	canvas.draw_rect(hall, TIMBER_COLOR)
-	canvas.draw_colored_polygon(PackedVector2Array([
-		Vector2(hall.position.x - s * 0.05, hall.position.y),
-		Vector2(center.x, hall.position.y - s * 0.24),
-		Vector2(hall.end.x + s * 0.05, hall.position.y),
-	]), ROOF_COLOR)
-	canvas.draw_circle(Vector2(center.x, base_y - s * 0.16), s * 0.07, LANTERN_COLOR)
 
 
 ## Placeholder settlers: a covered wagon with a pennant in the owner's colour.
@@ -574,44 +674,30 @@ func _draw_scaffold(canvas: CanvasItem, center: Vector2, rounds_left: int) -> vo
 	canvas.draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, LANTERN_COLOR)
 
 
-## Placeholder lumber camp: a stack of logs and a saw horse.
-func _draw_lumber_camp(canvas: CanvasItem, center: Vector2) -> void:
-	var s := layout.size
-	var base := center + Vector2(0, s * 0.1)
-	for i in 3:
-		var y := base.y - s * 0.08 * i
-		var inset := s * 0.06 * i
-		canvas.draw_line(Vector2(base.x - s * 0.3 + inset, y), Vector2(base.x + s * 0.3 - inset, y), LOG_COLOR.darkened(0.15 * i), s * 0.09)
-	canvas.draw_circle(Vector2(base.x + s * 0.3, base.y), s * 0.045, FARM_COLOR)
-	canvas.draw_circle(Vector2(base.x + s * 0.24, base.y - s * 0.08), s * 0.045, FARM_COLOR)
-	canvas.draw_line(base + Vector2(-s * 0.36, -s * 0.3), base + Vector2(-s * 0.1, -s * 0.06), WAGON_COVER, 2.5)
+## A screen-space layer that darkens the screen edges (data/view.json
+## "vignette"). Sits above the map and below the HUD; ignores the mouse.
+func make_vignette_layer() -> CanvasLayer:
+	var layer := CanvasLayer.new()
+	layer.layer = 1
+	var v: Dictionary = _cfg.get("vignette", {})
+	var strength := float(v.get("strength", 0.0))
+	if strength <= 0.0:
+		layer.visible = false
+		return layer
+	var rect := ColorRect.new()
+	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://src/view/vignette.gdshader")
+	mat.set_shader_parameter("tint", _cfg_color_in("vignette", "color", Color.BLACK))
+	mat.set_shader_parameter("strength", strength)
+	mat.set_shader_parameter("inner", float(v.get("inner", 0.45)))
+	mat.set_shader_parameter("outer", float(v.get("outer", 0.95)))
+	rect.material = mat
+	layer.add_child(rect)
+	return layer
 
 
-## Placeholder market district: a striped awning over a stall.
-func _draw_market(canvas: CanvasItem, center: Vector2) -> void:
-	var s := layout.size
-	var base_y := center.y + s * 0.12
-	canvas.draw_rect(Rect2(center.x - s * 0.28, base_y - s * 0.24, s * 0.56, s * 0.24), TIMBER_COLOR)
-	for i in 4:
-		var x0 := center.x - s * 0.34 + s * 0.17 * i
-		canvas.draw_colored_polygon(PackedVector2Array([
-			Vector2(x0, base_y - s * 0.24), Vector2(x0 + s * 0.17, base_y - s * 0.24),
-			Vector2(x0 + s * 0.14, base_y - s * 0.42), Vector2(x0 + s * 0.03, base_y - s * 0.42),
-		]), MARKET_COLOR if i % 2 == 0 else WAGON_COVER)
-	canvas.draw_circle(Vector2(center.x, base_y - s * 0.1), s * 0.06, FARM_COLOR)
-
-
-## Placeholder manufacturing district: a workshop with a smoking chimney and a forge glow.
-func _draw_manufacturing(canvas: CanvasItem, center: Vector2) -> void:
-	var s := layout.size
-	var base_y := center.y + s * 0.12
-	var hall := Rect2(center.x - s * 0.32, base_y - s * 0.3, s * 0.56, s * 0.3)
-	canvas.draw_rect(hall, STONE_COLOR)
-	canvas.draw_colored_polygon(PackedVector2Array([
-		Vector2(hall.position.x - s * 0.04, hall.position.y), Vector2(center.x - s * 0.04, hall.position.y - s * 0.2),
-		Vector2(hall.end.x + s * 0.04, hall.position.y),
-	]), ROOF_COLOR)
-	canvas.draw_rect(Rect2(center.x + s * 0.14, base_y - s * 0.62, s * 0.1, s * 0.34), STONE_DARK)
-	canvas.draw_circle(Vector2(center.x + s * 0.22, base_y - s * 0.72), s * 0.07, Color(0.55, 0.55, 0.6, 0.6))
-	canvas.draw_circle(Vector2(center.x + s * 0.3, base_y - s * 0.82), s * 0.09, Color(0.55, 0.55, 0.6, 0.4))
-	canvas.draw_rect(Rect2(center.x - s * 0.12, base_y - s * 0.16, s * 0.16, s * 0.16), FORGE_GLOW)
+## The colour behind the map (data/view.json "background_color").
+func background_color() -> Color:
+	return _cfg_color("background_color", Color(0.03, 0.03, 0.05))

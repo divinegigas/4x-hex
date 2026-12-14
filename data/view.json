@@ -1,9 +1,119 @@
 {
-  "_notes": "Isometric view settings (display only, never game rules). iso_y_scale squashes the map vertically to fake a tilted camera (1.0 = top-down). hex_size is centre-to-corner in world pixels. A tile's top face is raised by terrain elevation x height_unit; every tile also gets a slab of base_thickness so flat ground still shows an edge. wall_shade_left/right darken the two visible side walls.",
+  "_notes": "Isometric view settings (display only, never game rules). iso_y_scale squashes the map vertically to fake a tilted camera (1.0 = top-down). hex_size is centre-to-corner in world pixels. A tile's top face is raised by terrain elevation x height_unit; every tile also gets a slab of base_thickness so flat ground still shows an edge. wall_shade_left/right darken the two visible side walls. Tile art (KayKit Medieval Hexagon Pack, CC0, baked to assets/tiles by tools/bake_tiles.gd): tile_art.terrain lists the sprite variants per terrain (picked by coordinate, so the map never flickers); improvement_ground swaps the ground under an improvement (fields and districts sit on plain ground, a lumber camp on felled trees); fallback is used for anything unlisted; building_hues maps each KayKit building colour to a hue (0-1) so cities and improvements take the colour closest to the owner's banner. Rivers pick the baked piece whose water meets the most neighbouring rivers and water. Dark fantasy look: world_tint multiplies every tile; season_tint adds a per-season cast (winter also swaps to the baked snow and ice sprites); terrain_tint shades single terrains (deep sea darker, plains drier), terrain_tint_winter replaces it in winter (so snow stays white); building_tint shades buildings; ravaged_darken darkens ravaged land; wall_color is the earth under raised tiles (mixed with the terrain colour by wall_mix); grid_alpha is the faint hex grid; building_offset nudges a building on top of hills and mountains. fog: drifting mist drawn over the land but under borders, units and the HUD (density = most opacity, scale = noise size, speed in noise units per second, low/high = where patches start and are thickest). vignette darkens the screen edges (strength 0 = off). border_width / border_shadow_width: the territory line, always drawn on top of the land so it stays readable.",
   "iso_y_scale": 0.6,
   "hex_size": 48,
   "height_unit": 10,
   "base_thickness": 6,
   "wall_shade_left": 0.25,
-  "wall_shade_right": 0.45
+  "wall_shade_right": 0.45,
+  "tile_art": {
+    "terrain": {
+      "grassland": [
+        "grass"
+      ],
+      "plains": [
+        "grass"
+      ],
+      "forest": [
+        "forest_a",
+        "forest_b",
+        "forest_c"
+      ],
+      "hills": [
+        "hills_a",
+        "hills_b",
+        "hills_c"
+      ],
+      "mountains": [
+        "mountains_a",
+        "mountains_b",
+        "mountains_c"
+      ],
+      "swamp": [
+        "swamp_a",
+        "swamp_b"
+      ],
+      "lake": [
+        "water"
+      ],
+      "coast": [
+        "water"
+      ],
+      "ocean": [
+        "ocean"
+      ]
+    },
+    "improvement_ground": {
+      "farm": "grass",
+      "entertainment": "grass",
+      "market": "grass",
+      "manufacturing": "grass",
+      "lumber_camp": "forest_cut"
+    },
+    "fallback": "grass",
+    "building_hues": {
+      "blue": 0.6,
+      "red": 0.0,
+      "green": 0.33,
+      "yellow": 0.13
+    }
+  },
+  "world_tint": "#aaa3bf",
+  "season_tint": {
+    "spring": "#e6f0dc",
+    "summer": "#ffffff",
+    "fall": "#f2d2a8",
+    "winter": "#d8e0f0"
+  },
+  "terrain_tint": {
+    "plains": "#e8d6a0",
+    "ocean": "#5f7590",
+    "coast": "#7d93a8",
+    "lake": "#7790a6",
+    "river": "#d8e0e6",
+    "swamp": "#8f9a7a",
+    "mountains": "#b8b0c4"
+  },
+  "building_tint": "#d6cfe0",
+  "ravaged_darken": 0.45,
+  "wall_color": "#1d1820",
+  "wall_mix": 0.65,
+  "grid_alpha": 0.1,
+  "building_offset": {
+    "hills": [
+      0,
+      10
+    ],
+    "mountains": [
+      10,
+      14
+    ]
+  },
+  "border_width": 4.0,
+  "border_shadow_width": 8.0,
+  "fog": {
+    "color": "#8c88a8",
+    "density": 0.38,
+    "scale": 0.0012,
+    "speed": [
+      0.006,
+      0.003
+    ],
+    "low": 0.45,
+    "high": 0.85
+  },
+  "vignette": {
+    "color": "#05040a",
+    "strength": 0.55,
+    "inner": 0.45,
+    "outer": 0.95
+  },
+  "background_color": "#08070c",
+  "terrain_tint_winter": {
+    "ocean": "#5f7590",
+    "coast": "#7d93a8",
+    "lake": "#8fa6bb",
+    "river": "#d8e0e6",
+    "mountains": "#b8b0c4"
+  }
 }

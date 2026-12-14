@@ -1,0 +1,91 @@
+extends "res://tests/test_case.gd"
+## KayKit tile art (Dec 12): every terrain, season, city and improvement has a
+## baked sprite, variants are stable per tile, rivers join their neighbours and
+## buildings take the colour closest to the owner's banner.
+
+const Hex = preload("res://src/sim/hex.gd")
+const GameData = preload("res://src/sim/game_data.gd")
+const TileArt = preload("res://src/view/tile_art.gd")
+const MapView = preload("res://src/view/map_view.gd")
+
+
+func _art() -> TileArt:
+	return TileArt.new(MapView.load_view_config())
+
+
+func test_atlas_loads() -> void:
+	var art := _art()
+	check(art.errors.is_empty(), ", ".join(art.errors))
+	check(art.sprites.size() > 50, "atlas has sprites")
+	check(art.rivers.size() > 6, "atlas has river pieces")
+	check(FileAccess.file_exists(TileArt.ATLAS_PNG), "atlas picture exists")
+
+
+func test_every_terrain_has_art_in_every_season() -> void:
+	var art := _art()
+	var data := GameData.new()
+	for t in data.terrains:
+		for winter in [false, true]:
+			for x in 4:
+				var name := art.terrain_sprite(t, Vector2i(x, 3 - x), winter, "", 1, 8)
+				check(art.has_sprite(name), "%s (winter %s) -> missing sprite '%s'" % [t, winter, name])
+
+
+func test_winter_uses_snow_art_on_land() -> void:
+	var art := _art()
+	check(art.terrain_sprite("grassland", Vector2i.ZERO, true).ends_with("@winter"), "grass snows")
+	check(not art.terrain_sprite("ocean", Vector2i.ZERO, true).ends_with("@winter"), "the sea does not freeze")
+
+
+func test_variants_are_stable_and_varied() -> void:
+	var art := _art()
+	var seen := {}
+	for x in 12:
+		var c := Vector2i(x, -x)
+		var a := art.terrain_sprite("forest", c, false)
+		check_eq(art.terrain_sprite("forest", c, false), a, "same tile, same art")
+		seen[a] = true
+	check(seen.size() > 1, "forests use more than one variant")
+
+
+func test_every_improvement_and_city_has_a_building() -> void:
+	var art := _art()
+	var data := GameData.new()
+	var banner := Color("#c9a04a")
+	check(art.building_sprite("city", banner) != "", "city sprite")
+	for id in data.improvements:
+		check(art.building_sprite(id, banner) != "", "building sprite for %s" % id)
+
+
+func test_buildings_take_the_closest_banner_colour() -> void:
+	var art := _art()
+	check_eq(art.building_sprite("city", Color("#c9a04a")), "city_yellow", "gold banner")
+	check_eq(art.building_sprite("city", Color("#2f6cff")), "city_blue", "blue banner")
+	check_eq(art.building_sprite("city", Color("#c0302a")), "city_red", "red banner")
+	check_eq(art.building_sprite("farm", Color("#c0302a")), "farm", "fields have no colour")
+
+
+func test_improvements_change_the_ground() -> void:
+	var art := _art()
+	check_eq(art.terrain_sprite("forest", Vector2i(2, 2), false, "lumber_camp"), "forest_cut", "lumber camp fells the trees")
+	check_eq(art.terrain_sprite("plains", Vector2i(2, 2), false, "farm"), "grass", "farm on open ground")
+
+
+func _mask_of(art: TileArt, name: String) -> int:
+	for r in art.rivers:
+		if str(r["name"]) == name:
+			return int(r["mask"])
+	return -1
+
+
+func test_rivers_join_their_neighbours() -> void:
+	var art := _art()
+	# A straight run east-west, a bend, and a river meeting a lake.
+	for wanted in [(1 << 0) | (1 << 3), (1 << 0) | (1 << 2), (1 << 1) | (1 << 4)]:
+		var name := art.river_sprite(wanted, 0)
+		var m := _mask_of(art, name)
+		check(m >= 0, "river piece %s is known" % name)
+		check_eq(m & wanted, wanted, "piece %s reaches both river sides of %d (has %d)" % [name, wanted, m])
+	var into_lake := art.river_sprite(1 << 2, 1 << 5)
+	var lm := _mask_of(art, into_lake)
+	check_eq(lm & ((1 << 2) | (1 << 5)), (1 << 2) | (1 << 5), "river runs from its source into the lake")
