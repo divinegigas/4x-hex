@@ -27,6 +27,7 @@ var _focus_city := false
 const REACH_COLOR := Color("#9fd3ff")
 const BUILD_COLOR := Color("#7ee07e")
 const CITY_COLOR := Color(0.91, 0.76, 0.35, 0.55)
+const ROUTE_COLOR := Color("#e8c46a")
 
 
 func _ready() -> void:
@@ -229,7 +230,7 @@ func _move_selected(c: Vector2i) -> void:
 
 ## Select the player's next unit that can still move (Tab), and look at it.
 func _select_next_unit() -> void:
-	var mine: Array = state.units.filter(func(u) -> bool: return u.owner_id == 0 and u.job == "" and u.moves_left > 0.0)
+	var mine: Array = state.units.filter(func(u) -> bool: return u.owner_id == 0 and u.job == "" and u.moves_left > 0.0 and u.type_id != "detachment")
 	if mine.is_empty():
 		hud.show_message("No units can act. Press Enter to end the round")
 		return
@@ -269,6 +270,16 @@ func _on_end_round() -> void:
 		elif e["kind"] == "cleared":
 			var wood := roundi(float(e.get("gain", {}).get("wood", 0.0)))
 			news.append("Forest cleared into %s%s" % [data.terrain_name(str(e["terrain"])).to_lower(), (", +%d wood" % wood) if wood > 0 else ""])
+		elif e["kind"] == "reinforced":
+			var army = state.get_unit(int(e["army_id"]))
+			if army != null and army.owner_id == 0:
+				var n := int(e["count"])
+				var line := "%d unit%s joined %s" % [n, "" if n == 1 else "s", state.unit_label(army)]
+				if int(e.get("waiting", 0)) > 0:
+					line += " (%d wait beside it: the army is full)" % int(e["waiting"])
+				news.append(line)
+		elif e["kind"] == "detachment_home":
+			news.append("%d unit%s returned to %s's reserve" % [int(e["count"]), "" if int(e["count"]) == 1 else "s", where])
 		elif e["kind"] == "general_level":
 			var g = state.get_general(int(e["general_id"]))
 			if g != null and g.owner_id == 0:
@@ -307,7 +318,9 @@ func _show_selection(c: Vector2i) -> void:
 		var reach: Dictionary = state.reachable(unit)
 		map_view.set_highlights(reach.keys(), REACH_COLOR)
 		var builds := bool(data.unit_type(unit.type_id).get("builds", false))
-		if unit.job != "":
+		if unit.type_id == "detachment":
+			_detachment_panel(unit, notes, actions)
+		elif unit.job != "":
 			var left := state.job_rounds_left(unit)
 			notes.append("%s: %s, %d round%s left" % [uname, state.job_label(unit), left, "" if left == 1 else "s"])
 			actions.append({"id": "stop", "label": "Stop work", "detail": "The work and its cost are lost"})
@@ -432,6 +445,19 @@ func _unit_tooltip(type_id: String, tier: int) -> String:
 	return " · ".join(parts)
 
 
+## Rounds for reinforcements from `city` to reach `army` (marching at their slowest unit's speed).
+func _eta(city, army, ids: Array) -> int:
+	var moves := INF
+	for id in ids:
+		var t = state.reserve_troop(city, int(id))
+		if t != null:
+			moves = minf(moves, float(data.unit_type(t.type_id).get("moves", 1.0)))
+	var path: Array = state.find_path(city.coord, army.coord, [city.coord])
+	if path.size() <= 2 or moves == INF:
+		return 1
+	return maxi(1, state.path_rounds(path.slice(0, path.size() - 1), moves))
+
+
 ## "2 × Infantry (tier 1), 1 × Cavalry (tier 1)"
 func _troop_summary(troops: Array) -> String:
 	var counts := {}
@@ -465,6 +491,27 @@ func _general_line(g) -> String:
 	var next := state.general_next_xp(g)
 	var xp := ("%d / %d XP" % [floori(g.xp), roundi(next)]) if next >= 0.0 else "max level"
 	return "%s · level %d (%s) · leads up to %d" % [g.general_name, g.level, xp, state.army_cap(g)]
+
+
+## Selected reinforcements: where they are going, their route and a recall button.
+func _detachment_panel(d, notes: PackedStringArray, actions: Array) -> void:
+	var path: Array = state.detachment_path(d)
+	map_view.set_highlights(path.slice(1), ROUTE_COLOR)
+	var rounds := state.detachment_rounds_left(d)
+	var when := "at the end of this round" if rounds <= 1 else "in about %d rounds" % rounds
+	notes.append("%s: %s" % [state.unit_label(d), _troop_summary(d.troops)])
+	var army = state.get_unit(d.target_id)
+	if path.is_empty():
+		notes.append("No route right now: they wait here")
+	elif army != null and state.army_room(army) <= 0 and Hex.distance(d.coord, army.coord) <= 1:
+		notes.append("The army is full, so they wait beside it until there is room")
+	elif army != null:
+		notes.append("They reach the army %s. The gold line shows the route." % when)
+	else:
+		notes.append("They reach home %s." % when)
+	notes.append("Reinforcements march on their own at the end of each round and can't fight")
+	if army != null:
+		actions.append({"id": "detach_home", "label": "Send them home", "detail": "back to the reserve they came from"})
 
 
 ## The selected army: its general, units and swaps with a nearby city.
@@ -533,6 +580,31 @@ func _military_page(city) -> Array:
 		"enabled": hire_why == "", "why": hire_why})
 	page.append({"actions": gen_actions})
 	page.append({"text": "A general leads up to 2 units at level 1, one more each level, 6 at level 5. Generals gain experience every round. Select an army on the map to add or send back units while it is in or next to one of your cities. %d more general%s can be hired." % [f.general_pool.size() if f != null else 0, "" if f != null and f.general_pool.size() == 1 else "s"]})
+	var armies: Array = state.units.filter(func(u) -> bool: return u.type_id == "army" and u.owner_id == city.owner_id)
+	if not armies.is_empty() or not city.reserve.is_empty():
+		page.append({"heading": "Reinforcements"})
+		var r_actions: Array = []
+		for army in armies:
+			var ids: Array = state.default_reinforcements(city, army)
+			var why := state.can_send_reinforcements(city, army, ids)
+			var detail := ""
+			if why == "":
+				var near := Hex.distance(city.coord, army.coord) <= 1
+				var eta := "joins at once" if near else "about %d round%s away" % [_eta(city, army, ids), "" if _eta(city, army, ids) == 1 else "s"]
+				detail = "%d unit%s · %s" % [ids.size(), "" if ids.size() == 1 else "s", eta]
+			r_actions.append({"id": "reinforce:%d" % army.id, "label": "Send units to %s" % state.unit_label(army),
+				"detail": detail, "enabled": why == "", "why": why})
+		if not r_actions.is_empty():
+			page.append({"actions": r_actions})
+		var lines: PackedStringArray = []
+		for d in state.units:
+			if d.type_id == "detachment" and d.home_city_id == city.id:
+				var rl := state.detachment_rounds_left(d)
+				var target = state.get_unit(d.target_id)
+				var where_to: String = ("to " + state.unit_label(target)) if target != null else "coming home"
+				lines.append("On the way: %s %s, %s" % [_troop_summary(d.troops), where_to, ("about %d rounds" % rl) if rl > 1 else "arriving this round"])
+		lines.append("Units from the reserve fill the army's free places. Away from the city they march on their own as reinforcements, which can't fight, and join when they reach the army." if not armies.is_empty() else "Lead an army out first, then send it more units from here.")
+		page.append({"text": "\n".join(lines)})
 	page.append({"heading": "Train"})
 	page.append({"actions": _train_actions(city, true)})
 	var lines2: PackedStringArray = []
@@ -827,6 +899,20 @@ func _on_action(action_id: String) -> void:
 				map_view.refresh()
 				_select(army.coord, false)
 				return
+	elif action_id.begins_with("reinforce:"):
+		var city = state.city_at(c)
+		var army = state.get_unit(int(action_id.get_slice(":", 1)))
+		if city != null and army != null:
+			var ids: Array = state.default_reinforcements(city, army)
+			var sent = state.send_reinforcements(city, army, ids)
+			if sent == army:
+				hud.show_message("%d unit%s joined %s" % [ids.size(), "" if ids.size() == 1 else "s", state.unit_label(army)])
+			elif sent != null:
+				hud.show_message("%d unit%s set out for %s: about %d round%s" % [ids.size(), "" if ids.size() == 1 else "s", state.unit_label(army), state.detachment_rounds_left(sent), "" if state.detachment_rounds_left(sent) == 1 else "s"])
+	elif action_id == "detach_home":
+		if unit != null and unit.type_id == "detachment":
+			state.recall_detachment(unit)
+			hud.show_message("The reinforcements turn back")
 	elif action_id.begins_with("army_back:"):
 		if unit != null and state.return_to_reserve(unit, int(action_id.get_slice(":", 1))):
 			hud.show_message("Unit sent back to %s's reserve" % state.army_city(unit).city_name)

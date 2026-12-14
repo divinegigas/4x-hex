@@ -237,5 +237,19 @@ Step 5, piece 2 (generals and armies, Dec 13):
   the cap); selecting an army shows its general and units with send-back/add/disband buttons. Figure
   `unit_general` (knight with cape and a yellow banner) with a unit-count tag on the map.
 
+Step 5, piece 3 (reinforcements, Dec 13):
+- `GameState.find_path(from, to, allow)` (A* on season move costs; tiles with pieces blocked except the
+  goal) and `path_rounds(path, moves)`. Piece 5 reuses them for path previews.
+- A detachment is a `Unit` with `type_id` "detachment" (reserved), `troops`, `target_id` (army) and
+  `home_city_id`. `send_reinforcements(city, army, troop_ids)`: next to the city they join at once,
+  otherwise a detachment spawns like an army. It takes no orders (`reachable` is empty) and marches in
+  `_advance_detachments` at end of round, stopping next to its goal: it joins as many as the army has
+  room for ("reinforced" event); the rest wait beside it. With the army gone, or after
+  `recall_detachment`, it goes home and its units rejoin the reserve ("detachment_home").
+  `default_reinforcements` fills the army's free places less `army_incoming`.
+- UI: Military tab Reinforcements section (one button per army, ETA, units on the way); selecting a
+  detachment shows its route in gold and a "Send them home" button. On the map a detachment is a smaller
+  figure of its first unit (`view.json` `detachment_marker`) with a count tag.
+
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

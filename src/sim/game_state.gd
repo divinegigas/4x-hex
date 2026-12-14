@@ -456,7 +456,7 @@ func unit_at(c: Vector2i) -> Unit:
 
 
 func unit_max_moves(u: Unit) -> float:
-	if u.type_id == "army":
+	if u.type_id == "army" or u.type_id == "detachment":
 		return army_moves(u)
 	return float(data.unit_type(u.type_id).get("moves", 1.0))
 
@@ -492,7 +492,7 @@ func move_cost(c: Vector2i) -> float:
 ## season-adjusted move cost, and the unit ends on zero if that is more than it has.
 ## Tiles with another unit on them are blocked (one unit per tile for now).
 func reachable(u: Unit) -> Dictionary:
-	if u.job != "":
+	if u.job != "" or u.type_id == "detachment":
 		return {}
 	var best := {u.coord: u.moves_left}
 	var open: Array[Vector2i] = [u.coord]
@@ -741,6 +741,12 @@ func unit_label(u: Unit) -> String:
 	if u.type_id == "army":
 		var g := army_general(u)
 		return ("%s's army" % g.general_name) if g != null else "Army"
+	if u.type_id == "detachment":
+		var target := get_unit(u.target_id)
+		if target != null:
+			return "Reinforcements for %s" % unit_label(target)
+		var home := get_city(u.home_city_id)
+		return ("Reinforcements going home to %s" % home.city_name) if home != null else "Reinforcements"
 	return data.unit_name(u.type_id)
 
 
@@ -875,6 +881,210 @@ func disband_army(u: Unit) -> bool:
 		g.city_id = city.id
 	remove_unit(u)
 	return true
+
+
+# --- Pathfinding ---
+
+## Cheapest walkable route from `from` to `to` (both included), using
+## season-adjusted move costs. Tiles with other pieces on them are blocked,
+## except the goal itself and tiles in `allow`. Empty when there is no route.
+func find_path(from: Vector2i, to: Vector2i, allow: Array = []) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if map.get_tile(to) == null or not is_walkable(to):
+		return out
+	if from == to:
+		out.append(from)
+		return out
+	var cost := {from: 0.0}
+	var came := {}
+	var open: Array[Vector2i] = [from]
+	while not open.is_empty():
+		var pick := 0
+		var best_f := INF
+		for i in open.size():
+			var f := float(cost[open[i]]) + float(Hex.distance(open[i], to))
+			if f < best_f:
+				best_f = f
+				pick = i
+		var c: Vector2i = open[pick]
+		open.remove_at(pick)
+		if c == to:
+			break
+		for n in map.neighbors_of(c):
+			if not is_walkable(n):
+				continue
+			if n != to and not allow.has(n) and unit_at(n) != null:
+				continue
+			var g := float(cost[c]) + move_cost(n)
+			if not cost.has(n) or g < float(cost[n]):
+				cost[n] = g
+				came[n] = c
+				if not open.has(n):
+					open.append(n)
+	if not came.has(to):
+		return out
+	var c2: Vector2i = to
+	while c2 != from:
+		out.push_front(c2)
+		c2 = came[c2]
+	out.push_front(from)
+	return out
+
+
+## Rounds a piece with `moves` points a round needs to walk `path` (step rule
+## as in reachable: a step is allowed while any points are left).
+func path_rounds(path: Array, moves: float) -> int:
+	if path.size() <= 1 or moves <= 0.0:
+		return 0
+	var rounds := 1
+	var left := moves
+	for i in range(1, path.size()):
+		if left <= 0.0:
+			rounds += 1
+			left = moves
+		left -= move_cost(path[i])
+	return rounds
+
+
+# --- Reinforcements (build step 5, piece 3) ---
+
+func can_send_reinforcements(city: City, army: Unit, troop_ids: Array) -> String:
+	if army == null or army.type_id != "army" or army.owner_id != city.owner_id:
+		return "Pick one of your armies"
+	if troop_ids.is_empty():
+		return "The reserve is empty: train units in the Military tab first"
+	if army_room(army) <= 0:
+		var g := army_general(army)
+		return "%s's army is full (%d units at level %d)" % [g.general_name, army_cap(g), g.level]
+	if army_room(army) - army_incoming(army) <= 0:
+		return "Enough reinforcements are already on the way to fill %s" % unit_label(army)
+	for id in troop_ids:
+		if reserve_troop(city, int(id)) == null:
+			return "That unit isn't in %s's reserve" % city.city_name
+	if Hex.distance(city.coord, army.coord) > 1 and army_spawn_tile(city) == null:
+		return "No free tile in or next to %s for the reinforcements" % city.city_name
+	if Hex.distance(city.coord, army.coord) > 1 and find_path(city.coord, army.coord, [city.coord]).is_empty():
+		return "No road from %s to that army" % city.city_name
+	return ""
+
+
+## Units already marching to `army` as reinforcements.
+func army_incoming(army: Unit) -> int:
+	var n := 0
+	for d in units:
+		if d.type_id == "detachment" and d.target_id == army.id:
+			n += d.troops.size()
+	return n
+
+
+## Reserve units of `city` that fill the army's free places (less any already
+## on the way), in reserve order.
+func default_reinforcements(city: City, army: Unit) -> Array:
+	var ids: Array = []
+	for t in city.reserve:
+		if ids.size() >= army_room(army) - army_incoming(army):
+			break
+		ids.append(t.id)
+	return ids
+
+
+## Send reserve units to an army. Next to the city they join at once;
+## otherwise they set out as a detachment (no general, can't fight) that marches
+## on its own at the end of each round and joins on reaching the army.
+func send_reinforcements(city: City, army: Unit, troop_ids: Array) -> Unit:
+	if can_send_reinforcements(city, army, troop_ids) != "":
+		return null
+	var picked: Array = []
+	for id in troop_ids:
+		var t := reserve_troop(city, int(id))
+		city.reserve.erase(t)
+		picked.append(t)
+	if Hex.distance(city.coord, army.coord) <= 1:
+		for t in picked:
+			army.troops.append(t)
+		army.moves_left = minf(army.moves_left, army_moves(army))
+		return army
+	var d := Unit.new(_next_unit_id, "detachment", city.owner_id, army_spawn_tile(city))
+	_next_unit_id += 1
+	d.troops = picked
+	d.target_id = army.id
+	d.home_city_id = city.id
+	d.moves_left = army_moves(d)
+	units.append(d)
+	return d
+
+
+## Where a detachment is heading now: its army's tile, or its home city.
+func detachment_goal(d: Unit) -> Variant:
+	var army := get_unit(d.target_id)
+	if army != null:
+		return army.coord
+	var home := get_city(d.home_city_id)
+	if home == null:
+		for city in cities:
+			if city.owner_id == d.owner_id:
+				home = city
+				d.home_city_id = city.id
+				break
+	return home.coord if home != null else null
+
+
+## The detachment's planned route, from its tile to its goal.
+func detachment_path(d: Unit) -> Array[Vector2i]:
+	var goal: Variant = detachment_goal(d)
+	if goal == null:
+		var none: Array[Vector2i] = []
+		return none
+	return find_path(d.coord, goal)
+
+
+## Rounds until the detachment stands next to its goal (1: it arrives at the end of this round).
+func detachment_rounds_left(d: Unit) -> int:
+	var path := detachment_path(d)
+	if path.size() <= 2:
+		return 1
+	return maxi(1, path_rounds(path.slice(0, path.size() - 1), unit_max_moves(d)))
+
+
+## Turn a detachment back to its home city.
+func recall_detachment(d: Unit) -> void:
+	d.target_id = -1
+
+
+## End of round: detachments march along their route and join their army
+## when they stand next to it (as many as it has room for), or go back into
+## the home city's reserve when their army is gone.
+func _advance_detachments() -> void:
+	for d in units.duplicate():
+		if d.type_id != "detachment":
+			continue
+		var path := detachment_path(d)
+		var i := 1
+		while i < path.size() - 1 and d.moves_left > 0.0:
+			if unit_at(path[i]) != null:
+				break
+			d.moves_left = maxf(0.0, d.moves_left - move_cost(path[i]))
+			d.coord = path[i]
+			i += 1
+		var army := get_unit(d.target_id)
+		if army != null:
+			if Hex.distance(d.coord, army.coord) <= 1:
+				var joined := 0
+				while not d.troops.is_empty() and army_room(army) > 0:
+					army.troops.append(d.troops.pop_front())
+					joined += 1
+				if joined > 0:
+					army.moves_left = minf(army.moves_left, army_moves(army))
+					last_round_events.append({"kind": "reinforced", "army_id": army.id, "count": joined, "waiting": d.troops.size()})
+				if d.troops.is_empty():
+					remove_unit(d)
+			continue
+		var home := get_city(d.home_city_id)
+		if home != null and Hex.distance(d.coord, home.coord) <= 1:
+			home.reserve.append_array(d.troops)
+			last_round_events.append({"kind": "detachment_home", "city_id": home.id, "count": d.troops.size()})
+			d.troops.clear()
+			remove_unit(d)
 
 
 ## End of round: every general gains a little XP and levels up at the thresholds.
@@ -1251,6 +1461,7 @@ func _resolve_end_of_round() -> void:
 		sync_citizens(city)
 	_advance_building(rates)
 	_advance_training(rates)
+	_advance_detachments()
 	_advance_generals()
 	# Build steps 5-6: army condition, supply connectivity, army starvation.
 

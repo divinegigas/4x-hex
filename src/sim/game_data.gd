@@ -176,6 +176,8 @@ func unit_type(id: String) -> Dictionary:
 func unit_name(id: String) -> String:
 	if id == "army":
 		return "Army"
+	if id == "detachment":
+		return "Reinforcements"
 	return str(unit_type(id).get("name", id.capitalize()))
 
 
@@ -352,8 +354,9 @@ func _validate() -> void:
 	for i in range(1, lx.size()):
 		if float(lx[i]) <= float(lx[i - 1]):
 			errors.append("generals.json: level_xp must rise")
-	if units.has("army"):
-		errors.append("units.json: 'army' is reserved for armies")
+	for reserved in ["army", "detachment"]:
+		if units.has(reserved):
+			errors.append("units.json: '%s' is reserved" % reserved)
 	if unlocked_tier() < 1 or unlocked_tier() > max_tier():
 		errors.append("units.json: combat.unlocked_tier must be between 1 and max_tier")
 	if improvements.is_empty():

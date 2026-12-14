@@ -573,6 +573,12 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 			at += Vector2(layout.size * 0.32, layout.size * 0.18)  # beside the keep, not inside it
 		var banner := _faction_color(u.owner_id)
 		var sprite := art.unit_sprite(u.type_id, u.job != "")
+		if u.type_id == "detachment" and not u.troops.is_empty():
+			# Reinforcements on the march: a smaller figure of their first unit.
+			sprite = art.unit_sprite(u.troops[0].type_id)
+			if sprite != "" and atlas != null:
+				_draw_unit_sprite(canvas, sprite, at, banner, true, float(_cfg.get("detachment_marker", {}).get("scale", 0.8)))
+				continue
 		if sprite != "" and atlas != null:
 			_draw_unit_sprite(canvas, sprite, at, banner, u.moves_left > 0.0)
 		elif bool(state.data.unit_type(u.type_id).get("builds", false)):
@@ -584,7 +590,7 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 		if not city.reserve.is_empty() and geometry.centers.has(city.coord):
 			_reserve_tag(canvas, city)
 	for u in state.units:
-		if u.type_id == "army" and geometry.centers.has(u.coord):
+		if (u.type_id == "army" or u.type_id == "detachment") and geometry.centers.has(u.coord):
 			_army_tag(canvas, u)
 
 	if has_hover and geometry.tops.has(hovered) and not (has_selection and hovered == selected):
@@ -665,7 +671,7 @@ func _reserve_tag(canvas: CanvasItem, city) -> void:
 	_draw_count(canvas, at, str(city.reserve.size()), _faction_color(city.owner_id))
 
 
-## How many units an army holds, on a tag above its figure's right shoulder.
+## How many units an army (or a detachment) holds, on a tag above its figure's right shoulder.
 func _army_tag(canvas: CanvasItem, u) -> void:
 	var at: Vector2 = geometry.centers[u.coord]
 	if state.city_at(u.coord) != null:
