@@ -73,7 +73,8 @@ CI (`.github/workflows/tests.yml`) runs the same tests on every push.
 4. [x] City expansion: Settlers found cities; Engineers build adjoining districts, farms, mines over rounds
 5. [x] Combat units and armies led by generals, city reserves, reinforcements, combat engineers, military camps and movement
    (plan in design doc section 15, "Step 5 plan": five PRs, units + reserve -> generals + armies -> reinforcements -> combat engineers + camps -> army orders/display; no fighting until step 7)
-6. [ ] Supply network: radius, camps, roads overlay, connectivity check, starvation
+6. [x] Supply network: radius, camps, roads overlay, connectivity check, starvation
+   (src/sim/supply.gd + data/supply.json, tests/test_supply.gd; built Dec 13 with placeholder numbers. Not yet: pillaging roads and raiding camps (step 7), carts on roads, starving stops stamina recovery, tech-raised radii)
 7. [ ] Auto-resolved combat with the battle preview
 8. [ ] Lieutenants and splitting armies, general bonuses, the general pool and battle XP
    ("general" = commander and "lieutenant" = officer in the design doc; every army has a general whose level caps it at up to 6 units)
@@ -166,6 +167,8 @@ which hex sides each river piece's water reaches). Re-bake after changing the ba
 `hex_size` / `iso_y_scale` (needs a display; on a server use Xvfb):
 `xvfb-run -a godot --path . --rendering-driver opengl3 --script res://tools/bake_tiles.gd`, then
 `godot --headless --import`. The atlas imports with mipmaps (`.import` file) for zoomed-out views.
+The same run bakes shore pieces (KayKit coast tiles in 6 rotations, with the sides that stay
+water) and the top-bar resource icons into `assets/ui/icons` (`-- --icons` bakes only those).
 - `src/view/tile_art.gd` (pure, tested in `tests/test_tile_art.gd`) picks sprites: terrain variant
   by coordinate hash, improvement ground swaps (fields and districts on plain ground, lumber camp
   on felled trees), river piece by neighbouring rivers and water, building colour nearest the

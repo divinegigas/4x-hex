@@ -16,6 +16,8 @@ var city_id: int = -1
 var improvement: String = ""
 ## Savage lair: savages spawn here (build step 9).
 var savage_spawn: bool = false
+## Faction whose road runs over this tile (build step 6), or -1 for none.
+var road_owner: int = -1
 ## Seasons of reduced yield left after pillaging or ravaging.
 var ravaged_seasons: int = 0
 
@@ -69,6 +71,8 @@ func stats(data, season_id: String) -> Dictionary:
 
 	var move_mult: float = data.season_value(season_id, "movement_cost", 1.0)
 	out["move_cost"] = float(out.get("move_cost", 1.0)) * move_mult
+	if road_owner >= 0:
+		out["move_cost"] = float(out["move_cost"]) * float(data.supply.get("road", {}).get("move_cost_multiplier", 1.0))
 	# The doc's "farm output" row scales all food: raw land and farms alike.
 	var food_mult: float = data.season_value(season_id, "farm_output", 1.0)
 	out["food"] = float(out["food"]) * food_mult

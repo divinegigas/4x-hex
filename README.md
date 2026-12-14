@@ -23,6 +23,7 @@ Controls (mouse and keyboard):
 - **Enter** ends the round, **Tab** selects your next unit that can still act, **Esc** deselects.
 - **1-9** press the numbered buttons in the actions panel or on the open city tab. A greyed-out button says why.
 - **Q / E** switch tabs on the city screen.
+- **L** (or the **Supply** button) shows your supply zone, supply lines and cut-off camps.
 
 How to play: your Engineers build farms, mines, lumber camps and districts (market,
 manufacturing, entertainment) on the tile they stand on (green tiles show where), and can
@@ -53,6 +54,15 @@ Right-click a tile out of reach to march there over several rounds; hovering sho
 and how many rounds it takes. Tab skips marching units, Shift+Tab cycles your armies. Armies
 can't enter other factions' cities, camps or armies yet: fighting comes in a later build step.
 
+Supplies: cities feed armies within 8 tiles, and camps 6 tiles around them while a road of
+yours runs back to a city (or to a camp that is itself connected). Engineers and combat
+engineers lay roads (**Lay road here**, or **Lay a road to...** then right-click the end; roads
+also halve moving cost). Camps go inside your supply zone, keep a food store and feed nearby
+units from it if their road is cut. Out of supply, an army loses morale and health each round
+and can starve away. Selecting an army or engineer shows the zone: green is supplied, amber
+only by a cut-off camp's store; a red cross marks a cut-off camp. The top bar shows gold, wood,
+stone, and the food and manpower in all your cities, each by its icon.
+
 Touch controls still work for the Android port: drag to pan, pinch to zoom, tap to
 select, tap a blue tile to move.
 
@@ -74,6 +84,12 @@ Unit figures and the skeleton camps on savage lairs come from
 also by Kay Lousberg under CC0 1.0. Their models (trimmed to a few poses by `tools/glb_trim.py`) and
 licences are in `tools/kaykit_source/characters`. The resource piles on improvements (stone, lumber,
 sacks, crates, barrels) are props from the Medieval Hexagon Pack.
+
+The shore pieces on coast tiles are the Medieval Hexagon Pack's coast tiles. The top-bar resource
+icons are baked from free KayKit models too: wood and stone from the Medieval Hexagon Pack, and the
+coin stack, sword and shield, and plate of food from
+[KayKit Dungeon Remastered](https://kaylousberg.itch.io/kaykit-dungeon-remastered) (free version, CC0 1.0,
+Kay Lousberg). They are in `assets/ui/icons`, baked by `tools/bake_tiles.gd` (see CLAUDE.md).
 
 ## Font
 

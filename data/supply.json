@@ -1,0 +1,27 @@
+{
+  "_notes": "Supply network (design doc section 9, build step 6; rules in src/sim/supply.gd). Cities are the sources: each supplies the tiles within city_radius of it. A camp is connected when roads (city and camp tiles count as road) join it to a city or to a connected camp without leaving that city's or camp's radius, at most max_chain camps away from the city; a connected camp supplies the tiles within camp_radius and is refilled from its city's food each turn up to camp_storage (instant delivery, no capacity or transit time yet). A camp with no connection is cut off: it feeds the armies near it and its garrison from its own store until that runs out. Each turn every army and garrison eats food_per_unit for each unit: from the nearest city in range, else the nearest connected camp (food from that camp's city), else a cut-off camp's store. Not fully fed = starving: morale drops by starving.morale_loss (not below morale_floor), every unit loses starving.health_loss of its full health, and units at 0 health die (an army that loses every unit breaks up and its general goes home). Fed armies gain fed.morale_gain (up to morale_cap) and heal fed.heal of full health a turn. Roads: engineers and combat engineers lay one on the tile they stand on for road.cost (treasury) over road.rounds turns; any unit stepping onto a road pays road.move_cost_multiplier of the tile's move cost. Camps must be built inside your supply zone (camps_need_supply). Pillaging roads and raiding camps come with fighting in step 7. Every number is a placeholder to tune.",
+  "city_radius": 8,
+  "camp_radius": 6,
+  "max_chain": 3,
+  "camp_storage": 12,
+  "food_per_unit": 1,
+  "camps_need_supply": true,
+  "starving": {
+    "morale_loss": 15,
+    "morale_floor": 0,
+    "health_loss": 0.2
+  },
+  "fed": {
+    "morale_gain": 5,
+    "morale_cap": 100,
+    "heal": 0.1
+  },
+  "road": {
+    "cost": {
+      "wood": 2,
+      "gold": 1
+    },
+    "rounds": 1,
+    "move_cost_multiplier": 0.5
+  }
+}

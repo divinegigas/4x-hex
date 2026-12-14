@@ -11,6 +11,12 @@ var health: float
 var max_health: float
 ## Units stationed here (Troop).
 var garrison: Array = []
+## Food in store (build step 6): refilled while the camp is connected to a
+## city by road, eaten by its garrison and nearby armies when cut off.
+var food: float = 0.0
+## Whether last turn's supply check found it connected, and whether it ever was.
+var connected: bool = false
+var ever_connected: bool = false
 
 
 func _init(camp_id: int = 0, display_name: String = "", owner: int = -1, at: Vector2i = Vector2i.ZERO, hp: float = 100.0) -> void:

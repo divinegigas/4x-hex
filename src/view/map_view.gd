@@ -40,6 +40,7 @@ const BAND_ROWS := 6
 ## (edge i runs from corner i to corner i + 1; see HexLayout.corners).
 const DIR_TO_EDGE := [0, 5, 4, 3, 2, 1]
 const Hex = preload("res://src/sim/hex.gd")
+const Supply = preload("res://src/sim/supply.gd")
 
 var layout: HexLayout
 var geometry: IsoMapGeometry
@@ -61,6 +62,7 @@ var hovered: Vector2i
 var has_hover := false
 var _shade_left := 0.25
 var _shade_right := 0.45
+var _city_font: Font = null
 var _bands: Array[TerrainBand] = []
 var _overlay: Overlay
 var _borders: BorderLayer
@@ -80,6 +82,14 @@ var _grid_alpha := 0.1
 var _ravaged_darken := 0.45
 ## coord -> owner id of the city there (rebuilt on refresh).
 var _city_owner := {}
+## Camp tiles -> owner (roads run into camps as they do into cities).
+var _camp_owner := {}
+## Whose supply zone, lines and cut-off camps the overlay shows (-1: none).
+## main.gd sets it while an army or engineer is selected, or with the
+## Logistics view (L). Settings: view.json supply_view.
+var supply_owner := -1
+var _supply_mesh: ArrayMesh = null
+var _supply_cut: Array = []  # camp coords with no supply line
 ## Season sweep (season change): while it runs, bands not yet flipped keep
 ## drawing the old season. `_wave_order` lists band indices in flip order
 ## (visible bands top to bottom first, then the rest); `_wave_done` is how many
@@ -308,6 +318,10 @@ func refresh() -> void:
 	_city_owner.clear()
 	for city in state.cities:
 		_city_owner[city.coord] = city.owner_id
+	_camp_owner.clear()
+	for camp in state.camps:
+		_camp_owner[camp.coord] = camp.owner_id
+	_supply_mesh = null
 	var dirty := {}
 	for i in _bands.size():
 		var band := _bands[i]
@@ -373,8 +387,9 @@ func start_season_sweep(delay: float, seconds: float) -> void:
 
 
 ## The card flip: every tile on screen (plus a margin) gets an old-season and a
-## new-season mesh of its own and turns over in a ripple from the middle of the
-## screen, starting after `delay`, over `seconds`. The bands on screen are hidden
+## new-season mesh of its own and turns over in a sweep from the left edge of the
+## screen to the right (view.json season_transition flip_direction; "ripple"
+## turns them from the middle out instead), starting after `delay`, over `seconds`. The bands on screen are hidden
 ## meanwhile. Rebuilding the bands for the new season is the slow part (about
 ## 20 ms a band), so it waits until the tiles have turned and then goes one band a
 ## frame, the ones on screen first (see _process). Returns false, and the plain
@@ -403,13 +418,16 @@ func _start_card_flip(delay: float, seconds: float) -> bool:
 	var new_season := state.season()
 	var mid := view_rect.get_center()
 	var reach := maxf(view_rect.size.length() * 0.5, 1.0)
+	var sweep_left := area.position.x
+	var sweep_width := maxf(area.size.x, 1.0)
+	var left_to_right := str(tr.get("flip_direction", "left_to_right")) == "left_to_right"
 	var tile_time := clampf(float(tr.get("flip_tile_time", 0.45)), 0.05, seconds)
 	var spread := maxf(seconds - tile_time, 0.0)
 	_flip.tiles.clear()
 	for c in picked:
 		var center: Vector2 = geometry.centers[c]
 		var one: Array[Vector2i] = [c]
-		var d := clampf(center.distance_to(mid) / reach, 0.0, 1.0)
+		var d := flip_delay_fraction(center, sweep_left, sweep_width) if left_to_right else clampf(center.distance_to(mid) / reach, 0.0, 1.0)
 		_flip.tiles.append([c, center, d * spread, _build_band_mesh(one, _wave_old), _build_band_mesh(one, new_season)])
 	_flip_bands = on_screen
 	for i in on_screen:
@@ -448,6 +466,12 @@ func _card_flip_step() -> void:
 		_wave_flipped.clear()
 		_drawn_season = state.season()
 		_flip_time = 0.0
+
+
+## How far through the card flip a tile at `center` starts turning (0 = first,
+## at the left edge of the flipped area; 1 = last, at its right edge).
+static func flip_delay_fraction(center: Vector2, left: float, width: float) -> float:
+	return clampf((center.x - left) / maxf(width, 1.0), 0.0, 1.0)
 
 
 ## True while tiles are turning over.
@@ -521,7 +545,7 @@ func _band_signature(band: TerrainBand, season: String) -> int:
 	var parts := PackedStringArray([season])
 	for c in band.coords:
 		var t = state.map.tiles[c]
-		parts.append("%s%d%s%d%d" % [t.terrain, t.owner_id, t.improvement, int(t.ravaged_seasons > 0), int(_city_owner.get(c, -1))])
+		parts.append("%s%d%s%d%d%d%d" % [t.terrain, t.owner_id, t.improvement, int(t.ravaged_seasons > 0), int(_city_owner.get(c, -1)), t.road_owner, int(_camp_owner.get(c, -1))])
 	return "".join(parts).hash()
 
 
@@ -686,12 +710,21 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 					strong |= 1 << d
 				elif state.data.terrain_water(n.terrain) != "":
 					weak |= 1 << d
-		var ground := art.terrain_sprite(tile.terrain, c, winter, tile.improvement, strong, weak)
+		var coast := -1
+		if tile.terrain == "coast":
+			# Shore pieces turn their beach toward the land around them.
+			coast = 0
+			for d in 6:
+				var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
+				if n == null or state.data.terrain_water(n.terrain) != "":
+					coast |= 1 << d
+		var ground := art.terrain_sprite(tile.terrain, c, winter, tile.improvement, strong, weak, coast)
 		_add_sprite(verts, uvs, cols, ground, center, tint)
 		var top: PackedVector2Array = geometry.tops[c]
 		if _grid_alpha > 0.0:
 			for i in 6:
 				_add_line_uv(verts, uvs, cols, top[i], top[(i + 1) % 6], 1.0, grid, white_uv)
+		_add_road(verts, uvs, cols, c, tile, white_uv, winter)
 		if tile.savage_spawn:
 			var lair := art.lair_sprite(c)
 			if lair != "":
@@ -722,6 +755,141 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
+
+
+## A road (build step 6) on the ground: a dirt strip from the tile centre to
+## the middle of each side that meets another road, city or camp. Cities and
+## camps draw the half that leads out to an adjoining road, so the two halves
+## meet on the shared edge. Settings: view.json road.
+func _add_road(verts: PackedVector2Array, uvs: PackedVector2Array, cols: PackedColorArray, c: Vector2i, tile, white_uv: Vector2, winter: bool) -> void:
+	var is_road: bool = tile.road_owner >= 0
+	var is_hub := _city_owner.has(c) or _camp_owner.has(c)
+	if not is_road and not is_hub:
+		return
+	var cfg: Dictionary = _cfg.get("road", {})
+	var center: Vector2 = geometry.centers[c]
+	var top: PackedVector2Array = geometry.tops[c]
+	var dirs: Array[int] = []
+	for d in 6:
+		var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
+		if n == null:
+			continue
+		var nc: Vector2i = c + Hex.DIRECTIONS[d]
+		if n.road_owner >= 0 or (is_road and (_city_owner.has(nc) or _camp_owner.has(nc))):
+			dirs.append(d)
+	if dirs.is_empty() and not is_road:
+		return
+	var w := layout.size * float(cfg.get("width", 0.16))
+	var edge := Color(str(cfg.get("edge_color", "#2a2016")))
+	var fill := Color(str(cfg.get("winter_color" if winter else "color", "#8a6c48")))
+	for pass_i in 2:
+		var width := w * (1.45 if pass_i == 0 else 1.0)
+		var col := edge if pass_i == 0 else fill
+		for d in dirs:
+			var e: int = DIR_TO_EDGE[d]
+			var mid := (top[e] + top[(e + 1) % 6]) * 0.5
+			_add_line_uv(verts, uvs, cols, center, mid, width, col, white_uv)
+		if is_road:
+			var hub := PackedVector2Array()
+			for k in 8:
+				hub.append(center + Vector2.from_angle(TAU * k / 8.0) * Vector2(width * 0.62, width * 0.62 * layout.y_scale))
+			_add_poly_uv(verts, uvs, cols, hub, col, white_uv)
+
+
+## The supply view (build step 6) for `supply_owner`: a faint wash over every
+## supplied tile (green where a city or connected camp reaches, amber where
+## only a cut-off camp's store does), a line around the zone's edge, and the
+## supply lines from each camp back along the roads. Built once per refresh.
+func _build_supply_mesh() -> ArrayMesh:
+	var verts := PackedVector2Array()
+	var cols := PackedColorArray()
+	var cfg: Dictionary = _cfg.get("supply_view", {})
+	var ok_fill := Color(str(cfg.get("fill", "#7fd09a22")))
+	var store_fill := Color(str(cfg.get("store_fill", "#e0a84028")))
+	var ok_edge := Color(str(cfg.get("edge", "#8fe0aa")))
+	var store_edge := Color(str(cfg.get("store_edge", "#e8b050")))
+	var line_col := Color(str(cfg.get("line", "#f0e0a0")))
+	var edge_w := float(cfg.get("edge_width", 2.5))
+	var net := Supply.network(state, supply_owner)
+	var zone := Supply.zone(state, supply_owner, net)
+	_supply_cut.clear()
+	for camp in state.camps:
+		if camp.owner_id == supply_owner and net["cut"].has(camp.id):
+			_supply_cut.append(camp.coord)
+	for c in zone:
+		if not geometry.tops.has(c):
+			continue
+		var connected: bool = zone[c]
+		_add_poly(verts, cols, geometry.tops[c], ok_fill if connected else store_fill)
+	for c in zone:
+		if not geometry.tops.has(c):
+			continue
+		var connected: bool = zone[c]
+		var top: PackedVector2Array = geometry.tops[c]
+		var center: Vector2 = geometry.centers[c]
+		for d in 6:
+			var n: Vector2i = c + Hex.DIRECTIONS[d]
+			if zone.has(n) and (zone[n] == connected or connected == false):
+				continue
+			var e: int = DIR_TO_EDGE[d]
+			var a: Vector2 = center + (top[e] - center) * 0.94
+			var b: Vector2 = center + (top[(e + 1) % 6] - center) * 0.94
+			_add_line(verts, cols, a, b, edge_w + 2.0, Color(0, 0, 0, 0.45))
+			_add_line(verts, cols, a, b, edge_w, ok_edge if connected else store_edge)
+	# Supply lines: dashes along the road from each camp back to its source.
+	var dash := float(cfg.get("dash", 9.0))
+	for line in net["lines"]:
+		var pts: Array = []
+		for c in line:
+			if geometry.centers.has(c):
+				pts.append(geometry.centers[c])
+		var on := true
+		var left := dash
+		for i in range(pts.size() - 1):
+			var a: Vector2 = pts[i]
+			var b: Vector2 = pts[i + 1]
+			var seg := a.distance_to(b)
+			var t := 0.0
+			while t < seg:
+				var step := minf(left, seg - t)
+				if on:
+					_add_line(verts, cols, a.lerp(b, t / seg), a.lerp(b, (t + step) / seg), 3.0, line_col)
+				t += step
+				left -= step
+				if left <= 0.0:
+					on = not on
+					left = dash
+	if verts.is_empty():
+		return null
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_COLOR] = cols
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+## Show `owner_id`'s supply zone on the map, or hide it with -1.
+func set_supply_view(owner_id: int) -> void:
+	if owner_id == supply_owner:
+		return
+	supply_owner = owner_id
+	_supply_mesh = null
+	_overlay.queue_redraw()
+
+
+## A cut-off camp: a red ring with a cross by the tent.
+func _draw_cut_mark(canvas: CanvasItem, c: Vector2i) -> void:
+	var camp = state.camp_at(c)
+	if camp == null:
+		return
+	var at := _camp_at(camp) + Vector2(layout.size * 0.42, -layout.size * 0.62)
+	var r := 8.0
+	canvas.draw_circle(at, r, Color(0.06, 0.05, 0.08, 0.92))
+	canvas.draw_arc(at, r, 0.0, TAU, 20, Color("#d8453a"), 2.0)
+	canvas.draw_line(at + Vector2(-4, -4), at + Vector2(4, 4), Color("#d8453a"), 2.0)
+	canvas.draw_line(at + Vector2(-4, 4), at + Vector2(4, -4), Color("#d8453a"), 2.0)
 
 
 ## One baked sprite as a textured quad, its tile-centre origin at `at`.
@@ -843,6 +1011,12 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 			canvas.draw_polyline(ring, group[1], 3.0)
 		inset -= 0.14  # A later group sits inside an earlier one on shared tiles.
 
+	if supply_owner >= 0:
+		if _supply_mesh == null:
+			_supply_mesh = _build_supply_mesh()
+		if _supply_mesh != null:
+			canvas.draw_mesh(_supply_mesh, null)
+
 	for c in _citizen_marks:
 		if geometry.centers.has(c):
 			_draw_citizen(canvas, geometry.centers[c], _citizen_color)
@@ -889,6 +1063,12 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 	for camp in state.camps:
 		if geometry.centers.has(camp.coord):
 			_camp_tags(canvas, camp)
+	if supply_owner >= 0:
+		for c in _supply_cut:
+			_draw_cut_mark(canvas, c)
+	for city in state.cities:
+		if geometry.centers.has(city.coord):
+			_draw_city_banner(canvas, city, zoom)
 	if _route.size() > 1:
 		_draw_route(canvas)
 
@@ -1115,6 +1295,61 @@ static func draw_role_icon(canvas: CanvasItem, c: Vector2, s: float, icon: Strin
 			canvas.draw_rect(Rect2(c + Vector2(-s * 0.65, -s * 0.05), Vector2(s * 1.3, s * 0.95)), color)
 		_:
 			canvas.draw_circle(c, s * 0.5, color)
+
+
+## The banner over a city keep: the city's name in the gothic title font on a
+## dark cloth edged and tailed in the owner's colour, with the population on a
+## disc at its left. Kept a steady size on screen as you zoom out (up to
+## city_banner.max_scale), hidden when zoomed far out. Settings: view.json city_banner.
+func _draw_city_banner(canvas: CanvasItem, city, zoom: float) -> void:
+	var cfg: Dictionary = _cfg.get("city_banner", {})
+	if zoom < float(cfg.get("hide_below_zoom", 0.2)):
+		return
+	var k := clampf(1.0 / maxf(zoom, 0.01), 1.0, float(cfg.get("max_scale", 1.8)))
+	var font := _banner_font()
+	var fs := int(round(float(cfg.get("font_px", 15)) * k))
+	var text: String = city.city_name
+	var pop := str(int(floor(city.population)))
+	var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var h := fs * 1.5
+	var disc := h * 0.62
+	var w := tw + fs * 1.0 + disc * 1.4
+	var col := _faction_color(city.owner_id)
+	var anchor: Vector2 = geometry.centers[city.coord] - Vector2(0, layout.size * float(cfg.get("lift", 1.05)))
+	var box := Rect2(anchor + Vector2(-w * 0.5, -h), Vector2(w, h))
+	# Swallow tails hanging under the cloth, then the cloth, then its trim.
+	var tail := h * 0.45
+	for side in [-1.0, 1.0]:
+		var x0: float = box.get_center().x + side * w * 0.28
+		var half := w * 0.11
+		canvas.draw_colored_polygon(PackedVector2Array([
+			Vector2(x0 - half, box.end.y), Vector2(x0 + half, box.end.y),
+			Vector2(x0 + half, box.end.y + tail), Vector2(x0, box.end.y + tail * 0.6),
+			Vector2(x0 - half, box.end.y + tail)]), col.darkened(0.25))
+	canvas.draw_rect(box.grow(1.5 * k), Color(0, 0, 0, 0.55))
+	canvas.draw_rect(box, Color(0.07, 0.05, 0.07, 0.92))
+	canvas.draw_rect(Rect2(box.position, Vector2(w, maxf(2.0, h * 0.12))), col)
+	canvas.draw_rect(box, col, false, maxf(1.0, k * 1.2))
+	var dc := box.position + Vector2(disc * 0.75 + 2.0 * k, h * 0.55)
+	canvas.draw_circle(dc, disc * 0.5, col)
+	canvas.draw_arc(dc, disc * 0.5, 0.0, TAU, 20, Color(0, 0, 0, 0.6), maxf(1.0, k))
+	var pfs := int(round(fs * 0.78))
+	var pw := ThemeDB.fallback_font.get_string_size(pop, HORIZONTAL_ALIGNMENT_LEFT, -1, pfs).x
+	canvas.draw_string(ThemeDB.fallback_font, dc + Vector2(-pw * 0.5, pfs * 0.36), pop, HORIZONTAL_ALIGNMENT_LEFT, -1, pfs, Color(0.06, 0.05, 0.06))
+	var tc := _cfg_color_in("city_banner", "text_color", Color(0.95, 0.9, 0.75))
+	var tx := dc.x + disc * 0.5 + fs * 0.45
+	canvas.draw_string(font, Vector2(tx, box.position.y + h * 0.5 + fs * 0.4), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tc)
+
+
+## The gothic title font (season_transition.title_font) for city banners.
+func _banner_font() -> Font:
+	if _city_font == null:
+		var path := str(_cfg.get("season_transition", {}).get("title_font", ""))
+		if path != "" and ResourceLoader.exists(path):
+			_city_font = load(path) as Font
+		if _city_font == null:
+			_city_font = ThemeDB.fallback_font
+	return _city_font
 
 
 ## A small number on a dark tag, for unit counts beside figures.

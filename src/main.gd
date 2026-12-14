@@ -9,6 +9,7 @@ const MapView = preload("res://src/view/map_view.gd")
 const CameraController = preload("res://src/view/camera_controller.gd")
 const Hud = preload("res://src/ui/hud.gd")
 const Hex = preload("res://src/sim/hex.gd")
+const Supply = preload("res://src/sim/supply.gd")
 const SeasonFx = preload("res://src/view/season_fx.gd")
 const Music = preload("res://src/audio/music.gd")
 const SETTINGS_PATH := "user://settings.cfg"
@@ -30,11 +31,17 @@ var _actions: Array = []
 var _focus_city := false
 ## The tile the march preview was last drawn for, so hovering doesn't redo the route every frame.
 var _route_tile: Variant = null
+## Supply view (build step 6): on with the L key or the Supply button, and
+## shown anyway while an army or engineer of yours is selected.
+var _supply_on := false
+## Picking where an engineer's road should go (Lay a road to...).
+var _road_pick := false
 
 const REACH_COLOR := Color("#9fd3ff")
 const BUILD_COLOR := Color("#7ee07e")
 const CITY_COLOR := Color(0.91, 0.76, 0.35, 0.55)
 const ROUTE_COLOR := Color("#e8c46a")
+const ROAD_COLOR := Color("#e0a050")
 
 
 func _ready() -> void:
@@ -69,6 +76,7 @@ func _ready() -> void:
 	hud.new_map_pressed.connect(func() -> void: _start_game(0))
 	hud.map_type_pressed.connect(_on_map_type_pressed)
 	hud.next_unit_pressed.connect(_select_next_unit)
+	hud.supply_pressed.connect(_toggle_supply)
 	map_type = str(data.setup.get("map_type", "continents"))
 	hud.show_map_type(data.map_type_name(map_type))
 	hud.ravage_pressed.connect(_on_ravage)
@@ -173,6 +181,9 @@ func _on_right_clicked(screen_pos: Vector2) -> void:
 	var unit = state.get_unit(selected_unit_id)
 	if c == null or unit == null or c == unit.coord:
 		return
+	if _road_pick:
+		_order_road(unit, c)
+		return
 	if state.reachable(unit).has(c):
 		_move_selected(c)
 	elif unit.job != "":
@@ -201,7 +212,9 @@ func _on_tapped(screen_pos: Vector2) -> void:
 	if _toggle_citizen_at(c):
 		return
 	var unit = state.get_unit(selected_unit_id)
-	if unit != null and c != unit.coord and state.reachable(unit).has(c):
+	if _road_pick and unit != null and c != unit.coord:
+		_order_road(unit, c)
+	elif unit != null and c != unit.coord and state.reachable(unit).has(c):
 		_move_selected(c)
 	else:
 		_select(c)
@@ -222,11 +235,90 @@ func _preview_route(c) -> void:
 	var unit = state.get_unit(selected_unit_id)
 	if unit == null or unit.owner_id != 0 or hud.city_screen_open():
 		return
+	if _road_pick:
+		_preview_road(unit, c)
+		return
 	if c == null or c == unit.coord or state.can_march(unit, c) != "":
 		_show_unit_route(unit)
 		return
 	var path: Array = state.march_path(unit, c)
 	map_view.set_route(path, state.march_schedule(unit, path))
+
+
+## Road pick mode: the road's route to the hovered tile, the tiles that still
+## need road ringed in amber, and its cost on the message line.
+func _preview_road(unit, c) -> void:
+	map_view.clear_highlights()
+	if c == null or c == unit.coord:
+		map_view.clear_route()
+		return
+	var path: Array = state.road_path(unit, c)
+	if path.is_empty():
+		map_view.clear_route()
+		hud.show_message("No way to lay a road there")
+		return
+	var need: Array = path.filter(func(t: Vector2i) -> bool: return state.needs_road(unit.owner_id, t))
+	map_view.set_route(path, _road_schedule(unit, path))
+	map_view.set_highlights(need, ROAD_COLOR)
+	var why := state.can_lay_road_to(unit, c)
+	var cost := {}
+	for k in state.road_cost():
+		cost[k] = float(state.road_cost()[k]) * need.size()
+	hud.show_message(("Right-click to lay %d tile%s of road: %s. Esc cancels" % [need.size(), "" if need.size() == 1 else "s", _cost_text(cost, 0.0, 0)]) if why == "" else why)
+
+
+## Turn by turn along a road route: each new tile takes road_rounds to lay,
+## and the engineers walk on over finished road (for the route numbers).
+func _road_schedule(unit, path: Array) -> Array:
+	var out: Array = [1]
+	var turn := 1
+	var moves := float(state.unit_max_moves(unit))
+	var left: float = unit.moves_left
+	for i in range(1, path.size()):
+		var c: Vector2i = path[i - 1]
+		if state.needs_road(unit.owner_id, c):
+			turn += state.road_rounds()
+			left = moves
+		var step := state.move_cost(path[i])
+		if step > left:
+			turn += 1
+			left = moves
+		left -= step
+		out.append(turn)
+	return out
+
+
+func _order_road(unit, c: Vector2i) -> void:
+	var why := state.can_lay_road_to(unit, c)
+	if why != "":
+		hud.show_message(why)
+		return
+	_road_pick = false
+	state.order_road(unit, c)
+	hud.show_message("Engineers laying a road: each tile costs %s and takes %d turn%s" % [_cost_text(state.road_cost(), 0.0, 0), state.road_rounds(), "" if state.road_rounds() == 1 else "s"])
+	_refresh_round()
+	map_view.refresh()
+	_select(unit.coord, false)
+
+
+## Supply view on or off (L key, Supply button).
+func _toggle_supply() -> void:
+	_supply_on = not _supply_on
+	hud.set_supply_shown(_supply_on)
+	_update_supply_view()
+	hud.show_message("Supply view on: green is supplied, amber only by a cut-off camp's store, red crosses mark cut-off camps" if _supply_on else "Supply view off")
+
+
+## Show your supply zone while the view is on or an army or engineer of
+## yours is selected.
+func _update_supply_view() -> void:
+	var show := _supply_on
+	var unit = state.get_unit(selected_unit_id)
+	if unit != null and unit.owner_id == 0:
+		var t: Dictionary = data.unit_type(unit.type_id)
+		if unit.type_id == "army" or bool(t.get("builds_roads", false)) or bool(t.get("builds_camps", false)):
+			show = true
+	map_view.set_supply_view(0 if show else -1)
 
 
 ## A marching piece's current route, or none.
@@ -248,8 +340,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		_select_next_unit(true)
 	elif key == KEY_TAB:
 		_select_next_unit()
+	elif key == KEY_ESCAPE and _road_pick:
+		_road_pick = false
+		hud.show_message("Road cancelled")
+		if map_view.has_selection:
+			_show_selection(map_view.selected)
 	elif key == KEY_ESCAPE:
 		_deselect()
+	elif key == KEY_L:
+		_toggle_supply()
 	elif key >= KEY_1 and key <= KEY_9:
 		var i := key - KEY_1
 		if hud.city_screen_open():
@@ -289,6 +388,8 @@ func _unit_and_city_at(c: Vector2i) -> bool:
 
 func _deselect() -> void:
 	selected_unit_id = -1
+	_road_pick = false
+	_update_supply_view()
 	_route_tile = null
 	map_view.clear_route()
 	_actions = []
@@ -394,6 +495,35 @@ func _on_end_round() -> void:
 			var g = state.get_general(int(e["general_id"]))
 			if g != null and g.owner_id == 0:
 				news.append("%s reached level %d and can lead %d units" % [g.general_name, int(e["level"]), state.army_cap(g)])
+		elif e["kind"] in ["supply_cut", "supply_restored"]:
+			var camp = state.get_camp(int(e["camp_id"]))
+			if camp != null and camp.owner_id == 0:
+				if e["kind"] == "supply_cut":
+					news.insert(0, "%s is cut off from supply: it lives on its store" % camp.camp_name)
+				else:
+					news.append("%s is back on a supply line" % camp.camp_name)
+		elif e["kind"] == "army_starving":
+			var su = state.get_unit(int(e["unit_id"]))
+			if su != null and su.owner_id == 0:
+				news.insert(0, "%s is starving out of supply" % state.unit_label(su))
+		elif e["kind"] == "garrison_starving":
+			var camp = state.get_camp(int(e["camp_id"]))
+			if camp != null and camp.owner_id == 0:
+				news.insert(0, "%s's garrison is starving" % camp.camp_name)
+		elif e["kind"] == "army_lost":
+			if int(e.get("owner_id", -1)) == 0:
+				var g = state.get_general(int(e.get("general_id", -1)))
+				news.insert(0, "An army starved to nothing%s" % ((": %s went home to %s" % [g.general_name, where]) if g != null and where != "" else ""))
+		elif e["kind"] in ["road_done", "road_stalled", "road_blocked"]:
+			var ru = state.get_unit(int(e["unit_id"]))
+			if ru != null and ru.owner_id == 0:
+				var rname := data.unit_name(ru.type_id)
+				if e["kind"] == "road_done":
+					news.append("%s finished their road" % rname)
+				elif e["kind"] == "road_stalled":
+					news.append("%s stopped laying road: %s" % [rname, str(e.get("why", ""))])
+				else:
+					news.append("%s found the road's way blocked and stopped" % rname)
 		elif e["kind"] == "border":
 			news.append("%s's border grew to %d tiles" % [where, int(e["radius"])])
 	if not news.is_empty():
@@ -461,6 +591,8 @@ func _show_selection(c: Vector2i) -> void:
 			notes.append("%s: no moves left. Right-click a tile to march there from next turn" % uname)
 		if unit.type_id == "army":
 			_army_panel(unit, notes, actions)
+		if bool(data.unit_type(unit.type_id).get("builds_roads", false)):
+			_road_actions(unit, notes, actions)
 		if bool(data.unit_type(unit.type_id).get("builds_camps", false)) and unit.job == "":
 			_camp_builder_actions(unit, actions)
 		if data.unit_type(unit.type_id).has("founds_city"):
@@ -494,6 +626,8 @@ func _show_selection(c: Vector2i) -> void:
 			notes.append("Click the tile again for %s" % city.city_name)
 	else:
 		selected_unit_id = -1
+		_road_pick = false
+	_update_supply_view()
 
 	if show_city:
 		var pages := _city_pages(city)
@@ -626,6 +760,44 @@ func _general_line(g) -> String:
 	return "%s · level %d (%s) · leads up to %d" % [g.general_name, g.level, xp, state.army_cap(g)]
 
 
+## Engineers and combat engineers: roads (build step 6). One tile where they
+## stand, or a road order to a tile they lay turn by turn.
+func _road_actions(u, notes: PackedStringArray, actions: Array) -> void:
+	if u.laying_road:
+		var left: int = state.road_tiles_needed(u, state.road_path(u, u.road_to))
+		notes.append("Laying a road to %s: %d tile%s still to lay" % [_tile_short(u.road_to), left, "" if left == 1 else "s"])
+		actions.append({"id": "road_stop", "label": "Stop the road", "detail": "road laid so far stays"})
+		return
+	if u.job != "":
+		return
+	var why := state.can_build_road(u)
+	actions.append({"id": "road_here", "label": "Lay road here",
+		"detail": _cost_text(state.road_cost(), 0.0, state.road_rounds()) + " · carries supply, halves moving cost",
+		"enabled": why == "", "why": why})
+	actions.append({"id": "road_to", "label": "Lay a road to...",
+		"detail": "pick a tile: they lay it tile by tile, %s each" % _cost_text(state.road_cost(), 0.0, 0)})
+	if _road_pick:
+		notes.append("Pick where the road goes: right-click a tile. Esc cancels")
+
+
+## Where the army eats this turn, and its morale.
+func _supply_note(army) -> String:
+	var src: Dictionary = state.supply_source(army.owner_id, army.coord)
+	var food := "%d food a turn" % roundi(state.data.supply.get("food_per_unit", 1.0) * army.troops.size())
+	var morale := "morale %d" % roundi(army.morale)
+	match str(src["kind"]):
+		"city":
+			return "Supplied by %s (%s) · %s" % [state.get_city(int(src["city_id"])).city_name, food, morale]
+		"camp":
+			return "Supplied by %s along the roads (%s) · %s" % [state.get_camp(int(src["camp_id"])).camp_name, food, morale]
+		"store":
+			var camp = state.get_camp(int(src["camp_id"]))
+			var t := Supply.store_turns(state, camp)
+			return "Eating %s's store: it is cut off, about %d turn%s of food left · %s" % [camp.camp_name, t, "" if t == 1 else "s", morale]
+	var starving := " (starving for %d turn%s)" % [army.starving_rounds, "" if army.starving_rounds == 1 else "s"] if army.starving_rounds > 0 else ""
+	return "OUT OF SUPPLY%s: each turn here it loses morale and health. Go back inside the green zone · %s" % [starving, morale]
+
+
 ## Combat engineers: build a camp here, or repair one on or next to this tile.
 func _camp_builder_actions(u, actions: Array) -> void:
 	var why := state.can_build_camp(u)
@@ -672,6 +844,7 @@ func _army_panel(army, notes: PackedStringArray, actions: Array) -> void:
 	var g = state.army_general(army)
 	if g != null:
 		notes.append(_general_line(g))
+	notes.append(_supply_note(army))
 	notes.append("%d / %d units: %s · moves %s / %s" % [army.troops.size(), army.troops.size() + state.army_room(army), _troop_summary(army.troops),
 		str(snappedf(army.moves_left, 0.1)), str(snappedf(state.unit_max_moves(army), 0.1))])
 	notes.append("Shift+Tab: next army. Armies can't enter other factions' armies, cities or camps until fighting comes")
@@ -1054,6 +1227,7 @@ func _on_action(action_id: String) -> void:
 	elif action_id == "stop":
 		if unit != null:
 			state.stop_building(unit)
+			state.cancel_road(unit)
 			hud.show_message("Work stopped")
 	elif action_id.begins_with("train:"):
 		var city = state.city_at(c)
@@ -1109,6 +1283,16 @@ func _on_action(action_id: String) -> void:
 	elif action_id.begins_with("ungarrison:"):
 		if unit != null and state.take_from_garrison(unit, int(action_id.get_slice(":", 1))):
 			hud.show_message("Unit joined %s" % state.unit_label(unit))
+	elif action_id == "road_here":
+		if unit != null and state.start_road(unit):
+			hud.show_message("Road started: done in %d turn%s" % [state.road_rounds(), "" if state.road_rounds() == 1 else "s"])
+	elif action_id == "road_to":
+		_road_pick = true
+		hud.show_message("Right-click where the road should go. Esc cancels")
+	elif action_id == "road_stop":
+		if unit != null:
+			state.cancel_road(unit)
+			hud.show_message("Road order stopped")
 	elif action_id == "march_stop":
 		if unit != null:
 			state.cancel_march(unit)
@@ -1168,8 +1352,16 @@ func _on_ravage() -> void:
 func _refresh_round() -> void:
 	var player := state.get_faction(0)
 	if player != null:
-		hud.show_treasury("Gold %d  ·  Wood %d  ·  Stone %d" % [
-			roundi(player.treasury["gold"]), roundi(player.treasury["wood"]), roundi(player.treasury["stone"])])
+		var food := 0.0
+		var manpower := 0.0
+		for city in state.cities:
+			if city.owner_id == player.id:
+				food += city.food
+				manpower += city.manpower
+		hud.show_resources({
+			"gold": player.treasury["gold"], "wood": player.treasury["wood"],
+			"stone": player.treasury["stone"], "food": food, "manpower": manpower,
+		})
 	hud.show_round("Year %d  ·  %s, month %d  ·  Turn %d" % [
 		state.year(), data.season_name(state.season()), state.month_of_season(), state.round_number])
 
@@ -1214,6 +1406,9 @@ func _describe_tile(c: Vector2i) -> String:
 	var camp = state.camp_at(c)
 	if camp != null:
 		lines.append("%s  ·  health %d / %d  ·  garrison %d / %d" % [camp.camp_name, roundi(camp.health), roundi(camp.max_health), camp.garrison.size(), state.garrison_cap(camp)])
+		var net: Dictionary = state.supply_network(camp.owner_id)
+		var link: String = "on a supply line" if net["connected"].has(camp.id) else "CUT OFF: no road back to a city"
+		lines.append("Food store %d / %d  ·  %s" % [roundi(camp.food), roundi(Supply.camp_storage(state)), link])
 		if not camp.garrison.is_empty():
 			lines.append(_troop_summary(camp.garrison))
 	if tile.savage_spawn:

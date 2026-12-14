@@ -28,6 +28,15 @@ var target_id: int = -1
 var home_city_id: int = -1
 ## Detachments sent to a camp's garrison instead of an army (-1: none).
 var target_camp_id: int = -1
+## Armies (build step 6): morale (0-200, 100 = steady), turns in a row without
+## enough food, and where last turn's food came from ("city", "camp", "store"
+## or "none"; "" before the first supply check).
+var morale: float = 100.0
+var starving_rounds: int = 0
+var supply: String = ""
+## Road order (engineers and combat engineers): lay road tile by tile to road_to.
+var laying_road: bool = false
+var road_to: Vector2i = Vector2i.ZERO
 ## March order (build step 5, piece 5): the piece walks toward march_to at
 ## the start of every round until it arrives or the way is blocked.
 var marching: bool = false
