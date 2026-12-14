@@ -97,23 +97,23 @@ effect next round. Rebellion rolls use `GameState.rng` (seeded from the map) so 
 replay exactly; rebels are tracked in `City.rebels` for step 9 (savages).
 
 Step 4 notes: Settlers and Engineers (`data/units.json`, `src/sim/unit.gd`) are the first units.
-A city trains one unit at a time over `train_rounds` (`GameState.start_training`; cost and people
-leave when training starts; the unit appears at the city or `free_tile_near` it). Settlers found
+A city trains one unit at a time (`GameState.start_training`; cost and people leave when training
+starts; the unit appears at the city or `free_tile_near` it). Settlers found
 cities on unclaimed site terrain at least `city_min_distance` from any city. Movement lives in
 `GameState.reachable` / `move_unit`: season-adjusted tile cost, a unit with any points left may
 take one more step, one unit per tile. Improvements are data (`data/improvements.json`) and are
 built by Engineers standing on the tile (`can_build` / `start_building`): paid when work starts,
-finished after `build_rounds`, Engineers can't move meanwhile, `stop_building` loses the work.
+finished when enough production is in (see below), Engineers can't move meanwhile,
+`stop_building` loses the work.
 The tile must adjoin the city centre or its developed tiles (`improvement_city` picks which of the
 faction's cities it joins); finishing claims it. No improvement may sit on water (tested).
 Yields join the tile's stats before seasonal multipliers; upkeep and stamina/morale effects are
-per city in `Economy.improvement_effects`. Training and building count down in
+per city in `Economy.improvement_effects`. Training and building advance in
 `_resolve_end_of_round`, and what finished is in `GameState.last_round_events` for the HUD.
 Military camps wait for combat engineers (step 5). Settlers don't eat yet.
 
 Borders and city screen (Dec 11, on top of step 4): a city claims free tiles out to
-`city_claim_radius` (2) and works only tiles within `city_work_radius` (1) plus developed tiles
-(`Economy.base_production`). `City.border_radius` grows a ring for every `borders.population_per_ring`
+`city_claim_radius` (2); which of them yield is now set by citizens (below). `City.border_radius` grows a ring for every `borders.population_per_ring`
 people grown while morale >= `borders.high_morale` (`GameState._advance_border`, after the economy
 resolves), or when bought (`can_buy_border` / `buy_border`, gold price rises per ring). Growth never
 takes owned tiles and stops at `borders.max_radius`; a grown ring is a `"border"` round event. The
@@ -121,6 +121,35 @@ city screen (`Hud.show_city_screen`) is a tabbed panel on the right: main.gd bui
 blocks (heading, text, numbered actions, choice rows) in `_city_pages`. Choice rows send
 `"pace:<id>"` / `"rations:<id>"` through `action_pressed`; Q/E switch tabs, 1-9 press the open tab's
 numbered buttons, Esc or Close shuts it.
+
+Citizens, production and districts (Dec 12, on top of borders):
+- Citizens: a city has `floor(population)` citizens (`Economy.citizen_slots`); each works one claimed
+  tile in `City.worked`, the centre is free. Districts need no worker and yield to the city
+  directly. `GameState.sync_citizens` keeps the list valid (drops lost tiles, sends the worst home
+  when the city shrinks, puts free citizens on the best free tiles); it runs at founding, on border
+  growth, when an improvement finishes and at the end of every round. "Best" is
+  `tile_score` = season-neutral yields x the city focus weights (`economy.json` `citizens.focus`;
+  ties go to the lower coordinate). `work_tile` / `stop_working` / `set_city_focus` /
+  `reassign_citizens` are the player's controls (Citizens tab; a map click on the city's land
+  toggles a tile while that tab is open).
+- Production: `Economy.production_rate` = (base + per_population x population + district
+  `production`) x pace x morale, at least `min` (`economy.json` `production`). Units need
+  `train_work` (`units.json`) and improvements `build_work` (`improvements.json`); each round
+  the city's rate is added to its training and to every engineer job for that city (no split
+  between jobs). Rates are taken before the round's economy resolves. Clearing is the
+  engineers' own labour: a fixed `rounds`, not city production.
+- Clearing: `improvements.json` `clearing` maps a terrain to what it becomes, its cost, rounds and
+  one-time gain (forest -> plains, +wood). `can_clear` / `start_clearing`; the job id is `"clear"`
+  with `job_city_id` -1; finishing changes the terrain, adds a `"cleared"` event and emits
+  `GameState.terrain_changed`. New buildables: lumber camp (kind `lumber`, forest only), market and
+  manufacturing districts (kind `district`; yields / `production`).
+- Map: 90 x 62 (about 5x the old area); river sources scale with tile count
+  (`map_types.json` `river_reference_tiles`). Borders use the race `border_color`.
+- View speed: `MapView` caches the terrain in bands of `BAND_ROWS` rows, each one `ArrayMesh`
+  (tops, walls, outlines, border edges) plus glyphs; `refresh()` rebuilds only bands whose tiles
+  changed (and their neighbours, for border edges). Units, cities, highlights, hover, selection
+  and citizen marks are on a separate overlay node. `IsoMapGeometry.pick` uses a grid of buckets.
+  Call `map_view.refresh()` after changing game state, not `queue_redraw()`.
 
 Web build: Project → Export → Add Web preset with Thread Support off (no special server headers
 needed). `project.godot` switches the web build to the Compatibility renderer.

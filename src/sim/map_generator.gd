@@ -9,7 +9,7 @@
 ##      plains, grassland), as shares of the land tiles, so every map has the mix
 ##      set in setup.json. Lakes touching salt water join the coast instead.
 ##   4. Rivers: every lake gets a river flowing downhill to the sea, then
-##      river_sources extra rivers start in hills or mountains and run to the
+##      river_sources extra rivers (scaled by map size) start in hills or mountains and run to the
 ##      nearest water. Each river ends in salt water or an earlier river, so the
 ##      water network is connected.
 ##   5. Savage lairs.
@@ -128,7 +128,10 @@ static func generate(data, map_seed: int, overrides: Dictionary = {}) -> HexMap:
 	# 4. Rivers.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = map_seed
-	_carve_rivers(coords, assigned, elev_rank, int(gen.get("river_sources", 4)), rng)
+	# river_sources is set for a map of river_reference_tiles tiles; bigger maps get more.
+	var ref_tiles := maxf(1.0, float(gen.get("river_reference_tiles", n)))
+	var sources := roundi(float(gen.get("river_sources", 4)) * float(n) / ref_tiles)
+	_carve_rivers(coords, assigned, elev_rank, sources, rng)
 
 	for c in coords:
 		map.add_tile(Tile.new(c, str(assigned[c])))

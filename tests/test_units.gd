@@ -21,6 +21,7 @@ func _state() -> GameState:
 	var city := state.found_city(f.id, Vector2i.ZERO, "Ashford")
 	city.population = 6.0
 	city.food = 40.0
+	state.sync_citizens(city)
 	f.treasury = {"wood": 100.0, "stone": 100.0, "gold": 100.0}
 	return state
 
@@ -51,9 +52,9 @@ func test_training_settlers_costs_food_gold_and_people() -> void:
 func test_training_takes_rounds() -> void:
 	var state := _state()
 	var city := state.cities[0]
-	var rounds := int(_settler_type(state)["train_rounds"])
-	check(rounds >= 2, "settlers take more than one round")
 	state.start_training(city, "settler")
+	var rounds := state.training_rounds_left(city)
+	check(rounds >= 2, "settlers take more than one round")
 	for i in rounds - 1:
 		state.end_round()
 		check_eq(state.units.size(), 0, "not ready after %d round(s)" % (i + 1))
@@ -72,7 +73,7 @@ func test_one_unit_at_a_time() -> void:
 	check(state.start_training(city, "settler"), "first")
 	check(state.can_train(city, "engineer").begins_with("Already training"), "second refused while busy")
 	check(not state.start_training(city, "engineer"), "nothing started")
-	for _i in state.train_rounds("settler"):
+	for _i in state.train_rounds("settler", city):
 		state.end_round()
 	check_eq(state.can_train(city, "engineer"), "")
 
@@ -82,7 +83,7 @@ func test_trained_unit_appears_next_to_a_busy_city() -> void:
 	var city := state.cities[0]
 	state.spawn_unit(0, "settler", city.coord)
 	check(state.start_training(city, "engineer"), "training with a unit in the city")
-	for _i in state.train_rounds("engineer"):
+	for _i in state.train_rounds("engineer", city):
 		state.end_round()
 	var fresh := state.units[1]
 	check_eq(fresh.type_id, "engineer")

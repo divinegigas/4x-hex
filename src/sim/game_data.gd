@@ -20,6 +20,8 @@ var map_types: Dictionary = {}
 var units: Dictionary = {}
 ## City improvements (improvements.json "improvements").
 var improvements: Dictionary = {}
+## The whole improvements.json (its "clearing" block too).
+var improvement_doc: Dictionary = {}
 ## Empty when all data loaded and validated.
 var errors: PackedStringArray = []
 
@@ -41,7 +43,7 @@ func _init(data_dir: String = "res://data") -> void:
 	map_types = _load_json(data_dir.path_join("map_types.json"))
 	var unit_doc := _load_json(data_dir.path_join("units.json"))
 	units = unit_doc.get("units", {})
-	var improvement_doc := _load_json(data_dir.path_join("improvements.json"))
+	improvement_doc = _load_json(data_dir.path_join("improvements.json"))
 	improvements = improvement_doc.get("improvements", {})
 	_validate()
 
@@ -151,6 +153,12 @@ func generation_params(type_id: String) -> Dictionary:
 	return params
 
 
+## Border line colour for a race (races.json border_color, else its color).
+func race_border_color(id: String) -> String:
+	var r: Dictionary = race(id)
+	return str(r.get("border_color", r.get("color", "#ffffff")))
+
+
 func race(id: String) -> Dictionary:
 	return races.get(id, {})
 
@@ -212,7 +220,7 @@ func _validate() -> void:
 		for s in season_order:
 			if not Color.html_is_valid(str(colors.get(s, ""))):
 				errors.append("terrain.json: '%s' has no valid %s colour" % [id, s])
-	for key in ["food_per_pop", "manpower_per_pop", "starvation_shrink_rate", "growth_rate", "min_population", "city_claim_radius", "city_work_radius"]:
+	for key in ["food_per_pop", "manpower_per_pop", "starvation_shrink_rate", "growth_rate", "min_population", "city_claim_radius", "production", "citizens"]:
 		if not economy.has(key):
 			errors.append("economy.json: missing '%s'" % key)
 	var borders: Dictionary = economy.get("borders", {})
@@ -223,6 +231,15 @@ func _validate() -> void:
 		errors.append("economy.json: borders.population_per_ring must be above 0")
 	if int(borders.get("max_radius", 0)) < int(economy.get("city_claim_radius", 0)):
 		errors.append("economy.json: borders.max_radius is below city_claim_radius")
+	var prod: Dictionary = economy.get("production", {})
+	for key in ["base", "per_population", "min"]:
+		if not prod.has(key):
+			errors.append("economy.json: production is missing '%s'" % key)
+	var focus: Dictionary = economy.get("citizens", {}).get("focus", {})
+	if focus.is_empty():
+		errors.append("economy.json: citizens.focus has no focus settings")
+	if not focus.has(str(economy.get("citizens", {}).get("default_focus", ""))):
+		errors.append("economy.json: citizens.default_focus is not one of citizens.focus")
 	var site_terrains: Array = economy.get("city_site_terrains", [])
 	for id in site_terrains:
 		if not terrains.has(str(id)):
@@ -269,16 +286,18 @@ func _validate() -> void:
 				errors.append("races.json: '%s' starts with unknown unit '%s'" % [id, u])
 	for id in units:
 		var u: Dictionary = units[id]
-		for key in ["name", "moves", "train_cost"]:
+		for key in ["name", "moves", "train_cost", "train_work"]:
 			if not u.has(key):
 				errors.append("units.json: '%s' is missing '%s'" % [id, key])
 	if improvements.is_empty():
 		errors.append("improvements.json: no improvements defined")
 	for id in improvements:
 		var imp: Dictionary = improvements[id]
-		for key in ["name", "terrains", "cost"]:
+		for key in ["name", "terrains", "cost", "build_work"]:
 			if not imp.has(key):
 				errors.append("improvements.json: '%s' is missing '%s'" % [id, key])
+		if not ["farm", "mine", "lumber", "district"].has(str(imp.get("kind", ""))):
+			errors.append("improvements.json: '%s' kind must be farm, mine, lumber or district" % id)
 		for t in imp.get("terrains", []):
 			if not terrains.has(str(t)):
 				errors.append("improvements.json: '%s' allows unknown terrain '%s'" % [id, t])
@@ -287,6 +306,13 @@ func _validate() -> void:
 			for k in b:
 				if not YIELD_KEYS.has(str(k)):
 					errors.append("improvements.json: '%s' %s has unknown resource '%s'" % [id, block, k])
+	var clearing: Dictionary = improvement_doc.get("clearing", {})
+	for t in clearing:
+		if not terrains.has(str(t)):
+			errors.append("improvements.json: clearing for unknown terrain '%s'" % t)
+		var becomes := str(clearing[t].get("becomes", ""))
+		if not terrains.has(becomes):
+			errors.append("improvements.json: clearing %s becomes unknown terrain '%s'" % [t, becomes])
 	var spawn_terrains: Array = setup.get("savage_spawn_terrains", [])
 	for id in spawn_terrains:
 		if not terrains.has(str(id)):

@@ -1,7 +1,7 @@
 ## PC-first HUD, built in code: a top bar (season, round, treasury, controls),
 ## a bottom-left tile-info panel, a bottom-right panel of numbered actions for the
 ## selected unit, a tabbed city screen on the right for the selected city
-## (Production, Population, Agriculture, Economics), and a short message line. Buttons take no keyboard
+## (Production, Citizens, Population, Agriculture, Economics), and a short message line. Buttons take no keyboard
 ## focus, so keys reach the game (main.gd). Emits signals; owns no game logic.
 ## Sizes are for the 1280x720 base resolution, which scales up with the window.
 extends CanvasLayer
@@ -20,9 +20,9 @@ const FONT_SIZE := 15
 const SMALL_FONT := 13
 const BUTTON_SIZE := Vector2(0, 30)
 const ACTION_WIDTH := 360.0
-const CITY_WIDTH := 410.0
+const CITY_WIDTH := 450.0
 ## City screen tabs, in order: id -> title.
-const CITY_TABS := [["production", "Production"], ["population", "Population"], ["agriculture", "Agriculture"], ["economics", "Economics"]]
+const CITY_TABS := [["production", "Production"], ["citizens", "Citizens"], ["population", "Population"], ["agriculture", "Agriculture"], ["economics", "Economics"]]
 
 var _top_bar: PanelContainer
 var _season_label: Label
@@ -335,6 +335,11 @@ func city_action_id(n: int) -> String:
 	return str(ids[n]) if n >= 0 and n < ids.size() else ""
 
 
+## Id of the open city tab ("production", "citizens", ...).
+func current_city_tab() -> String:
+	return str(CITY_TABS[_city_tabs.current_tab][0])
+
+
 ## Move to the next (step 1) or previous (step -1) city tab.
 func cycle_city_tab(step: int) -> void:
 	var n := _city_tabs.get_tab_count()
@@ -438,15 +443,15 @@ func _make_theme() -> Theme:
 	tab_sel.border_color = Color("#e8c15a")
 	tab_sel.border_width_bottom = 2
 	tab_sel.set_content_margin_all(6)
-	tab_sel.content_margin_left = 10
-	tab_sel.content_margin_right = 10
+	tab_sel.content_margin_left = 8
+	tab_sel.content_margin_right = 8
 	theme.set_stylebox("tab_selected", "TabContainer", tab_sel)
 	for state_name in ["tab_unselected", "tab_hovered"]:
 		var ts := StyleBoxFlat.new()
 		ts.bg_color = Color("#2a2530") if state_name == "tab_unselected" else Color("#352e3c")
 		ts.set_content_margin_all(6)
-		ts.content_margin_left = 10
-		ts.content_margin_right = 10
+		ts.content_margin_left = 8
+		ts.content_margin_right = 8
 		theme.set_stylebox(state_name, "TabContainer", ts)
 	var tab_panel := StyleBoxFlat.new()
 	tab_panel.bg_color = Color(0.1, 0.09, 0.11, 0.6)

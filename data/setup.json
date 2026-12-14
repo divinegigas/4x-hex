@@ -1,11 +1,11 @@
 {
-  "_notes": "Game setup defaults (design doc section 3). seed 0 means pick a random seed. player_race is the race of the human player's faction (see races.json). map_type picks a preset from map_types.json, which holds all terrain generation settings.",
+  "_notes": "Game setup defaults (design doc section 3). seed 0 means pick a random seed. player_race is the race of the human player's faction (see races.json). map_type picks a preset from map_types.json, which holds all terrain generation settings. map_width x map_height: 90 x 62 = 5580 tiles, about 5x the first 40 x 28 map (Arlo, Dec 11: map roughly 5x bigger). savage_spawn_tiles scaled up with it (placeholder).",
   "seed": 0,
   "player_race": "humans",
   "map_type": "continents",
-  "map_width": 40,
-  "map_height": 28,
-  "savage_spawn_tiles": 8,
+  "map_width": 90,
+  "map_height": 62,
+  "savage_spawn_tiles": 40,
   "savage_spawn_min_distance": 5,
   "savage_spawn_terrains": [
     "swamp",

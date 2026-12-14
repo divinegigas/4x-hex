@@ -26,6 +26,7 @@ static func start(data, map) -> GameState:
 	city.population = float(race.get("starting_population", 5.0))
 	city.food = float(start_res.get("food", 0.0))
 	city.manpower = float(start_res.get("manpower", 0.0))
+	state.sync_citizens(city)
 	place_starting_units(state, faction.id, city.coord, race.get("starting_units", {}))
 	return state
 

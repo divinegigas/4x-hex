@@ -17,6 +17,10 @@ var tops := {}
 var walls := {}
 ## coord -> Vector2, centre of the raised top face.
 var centers := {}
+## Spatial grid for picking: cell -> ascending indices into `order` of the tiles
+## whose shapes overlap that cell, so a pick tests a handful of tiles, not all.
+var _grid := {}
+const GRID_CELL := 96.0
 
 
 func _init(hex_layout: HexLayout, unit: float = 10.0, base: float = 6.0) -> void:
@@ -31,6 +35,7 @@ func build(coords: Array, elevation_of: Callable) -> void:
 	tops.clear()
 	walls.clear()
 	centers.clear()
+	_grid.clear()
 	for c in coords:
 		order.append(c)
 	# Rows further up the screen first; within a row, left to right.
@@ -51,12 +56,56 @@ func build(coords: Array, elevation_of: Callable) -> void:
 		# extrude straight down and have no visible area.
 		walls[c] = [_quad(top[2], top[3], drop), _quad(top[1], top[2], drop)]
 		centers[c] = layout.to_pixel(c) + up
+	for i in order.size():
+		_index(i)
+
+
+## Rebuild one tile's shapes after its elevation changed (e.g. a forest cleared).
+func rebuild_tile(c: Vector2i, elevation: float) -> void:
+	var i := order.find(c)
+	if i < 0:
+		return
+	var lift: float = elevation * height_unit
+	var up := Vector2(0, -lift)
+	var top := layout.corners(c)
+	for k in top.size():
+		top[k] += up
+	tops[c] = top
+	walls[c] = [_quad(top[2], top[3], Vector2(0, lift + base_thickness)), _quad(top[1], top[2], Vector2(0, lift + base_thickness))]
+	centers[c] = layout.to_pixel(c) + up
+	_index(i)
+
+
+func _tile_rect(c: Vector2i) -> Rect2:
+	var top: PackedVector2Array = tops[c]
+	var rect := Rect2(top[0], Vector2.ZERO)
+	for p in top:
+		rect = rect.expand(p)
+	for w in walls[c]:
+		for p in w:
+			rect = rect.expand(p)
+	return rect
+
+
+func _index(i: int) -> void:
+	var rect := _tile_rect(order[i])
+	for gx in range(floori(rect.position.x / GRID_CELL), floori(rect.end.x / GRID_CELL) + 1):
+		for gy in range(floori(rect.position.y / GRID_CELL), floori(rect.end.y / GRID_CELL) + 1):
+			var key := Vector2i(gx, gy)
+			if not _grid.has(key):
+				_grid[key] = PackedInt32Array()
+			var cell: PackedInt32Array = _grid[key]
+			if not cell.has(i):
+				cell.append(i)
+				cell.sort()
+				_grid[key] = cell
 
 
 ## The front-most tile whose top face or walls contain `p`, or null.
 func pick(p: Vector2) -> Variant:
-	for i in range(order.size() - 1, -1, -1):
-		var c: Vector2i = order[i]
+	var cell: PackedInt32Array = _grid.get(Vector2i(floori(p.x / GRID_CELL), floori(p.y / GRID_CELL)), PackedInt32Array())
+	for k in range(cell.size() - 1, -1, -1):
+		var c: Vector2i = order[cell[k]]
 		if Geometry2D.is_point_in_polygon(p, tops[c]):
 			return c
 		var w: Array = walls[c]

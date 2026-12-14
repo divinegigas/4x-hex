@@ -21,6 +21,7 @@ func _state() -> GameState:
 	var city := state.found_city(f.id, Vector2i.ZERO, "Ashford")
 	city.population = 5.0
 	city.food = 30.0
+	state.sync_citizens(city)
 	f.treasury = {"wood": 200.0, "stone": 200.0, "gold": 200.0}
 	return state
 
@@ -30,7 +31,7 @@ func test_improvement_data_loads() -> void:
 	check(data.errors.is_empty(), ", ".join(data.errors))
 	for id in ["farm", "mine", "entertainment"]:
 		check(data.improvements.has(id), "%s defined" % id)
-		check(int(data.improvement(id).get("build_rounds", 0)) >= 2, "%s takes rounds" % id)
+		check(float(data.improvement(id).get("build_work", 0)) >= 8.0, "%s takes work" % id)
 
 
 func test_no_improvement_on_water() -> void:
@@ -54,7 +55,9 @@ func _build(state: GameState, imp_id: String, at: Vector2i) -> bool:
 	if not state.start_building(eng, imp_id):
 		state.remove_unit(eng)
 		return false
-	for _i in state.build_rounds(imp_id):
+	for _i in 30:
+		if eng.job == "":
+			break
 		state.end_round()
 	state.remove_unit(eng)
 	return state.map.get_tile(at).improvement == imp_id
@@ -72,7 +75,9 @@ func test_engineer_builds_farm_over_rounds() -> void:
 	check_eq(treasury["wood"], 200.0 - float(cost.get("wood", 0)))
 	check_eq(treasury["gold"], 200.0 - float(cost.get("gold", 0)))
 	check_eq(state.reachable(eng).size(), 0)
-	var rounds := state.build_rounds("farm")
+	var rounds := state.job_rounds_left(eng)
+	check_eq(rounds, state.build_rounds("farm", city))
+	check(rounds >= 2, "a farm takes more than a round")
 	for i in rounds - 1:
 		state.end_round()
 		check_eq(state.map.get_tile(at).improvement, "", "unfinished after %d round(s)" % (i + 1))
@@ -138,6 +143,7 @@ func test_farm_food_swings_with_seasons() -> void:
 	var state := _state()
 	var city := state.cities[0]
 	var at := Vector2i(-1, 0)
+	state.work_tile(city, at)
 	var before := Economy.project(state.data, state.map, city, "fall")
 	state.place_improvement(city, "farm", at)
 	var farm_food := float(state.data.improvement("farm")["yields"]["food"])
@@ -155,6 +161,7 @@ func test_mine_adds_stone() -> void:
 	var city := state.cities[0]
 	var at := Vector2i(1, 0)
 	state.map.get_tile(at).terrain = "hills"
+	state.work_tile(city, at)
 	var before := Economy.project(state.data, state.map, city, "summer")
 	state.place_improvement(city, "mine", at)
 	var after := Economy.project(state.data, state.map, city, "summer")

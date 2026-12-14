@@ -8,6 +8,7 @@ const GameSetup = preload("res://src/sim/game_setup.gd")
 const MapView = preload("res://src/view/map_view.gd")
 const CameraController = preload("res://src/view/camera_controller.gd")
 const Hud = preload("res://src/ui/hud.gd")
+const Hex = preload("res://src/sim/hex.gd")
 
 var data: GameData
 var state: GameState
@@ -97,11 +98,36 @@ func _tile_under(screen_pos: Vector2) -> Variant:
 	return map_view.tile_at_world(camera.screen_to_world(screen_pos))
 
 
-## PC left click: select whatever is on the tile.
+## PC left click: select whatever is on the tile. With a city's Citizens tab
+## open, a click on that city's land moves a citizen there (or takes them off).
 func _on_clicked(screen_pos: Vector2) -> void:
 	var c = _tile_under(screen_pos)
-	if c != null:
+	if c != null and not _toggle_citizen_at(c):
 		_select(c)
+
+
+## The player city whose screen is open, or null.
+func _open_city():
+	if not hud.city_screen_open() or not map_view.has_selection:
+		return null
+	var city = state.city_at(map_view.selected)
+	return city if city != null and city.owner_id == 0 else null
+
+
+## On the Citizens tab: put a citizen on tile `c`, or take them off it.
+## Returns false when the click should select the tile as usual.
+func _toggle_citizen_at(c: Vector2i) -> bool:
+	var city = _open_city()
+	if city == null or hud.current_city_tab() != "citizens" or c == city.coord:
+		return false
+	var tile := state.map.get_tile(c)
+	if tile == null or tile.city_id != city.id:
+		return false
+	if city.worked.has(c):
+		_on_city_action("unwork:%d,%d" % [c.x, c.y], city)
+	else:
+		_on_city_action("work:%d,%d" % [c.x, c.y], city)
+	return true
 
 
 ## PC right click: move the selected unit there.
@@ -125,6 +151,8 @@ func _on_right_clicked(screen_pos: Vector2) -> void:
 func _on_tapped(screen_pos: Vector2) -> void:
 	var c = _tile_under(screen_pos)
 	if c == null:
+		return
+	if _toggle_citizen_at(c):
 		return
 	var unit = state.get_unit(selected_unit_id)
 	if unit != null and c != unit.coord and state.reachable(unit).has(c):
@@ -233,6 +261,9 @@ func _on_end_round() -> void:
 				news.append("%s ready in %s" % [data.unit_name(u.type_id), where])
 		elif e["kind"] == "built":
 			news.append("%s finished for %s" % [data.improvement_name(str(e["improvement"])), where])
+		elif e["kind"] == "cleared":
+			var wood := roundi(float(e.get("gain", {}).get("wood", 0.0)))
+			news.append("Forest cleared into %s%s" % [data.terrain_name(str(e["terrain"])).to_lower(), (", +%d wood" % wood) if wood > 0 else ""])
 		elif e["kind"] == "border":
 			news.append("%s's border grew to %d tiles" % [where, int(e["radius"])])
 	if not news.is_empty():
@@ -241,7 +272,7 @@ func _on_end_round() -> void:
 
 func _on_season_changed(_season_id: String) -> void:
 	_refresh_round()
-	map_view.queue_redraw()
+	map_view.refresh()
 	if map_view.has_selection:
 		_show_selection(map_view.selected)
 
@@ -268,8 +299,9 @@ func _show_selection(c: Vector2i) -> void:
 		map_view.set_highlights(reach.keys(), REACH_COLOR)
 		var builds := bool(data.unit_type(unit.type_id).get("builds", false))
 		if unit.job != "":
-			notes.append("%s: building a %s, %d round%s left" % [uname, data.improvement_name(unit.job).to_lower(), unit.job_rounds_left, "" if unit.job_rounds_left == 1 else "s"])
-			actions.append({"id": "stop", "label": "Stop building", "detail": "The work and its cost are lost"})
+			var left := state.job_rounds_left(unit)
+			notes.append("%s: %s, %d round%s left" % [uname, state.job_label(unit), left, "" if left == 1 else "s"])
+			actions.append({"id": "stop", "label": "Stop work", "detail": "The work and its cost are lost"})
 		elif unit.moves_left > 0.0:
 			notes.append("%s: right-click a blue tile to move" % uname)
 		else:
@@ -287,24 +319,35 @@ func _show_selection(c: Vector2i) -> void:
 			map_view.add_highlights(sites, BUILD_COLOR)
 			if not sites.is_empty():
 				notes.append("Green tiles can be built on")
+			var clear := state.clearing_for(unit.coord)
+			if not clear.is_empty():
+				var why := state.can_clear(unit)
+				var gain: Dictionary = clear.get("gain", {})
+				var rounds := int(clear.get("rounds", 1))
+				var detail := _cost_text(clear.get("cost", {}), 0.0, rounds)
+				if not gain.is_empty():
+					detail += " · gives %d wood, becomes %s" % [roundi(float(gain.get("wood", 0.0))), data.terrain_name(str(clear.get("becomes", ""))).to_lower()]
+				actions.append({"id": "clear", "label": str(clear.get("name", "Clear land")), "detail": detail, "enabled": why == "", "why": why})
 			for imp_id in data.improvements:
 				var imp: Dictionary = data.improvement(imp_id)
 				var why := state.can_build(unit, imp_id)
 				actions.append({"id": "build:" + imp_id, "label": "Build %s" % str(imp.get("name", imp_id)).to_lower(),
-					"detail": _cost_text(imp.get("cost", {}), 0.0, state.build_rounds(imp_id)), "enabled": why == "", "why": why})
+					"detail": _cost_text(imp.get("cost", {}), 0.0, state.build_rounds(imp_id, _builder_city(unit, imp_id))), "enabled": why == "", "why": why})
 		if both:
 			notes.append("Click the tile again for %s" % city.city_name)
 	else:
 		selected_unit_id = -1
 
 	if show_city:
-		_actions = _city_actions(city)
+		var pages := _city_pages(city)
+		_actions = _page_actions(pages)
 		hud.hide_actions()
 		var title := city.city_name
 		if both:
 			title += "  ·  click the tile again for the %s" % data.unit_name(unit.type_id).to_lower()
-		hud.show_city_screen(title, _city_pages(city))
+		hud.show_city_screen(title, pages)
 		map_view.set_highlights(_border_tiles(city), CITY_COLOR)
+		map_view.set_citizen_marks(city.worked, _faction_color(city.owner_id))
 		return
 	hud.hide_city_screen()
 	_actions = actions
@@ -312,10 +355,30 @@ func _show_selection(c: Vector2i) -> void:
 
 
 ## Every action the city screen offers (all tabs), so number keys can check them.
-func _city_actions(city) -> Array:
-	var all: Array = _train_actions(city)
-	all.append(_buy_border_action(city))
+func _page_actions(pages: Dictionary) -> Array:
+	var all: Array = []
+	for id in pages:
+		for block in pages[id]:
+			if block.has("actions"):
+				all.append_array(block["actions"])
 	return all
+
+
+## The city an engineer's improvement would serve here, or their nearest city,
+## so the build time can be shown before they start.
+func _builder_city(unit, imp_id: String):
+	var city = state.improvement_city(unit.owner_id, imp_id, unit.coord)
+	if city != null:
+		return city
+	for c in state.cities:
+		if c.owner_id == unit.owner_id and (city == null or Hex.distance(c.coord, unit.coord) < Hex.distance(city.coord, unit.coord)):
+			city = c
+	return city
+
+
+func _faction_color(faction_id: int) -> Color:
+	var f = state.get_faction(faction_id)
+	return Color.html(f.color_html) if f != null else Color.WHITE
 
 
 func _find_action(id: String) -> Dictionary:
@@ -331,7 +394,7 @@ func _train_actions(city) -> Array:
 		var t: Dictionary = data.unit_type(type_id)
 		var why := state.can_train(city, type_id)
 		actions.append({"id": "train:" + type_id, "label": "Train %s" % data.unit_name(type_id),
-			"detail": _cost_text(t.get("train_cost", {}), float(t.get("train_population", 0.0)), state.train_rounds(type_id)),
+			"detail": _cost_text(t.get("train_cost", {}), float(t.get("train_population", 0.0)), state.train_rounds(type_id, city)),
 			"enabled": why == "", "why": why})
 	return actions
 
@@ -353,21 +416,30 @@ func _border_tiles(city) -> Array:
 	return out
 
 
-## The four city tabs: Production, Population, Agriculture, Economics.
+## The city tabs: Production, Citizens, Population, Agriculture, Economics.
 func _city_pages(city) -> Dictionary:
 	var r := state.project_city(city)
 	var prod: Dictionary = r["production"]
 	var plural := func(n: int) -> String: return "" if n == 1 else "s"
 
-	# Production: what is being made now, what can be made, and the work pace.
-	var production: Array = [{"heading": "In production"}]
+	# Production: the production stat, what is being made now, what can be made, and the work pace.
+	var rate: Dictionary = r["production_breakdown"]
+	var production: Array = [{"heading": "Production %.1f a round" % float(rate["rate"])}]
+	var parts: PackedStringArray = ["%.1f base" % float(rate["base"]), "%.1f from %.1f people" % [float(rate["from_population"]), city.population]]
+	if float(rate["from_districts"]) > 0.0:
+		parts.append("%.1f from districts" % float(rate["from_districts"]))
+	production.append({"text": "(%s) × %.2f pace and morale.\nTraining units, and engineers building for this city, each get the full rate every round." % [" + ".join(parts), float(rate["multiplier"])]})
+	production.append({"heading": "In production"})
 	var now: PackedStringArray = []
 	if city.training != "":
-		now.append("Training %s: %d round%s left" % [data.unit_name(city.training), city.training_rounds_left, plural.call(city.training_rounds_left)])
+		var tl := state.training_rounds_left(city)
+		now.append("Training %s: %d of %d work done, about %d round%s left" % [data.unit_name(city.training), floori(city.training_progress),
+			roundi(state.train_work(city.training)), tl, plural.call(tl)])
 	for u in state.units:
 		if u.job != "" and u.job_city_id == city.id:
-			now.append("%s at (%d, %d): %d round%s left, by %s" % [data.improvement_name(u.job), u.coord.x, u.coord.y,
-				u.job_rounds_left, plural.call(u.job_rounds_left), data.unit_name(u.type_id)])
+			var jl := state.job_rounds_left(u)
+			now.append("%s at (%d, %d): about %d round%s left, by %s" % [data.improvement_name(u.job), u.coord.x, u.coord.y,
+				jl, plural.call(jl), data.unit_name(u.type_id)])
 	if now.is_empty():
 		now.append("Nothing is being made right now.")
 	production.append({"text": "\n".join(now)})
@@ -375,13 +447,52 @@ func _city_pages(city) -> Dictionary:
 	production.append({"actions": _train_actions(city)})
 	var imps: PackedStringArray = []
 	for imp_id in data.improvements:
-		imps.append("%s (%d rounds)" % [data.improvement_name(imp_id).to_lower(), state.build_rounds(imp_id)])
+		imps.append("%s (%d rounds)" % [data.improvement_name(imp_id).to_lower(), state.build_rounds(imp_id, city)])
 	production.append({"text": "Engineers build " + ", ".join(imps) + ". Select an Engineers unit on a green tile next to the city."})
 	production.append({"heading": "Work pace"})
 	production.append({"choice": "pace", "title": "Pace", "options": [["low", "Low"], ["normal", "Normal"], ["high", "High"]], "selected": city.pace})
 	var pace: Dictionary = data.pace(city.pace)
 	production.append({"text": "Output ×%.2f · stamina %+d a round" % [float(pace.get("output", 1.0)), roundi(float(pace.get("stamina", 0.0)))]})
 	production.append({"text": "All output ×%.2f now (pace ×%.2f · morale ×%.2f)" % [r["output_multiplier"], r["pace_multiplier"], r["morale_multiplier"]]})
+
+	# Citizens: who works which tile, and the focus new citizens follow.
+	var citizens: Array = [{"heading": "Citizens"}]
+	var slots := state.citizen_slots(city)
+	var idle := state.free_citizens(city)
+	var cl: PackedStringArray = []
+	cl.append("%d citizen%s for %d whole people. The city centre is worked for free." % [slots, plural.call(slots), slots])
+	if idle > 0:
+		cl.append("%d idle: they go to the best free tile at the end of the round." % idle)
+	cl.append("Click your city's land on the map to move a citizen there, or click a worked tile to take them off.")
+	citizens.append({"text": "\n".join(cl)})
+	var fopts: Array = []
+	for f in state.focus_ids():
+		fopts.append([f, state.focus_name(f).replace("Wood and stone", "Materials")])
+	citizens.append({"choice": "focus", "title": "Focus", "options": fopts, "selected": city.focus})
+	citizens.append({"text": "Picking a focus moves everybody to the best tiles for it. New citizens follow it too."})
+	citizens.append({"actions": [{"id": "reassign", "label": "Put everybody on the best tiles", "detail": "For the %s focus" % state.focus_name(city.focus).to_lower()}]})
+	citizens.append({"heading": "Worked tiles (%d of %d)" % [city.worked.size(), slots]})
+	var worked_actions: Array = []
+	for c in city.worked:
+		worked_actions.append({"id": "unwork:%d,%d" % [c.x, c.y], "label": "Take off %s" % _tile_short(c), "detail": _yield_text(c)})
+	if worked_actions.is_empty():
+		citizens.append({"text": "No tiles are worked."})
+	else:
+		citizens.append({"actions": worked_actions})
+	citizens.append({"heading": "Best free tiles"})
+	var free_actions: Array = []
+	for c in state.workable_tiles(city):
+		if city.worked.has(c):
+			continue
+		var why := state.can_work_tile(city, c)
+		free_actions.append({"id": "work:%d,%d" % [c.x, c.y], "label": "Work %s" % _tile_short(c),
+			"detail": _yield_text(c) + ("" if idle > 0 else " · moves a citizen off the weakest tile"), "enabled": why == "", "why": why})
+		if free_actions.size() >= 6:
+			break
+	if free_actions.is_empty():
+		citizens.append({"text": "Every tile the city can work is worked."})
+	else:
+		citizens.append({"actions": free_actions})
 
 	# Population: people, stamina, morale, manpower and the border.
 	var population: Array = [{"heading": "People"}]
@@ -440,7 +551,7 @@ func _city_pages(city) -> Dictionary:
 	agriculture.append({"text": "Each person eats ×%.1f · stamina %+d, morale %+d a round" % [
 		float(rat.get("food_use", 1.0)), roundi(float(rat.get("stamina", 0.0))), roundi(float(rat.get("morale", 0.0)))]})
 
-	# Economics: a placeholder until trade and taxes exist.
+	# Economics: the city's income and its districts.
 	var economics: Array = [{"heading": "This city each round"}]
 	var elines: PackedStringArray = []
 	elines.append("Gold %+.1f · Wood %+.1f · Stone %+.1f" % [prod["gold"], prod["wood"], prod["stone"]])
@@ -448,9 +559,48 @@ func _city_pages(city) -> Dictionary:
 	if float(upkeep.get("gold", 0.0)) > 0.0 or float(upkeep.get("food", 0.0)) > 0.0:
 		elines.append("After upkeep of %.1f food and %.1f gold" % [upkeep.get("food", 0.0), upkeep.get("gold", 0.0)])
 	economics.append({"text": "\n".join(elines)})
-	economics.append({"text": "Taxes, trade and markets will live here later."})
+	economics.append({"heading": "Districts"})
+	var dlines: PackedStringArray = []
+	for c in state.map.tiles:
+		var t = state.map.get_tile(c)
+		if t.city_id != city.id or str(data.improvement(t.improvement).get("kind", "")) != "district":
+			continue
+		var imp: Dictionary = data.improvement(t.improvement)
+		var gives: PackedStringArray = []
+		var y: Dictionary = imp.get("yields", {})
+		for k in y:
+			gives.append("%+d %s" % [roundi(float(y[k])), k])
+		if float(imp.get("production", 0.0)) > 0.0:
+			gives.append("%+d production" % roundi(float(imp["production"])))
+		if float(imp.get("morale", 0.0)) != 0.0:
+			gives.append("%+d morale" % roundi(float(imp["morale"])))
+		dlines.append("%s at (%d, %d): %s" % [str(imp.get("name", t.improvement)), c.x, c.y, ", ".join(gives)])
+	if dlines.is_empty():
+		dlines.append("No districts yet. Engineers build markets (gold) and manufacturing (production) on land next to the city.")
+	else:
+		dlines.append("Districts need no citizens to work them.")
+	economics.append({"text": "\n".join(dlines)})
 
-	return {"production": production, "population": population, "agriculture": agriculture, "economics": economics}
+	return {"production": production, "citizens": citizens, "population": population, "agriculture": agriculture, "economics": economics}
+
+
+## "Grassland (3, -2)" for the citizens list.
+func _tile_short(c: Vector2i) -> String:
+	var t := state.map.get_tile(c)
+	var name := data.terrain_name(t.terrain)
+	if t.improvement != "":
+		name = data.improvement_name(t.improvement)
+	return "%s (%d, %d)" % [name, c.x, c.y]
+
+
+## What a citizen makes on tile `c` this season: "3 food · 1 wood".
+func _yield_text(c: Vector2i) -> String:
+	var s := state.map.get_tile(c).stats(data, state.season())
+	var parts: PackedStringArray = []
+	for k in ["food", "wood", "stone", "gold"]:
+		if float(s[k]) > 0.0:
+			parts.append("%s %s" % [str(snappedf(float(s[k]), 0.1)), k])
+	return " · ".join(parts) if not parts.is_empty() else "nothing this season"
 
 
 func _cost_text(cost: Dictionary, people: float, rounds: int) -> String:
@@ -464,10 +614,39 @@ func _cost_text(cost: Dictionary, people: float, rounds: int) -> String:
 	return " · ".join(parts)
 
 
+## A city-screen action for `city` (also used by map clicks on the Citizens tab).
+func _on_city_action(action_id: String, city) -> void:
+	if action_id.begins_with("work:") or action_id.begins_with("unwork:"):
+		var xy := action_id.get_slice(":", 1).split(",")
+		var t := Vector2i(int(xy[0]), int(xy[1]))
+		if action_id.begins_with("unwork:"):
+			if state.stop_working(city, t):
+				hud.show_message("Citizen taken off %s. They are idle until you place them or the round ends" % _tile_short(t))
+		else:
+			var why := state.can_work_tile(city, t)
+			var left = state.work_tile(city, t)
+			if left == null:
+				hud.show_message(why)
+			elif left != t:
+				hud.show_message("Moved a citizen from %s to %s" % [_tile_short(left), _tile_short(t)])
+	elif action_id.begins_with("focus:"):
+		if state.set_city_focus(city, action_id.trim_prefix("focus:"), true):
+			hud.show_message("%s now favours %s" % [city.city_name, state.focus_name(city.focus).to_lower()])
+	elif action_id == "reassign":
+		state.reassign_citizens(city)
+	_refresh_round()
+	map_view.refresh()
+	_show_selection(city.coord)
+
+
 func _on_action(action_id: String) -> void:
 	if not map_view.has_selection:
 		return
 	var c: Vector2i = map_view.selected
+	for prefix in ["work:", "unwork:", "focus:", "reassign"]:
+		if action_id.begins_with(prefix) and state.city_at(c) != null:
+			_on_city_action(action_id, state.city_at(c))
+			return
 	var unit = state.get_unit(selected_unit_id)
 	if action_id == "found":
 		if unit == null:
@@ -483,7 +662,7 @@ func _on_action(action_id: String) -> void:
 		var city = state.city_at(c)
 		var type_id := action_id.trim_prefix("train:")
 		if city != null and state.start_training(city, type_id):
-			hud.show_message("%s will be ready in %s in %d rounds" % [data.unit_name(type_id), city.city_name, state.train_rounds(type_id)])
+			hud.show_message("%s will be ready in %s in about %d rounds" % [data.unit_name(type_id), city.city_name, state.training_rounds_left(city)])
 	elif action_id.begins_with("pace:"):
 		var city = state.city_at(c)
 		if city != null:
@@ -499,9 +678,12 @@ func _on_action(action_id: String) -> void:
 	elif action_id.begins_with("build:"):
 		var imp_id := action_id.trim_prefix("build:")
 		if unit != null and state.start_building(unit, imp_id):
-			hud.show_message("%s started: ready in %d rounds" % [data.improvement_name(imp_id), state.build_rounds(imp_id)])
+			hud.show_message("%s started: ready in about %d rounds" % [data.improvement_name(imp_id), state.job_rounds_left(unit)])
+	elif action_id == "clear":
+		if unit != null and state.start_clearing(unit):
+			hud.show_message("Clearing started: done in %d rounds" % state.job_rounds_left(unit))
 	_refresh_round()
-	map_view.queue_redraw()
+	map_view.refresh()
 	_show_selection(c)
 
 
@@ -509,7 +691,7 @@ func _on_ravage() -> void:
 	if not map_view.has_selection:
 		return
 	state.map.get_tile(map_view.selected).ravaged_seasons = 2
-	map_view.queue_redraw()
+	map_view.refresh()
 	_show_selection(map_view.selected)
 
 
@@ -543,10 +725,18 @@ func _describe_tile(c: Vector2i) -> String:
 		lines.append("%s land%s" % [owner_name, (" (%s)" % home.city_name) if home != null else ""])
 	if tile.improvement != "":
 		lines.append(data.improvement_name(tile.improvement))
+	var home = state.get_city(tile.city_id)
+	if home != null and home.coord != c:
+		if str(data.improvement(tile.improvement).get("kind", "")) == "district":
+			lines.append("District: needs no citizen")
+		elif home.worked.has(c):
+			lines.append("Worked by a citizen of %s" % home.city_name)
+		else:
+			lines.append("Not worked")
 	var unit = state.unit_at(c)
 	if unit != null:
 		if unit.job != "":
-			lines.append("%s  ·  building a %s (%d left)" % [data.unit_name(unit.type_id), data.improvement_name(unit.job).to_lower(), unit.job_rounds_left])
+			lines.append("%s  ·  %s (%d left)" % [data.unit_name(unit.type_id), state.job_label(unit), state.job_rounds_left(unit)])
 		else:
 			lines.append("%s  ·  moves %.1f / %.0f" % [data.unit_name(unit.type_id), unit.moves_left, state.unit_max_moves(unit)])
 	if tile.savage_spawn:
