@@ -1,14 +1,16 @@
 # Dark Fantasy Hex 4X — Game Design Outline
 
 > Snapshot of the living design doc (Claude Docs). The live doc is the source of truth; refresh this copy when it changes.
+>
+> 2026-12-11: this copy adds Arlo's decisions from Dec 10 and 11: seasons last three monthly rounds, with a small chance of an early or late winter; cities are founded by Settlers; Engineers build farms, mines and districts; building and training take rounds; no farms on water; PC first, Android port after. The live doc does not have these changes yet.
 
 2026-11-21 · Arlo
 
 ## 1. Overview
 
-A turn-based, dark fantasy 4X strategy game for Android, played on a hex map where every round is a season. The depth lives in management: food, logistics, stamina and morale decide wars more than unit variety does.
+A turn-based, dark fantasy 4X strategy game for PC, with an Android port to follow, played on a hex map where every round is a month and seasons last three months. The depth lives in management: food, logistics, stamina and morale decide wars more than unit variety does.
 
-**Platform and engine:** Android, built in Godot (develops natively on Fedora, exports to Android).
+**Platform and engine:** PC first (Linux, developed natively on Fedora), then an Android port, built in Godot. Decided Dec 10: get the PC experience right, then port.
 
 **Design pillars**
 
@@ -22,13 +24,15 @@ A turn-based, dark fantasy 4X strategy game for Android, played on a hex map whe
 
 ## 2. Turns, rounds and seasons
 
-Every faction takes one turn per round, and each round is one season: spring, summer, fall, winter.
+Every faction takes one turn per round. Each round is one month, and each season (spring, summer, fall, winter) lasts three months, so a year is 12 rounds. (Arlo, Dec 11: replaces one round per season.)
+
+**Uneven winters:** each year there is a small chance (placeholder 2%) that winter starts a month early, taking the last month of fall, and a separate small chance (placeholder 2%) that it stays a month longer, taking the first month of spring. Both can happen in the same year, for a five-month winter. Players hear about it only when it happens.
 
 **Turn order:** set each round by the faction leader's Leader stat, highest first.
 
 **Round flow**
 
-1. Season flips: every tile swaps to its seasonal art and stats.
+1. When the month starts a new season, the season flips: every tile swaps to its seasonal art and stats.
 2. Each faction takes its turn in Leader-stat order (players, city states, mercenaries, savages).
 3. End of round: food production and consumption resolve, stamina and morale update, supply connectivity is checked, starvation applies.
 
@@ -41,6 +45,8 @@ Every faction takes one turn per round, and each round is one season: spring, su
 | Morale drift | Gain | — | — | Loss |
 | XP gain | Normal | Normal | Normal | ×2 |
 | Commander pool | Grows | — | — | — |
+
+Per-round effects such as morale drift now apply every month, so their placeholder sizes need retuning.
 
 **Season-only content:** some resources or events can only be found in a specific season.
 
@@ -60,7 +66,7 @@ The world is a hex tile map. Each tile has four seasonal states, each with its o
 
 ## 4. Factions in play
 
-Four categories of faction share the map. Only players found new cities; the other three exist to trade with, hire, fight or fear.
+Four categories of faction share the map. Only players found new cities (with Settlers, section 6); the other three exist to trade with, hire, fight or fear.
 
 | Category | Who controls it | Role | Behaviour |
 |---|---|---|---|
@@ -142,15 +148,15 @@ Their tier progression doubles as a reveal: other players see corpse-horrors fir
 
 ## 6. Cities and districts
 
+**Settlers found cities.** Every new city is founded by Settlers, a civilian unit. A city trains Settlers for food and gold over a few rounds, and the people who leave with them come out of its population when training starts. Settlers travel to an unclaimed site (grassland or plains, not a lair, at least a few tiles from any other city) and settle there; the new city starts with the settlers' people and a little food. Each player starts with a capital, one Settlers unit and one Engineers unit.
+
 A city starts on one tile and grows outward: every district, farm, mine and military camp must sit on a tile adjoining the city or its existing development.
 
-**Per turn, each city can do all of these at once:**
+**Engineers build, and building takes rounds.** Farms, mines and districts are built by Engineers standing on the tile, not by the city. The cost is paid when work starts, the improvement is finished after a few rounds (placeholders: farm 2, mine 3, district 4), and the Engineers can't move while they work. Stopping loses the work and its cost.
 
-- Train a unit
-- Upgrade a city tile
-- Construct a new district
+**Training takes rounds too.** A city trains one unit at a time (placeholder), and the unit appears at the city, or the nearest free tile, when training is done.
 
-Resources are the limit, not action slots.
+*Earlier idea, replaced Dec 10:* each city could train a unit, upgrade a tile and construct a district in the same turn, with resources as the only limit.
 
 **Tile types (so far)**
 
@@ -158,13 +164,13 @@ Resources are the limit, not action slots.
 |---|---|
 | City centre | Starting tile; upgradable |
 | District | Specialised buildings (e.g. entertainment) |
-| Farm | Food; output swings with the seasons |
+| Farm | Food; output swings with the seasons. Not on water, rivers included |
 | Mine | Stone and other materials |
 | Military camp | Unit production and support |
 
 **Example district: Entertainment.** Increases stamina and morale recovery at the cost of gold and food production.
 
-**Engineers:** civilian engineers build civilian infrastructure. Whether cities can build districts, farms and mines without engineers is still open (see section 16).
+**Engineers:** civilian engineers build civilian infrastructure: farms, mines and districts (decided Dec 10). Cities can't build them on their own.
 
 *Full district list: to be designed.*
 
@@ -296,12 +302,13 @@ Roads shown as auto-connecting road tiles, with carts moving along them. Routes 
 
 ## 10. Units and combat
 
-Six unit types at five tiers each. Battles are auto-resolved: armies are made of units, Total War style, but the player does not control the fight.
+Six unit types at five tiers each, plus Settlers (civilian, no tiers). Battles are auto-resolved: armies are made of units, Total War style, but the player does not control the fight.
 
 ### Roster (Humans)
 
 | Type | Role | Combat |
 |---|---|---|
+| Settlers | Found new cities; carry people out of an existing city | None |
 | Engineer | Builds civilian infrastructure; builds and repairs supply camps and lines | None |
 | Combat engineer | Builds military infrastructure; builds and repairs supply camps and lines | Some |
 | Infantry | Line troops | Beats cavalry |
@@ -422,20 +429,20 @@ Build in playable layers, committing to git after each one works, and keep all t
 
 ### Architecture principles
 
-- **Engine:** Godot, exporting to Android.
+- **Engine:** Godot. PC first, exporting to Android later.
 - **Data-driven:** races, units, tiers, districts, techs, seasonal multipliers and balance numbers live in config files, not code.
 - **Simulation separate from display:** game rules run without the UI, which makes AI-vs-AI testing and balance simulations possible.
 - **Debug mode:** reveal all values, skip turns, spawn units, and run AI-vs-AI games for balance testing.
 - **Project memory for Claude Code:** keep this doc plus a CLAUDE.md with architecture and conventions in the repo.
-- **Mobile UI planned early:** a 4X game has a lot of information to fit on a phone screen.
+- **PC UI first:** mouse and keyboard (left-click selects, right-click moves, keys for the round and actions). Touch controls keep working so the Android port starts from a working base; a 4X game has a lot of information to fit on a phone screen.
 
 ### Build order
 
 1. Hex map, tile data and season flipping
 2. One city: resources, food balance, storage cap
 3. Pace, rations, stamina and morale for cities
-4. City expansion: adjacent districts, farms, mines, camps
-5. Units, engineers and movement
+4. City expansion: Settlers found cities; Engineers build adjoining districts, farms and mines over several rounds
+5. Combat units, combat engineers, military camps and movement
 6. Supply network: radius, camps, roads overlay, connectivity check, starvation
 7. Auto-resolved combat with the battle preview
 8. Commanders, officers and XP
@@ -459,7 +466,12 @@ Tick these off as they are decided.
 
 **Economy and cities**
 
-- [ ] Do cities build districts, farms and mines directly, or do they need civilian engineers?
+- [x] Do cities build districts, farms and mines directly, or do they need civilian engineers? **Engineers build them (Arlo, Dec 10).**
+- [ ] Engineers: training cost, whether they cost population (step 4: no), and how many rounds each improvement takes
+- [ ] Can a city train more than one unit at a time? (Step 4: one at a time.)
+- [ ] Settlers: training cost, how many people they carry, minimum distance between cities
+- [ ] Do Settlers eat food while travelling, and can they starve?
+- [x] Can Settlers also build farms and mines, or only found cities? **Only found cities; Engineers build.**
 - [ ] Population shrink rate when food hits zero (suggested 10% per turn)
 - [ ] Full district list and costs
 - [ ] Starting resources and storage caps
@@ -493,6 +505,7 @@ Tick these off as they are decided.
 - [ ] Can players hire mercenaries directly?
 - [ ] City-state diplomacy and trade rules
 - [ ] Do savage spawns change with the seasons (e.g. werewolves in winter)?
+- [ ] With three months per season: how much should per-month morale drift, food storage and commander pool growth be? Should the player get any warning of a long winter?
 
 **Seasons and victory**
 

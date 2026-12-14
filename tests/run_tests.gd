@@ -11,6 +11,8 @@ const TEST_FILES := [
 	"res://tests/test_iso.gd",
 	"res://tests/test_economy.gd",
 	"res://tests/test_condition.gd",
+	"res://tests/test_units.gd",
+	"res://tests/test_expansion.gd",
 ]
 
 

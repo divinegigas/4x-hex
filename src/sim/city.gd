@@ -21,6 +21,9 @@ var rations: String = "normal"
 var rebels: float = 0.0
 ## True when last round's food ran out (doc section 7: "when food hits zero").
 var starving: bool = false
+## The unit type being trained ("" when idle) and rounds until it appears.
+var training: String = ""
+var training_rounds_left: int = 0
 ## The Economy report from the last resolved round (empty before the first).
 var last_report: Dictionary = {}
 

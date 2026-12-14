@@ -26,7 +26,25 @@ static func start(data, map) -> GameState:
 	city.population = float(race.get("starting_population", 5.0))
 	city.food = float(start_res.get("food", 0.0))
 	city.manpower = float(start_res.get("manpower", 0.0))
+	place_starting_units(state, faction.id, city.coord, race.get("starting_units", {}))
 	return state
+
+
+## Starting units go on the capital, then on the nearest free walkable tiles.
+static func place_starting_units(state: GameState, owner_id: int, capital: Vector2i, counts: Dictionary) -> void:
+	var spots: Array[Vector2i] = []
+	for radius in range(0, 4):
+		for c in Hex.ring(capital, radius):
+			if state.map.has_tile(c) and state.is_walkable(c):
+				spots.append(c)
+	var type_ids: Array = counts.keys()
+	type_ids.sort()
+	for type_id in type_ids:
+		for _i in int(counts[type_id]):
+			for c in spots:
+				if state.unit_at(c) == null:
+					state.spawn_unit(owner_id, str(type_id), c)
+					break
 
 
 ## The site-terrain tile nearest `near` that keeps clear of savage lairs.

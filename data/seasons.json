@@ -1,6 +1,8 @@
 {
-  "_notes": "Global seasonal multipliers (design doc section 2). Numbers marked placeholder in the doc are first guesses to tune. 'farm_output' scales every food yield; 'movement_cost' scales every tile's move cost; 'morale_drift' is a flat per-round change (used from build step 3); 'xp_gain' scales all XP (step 8); 'commander_pool_growth' is commanders added to the pool (step 8).",
+  "_notes": "Global seasonal multipliers (design doc section 2). Numbers marked placeholder in the doc are first guesses to tune. 'farm_output' scales every food yield; 'movement_cost' scales every tile's move cost; 'morale_drift' is a flat per-round change (used from build step 3); 'xp_gain' scales all XP (step 8); 'commander_pool_growth' is commanders added to the pool (step 8). Each round is a month: 'rounds_per_season' months per season, so a year is 12 rounds. 'winter_shift' gives each year a small chance that winter starts a month early (the last month of fall turns to winter) and, rolled separately, that it stays a month longer (the first month of spring stays winter). Per-round values ('morale_drift', 'commander_pool_growth') now apply every month; placeholders to retune.",
   "order": ["spring", "summer", "fall", "winter"],
+  "rounds_per_season": 3,
+  "winter_shift": { "season": "winter", "early_chance": 0.02, "late_chance": 0.02 },
   "seasons": {
     "spring": { "name": "Spring", "farm_output": 0.5, "movement_cost": 1.0, "morale_drift": 5, "xp_gain": 1.0, "commander_pool_growth": 1 },
     "summer": { "name": "Summer", "farm_output": 1.0, "movement_cost": 0.5, "morale_drift": 0, "xp_gain": 1.0, "commander_pool_growth": 0 },
