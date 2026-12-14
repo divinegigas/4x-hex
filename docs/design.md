@@ -346,6 +346,15 @@ Lines can split as much as you like, but every branch draws from the same limite
 
 Roads shown as auto-connecting road tiles, with carts moving along them. Routes are drawn by tapping hex to hex (better on touchscreens than dragging).
 
+### Built in step 6 (Dec 13, placeholder numbers in data/supply.json)
+
+- Cities supply 8 tiles around them, camps 6. A camp is on the network when a road of yours runs to it from a city or another connected camp inside that one's radius; chains go up to 3 camps out.
+- Engineers and combat engineers lay roads: one tile where they stand (2 wood + 1 gold, 1 turn) or a road order to a tile, laid tile by tile. Roads halve the moving cost. Cities and camps count as road.
+- Camps must be built inside your supply zone. A connected camp is topped up to 12 food each turn from its city; a cut-off camp feeds its garrison and armies nearby from that store until it runs dry.
+- Each unit in an army or garrison eats 1 food a turn from the nearest source. Out of supply: -15 morale and -20% health a turn, the dead leave, and an army that starves to nothing breaks up (its general goes home). Fed again: +5 morale and +10% health a turn.
+- On screen: the supply zone (green, amber where only a cut-off store reaches), dashed supply lines along the roads and a red cross on cut-off camps, shown while an army or engineer is selected or with the Supply button (L). Roads are drawn as dirt tracks.
+- Later: pillaging roads and raiding camps (step 7), carts on the roads, stamina, tech-raised radii.
+
 ## 10. Units and combat
 
 Six unit types at five tiers each, plus Settlers (civilian, no tiers). Battles are auto-resolved: armies are made of units, Total War style, but the player does not control the fight.
