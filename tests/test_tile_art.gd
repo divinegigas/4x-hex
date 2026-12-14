@@ -130,8 +130,20 @@ func test_shore_pieces_turn_their_beach_to_the_land() -> void:
 	check_eq(art.coast_sprite(63), "", "open water stays plain")
 	var land_west: int = 63 & ~(1 << 3) & ~(1 << 4)
 	check(art.coast_sprite(land_west) != "", "land on two sides gets a beach")
-	check(art.terrain_sprite("coast", Vector2i.ZERO, false, "", 0, 0, land_west).begins_with("hex_coast_"), "coast tiles use it")
+	check(art.terrain_sprite("coast", Vector2i.ZERO, false, "", 0, 0, land_west).begins_with("shore_"), "coast tiles use it")
+	check(art.is_shore(art.coast_sprite(land_west)), "a shore sprite is known as one")
+	check(not art.is_shore("water"), "plain water is not a shore sprite")
 	check_eq(art.terrain_sprite("coast", Vector2i.ZERO, false, "", 0, 0, 63), art.terrain_sprite("coast", Vector2i.ZERO, false), "open coast keeps plain water")
+
+
+func test_every_coast_shape_has_its_own_shore_tile() -> void:
+	var art := _art()
+	for m in 63:
+		var name := art.coast_sprite(m)
+		check_eq(name, "shore_%02d" % m, "water mask %d gets its exact shore tile" % m)
+		check(art.sprites.has(name + "@winter"), "winter copy of %s" % name)
+	check_eq(art.terrain_sprite("lake", Vector2i.ZERO, false, "", 0, 0, 0), "shore_00", "a pond ringed by land gets a beach all round")
+	check_eq(art.terrain_sprite("coast", Vector2i.ZERO, true, "", 0, 0, 7), "shore_07@winter", "winter shore")
 
 
 func test_resource_icons_are_baked() -> void:
