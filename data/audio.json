@@ -1,0 +1,9 @@
+{
+  "_notes": "Background music (Dec 12, Arlo: 'a really basic BGM, the dead silence is eerie'). music.track is the looping file; it is an original piece made by tools/make_music.py (no samples, no licence strings), so it can ship in a sold game. volume is the default music volume (0-1, linear) until the player changes it in Options; the choice is saved in user://settings.cfg. fade_in is seconds from silence when the game starts. db_floor is the volume in dB that the slider's 0 maps to (below that it is muted).",
+  "music": {
+    "track": "res://assets/audio/dark_ambient_loop.ogg",
+    "volume": 0.45,
+    "fade_in": 4.0,
+    "db_floor": -40.0
+  }
+}

@@ -1,4 +1,4 @@
-## PC-first HUD, built in code: a top bar (season, round, treasury, controls),
+## PC-first HUD, built in code: a top bar (season, turn, treasury, controls, Options),
 ## a bottom-left tile-info panel, a bottom-right panel of numbered actions for the
 ## selected unit, a tabbed city screen on the right for the selected city
 ## (Production, Military, Citizens, Population, Agriculture, Economics), and a short message line. Buttons take no keyboard
@@ -15,6 +15,11 @@ signal ravage_pressed
 signal action_pressed(action_id: String)
 signal city_screen_closed
 signal next_unit_pressed
+## Options panel (music and season effects); main.gd applies and saves them.
+signal music_volume_changed(value: float)
+signal music_muted_changed(muted: bool)
+signal effects_toggled(on: bool)
+signal transition_toggled(on: bool)
 
 const FONT_SIZE := 15
 const SMALL_FONT := 13
@@ -44,6 +49,11 @@ var _actions_box: GridContainer
 var _message_panel: PanelContainer
 var _message_label: Label
 var _message_tween: Tween
+var _options_panel: PanelContainer
+var _music_slider: HSlider
+var _mute_box: CheckBox
+var _effects_box: CheckBox
+var _transition_box: CheckBox
 
 
 func _ready() -> void:
@@ -73,7 +83,14 @@ func _ready() -> void:
 	var next := _make_button("Next unit  [Tab]", next_unit_pressed)
 	next.tooltip_text = "Select your next unit that can still act"
 	row.add_child(next)
-	var end := _make_button("End round  [Enter]", end_round_pressed)
+	var opts := Button.new()
+	opts.text = "Options"
+	opts.custom_minimum_size = BUTTON_SIZE
+	opts.focus_mode = Control.FOCUS_NONE
+	opts.tooltip_text = "Music volume and season effects  [M mutes]"
+	opts.pressed.connect(func() -> void: _options_panel.visible = not _options_panel.visible)
+	row.add_child(opts)
+	var end := _make_button("End turn  [Enter]", end_round_pressed)
 	end.add_theme_color_override("font_color", Color("#e8c15a"))
 	row.add_child(end)
 
@@ -118,6 +135,7 @@ func _ready() -> void:
 	_actions_panel.visible = false
 
 	_build_city_screen(theme)
+	_build_options(theme)
 
 	_message_panel = PanelContainer.new()
 	_message_panel.theme = theme
@@ -128,6 +146,60 @@ func _ready() -> void:
 	_message_label.add_theme_color_override("font_color", Color("#e8c15a"))
 	_message_panel.add_child(_message_label)
 	_message_panel.visible = false
+
+
+## The Options panel under the top bar's right end: music volume, mute, and the
+## season effects and season change switches.
+func _build_options(theme: Theme) -> void:
+	_options_panel = PanelContainer.new()
+	_options_panel.theme = theme
+	_options_panel.visible = false
+	add_child(_options_panel)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	_options_panel.add_child(col)
+	var head := Label.new()
+	head.text = "Music volume"
+	head.add_theme_font_size_override("font_size", SMALL_FONT)
+	col.add_child(head)
+	_music_slider = HSlider.new()
+	_music_slider.min_value = 0.0
+	_music_slider.max_value = 1.0
+	_music_slider.step = 0.05
+	_music_slider.custom_minimum_size = Vector2(220, 24)
+	_music_slider.focus_mode = Control.FOCUS_NONE
+	_music_slider.value_changed.connect(func(v: float) -> void: music_volume_changed.emit(v))
+	col.add_child(_music_slider)
+	_mute_box = _make_check("Mute music  [M]", func(on: bool) -> void: music_muted_changed.emit(on))
+	col.add_child(_mute_box)
+	_effects_box = _make_check("Season effects (petals, leaves, snow, sun)", func(on: bool) -> void: effects_toggled.emit(on))
+	col.add_child(_effects_box)
+	_transition_box = _make_check("Season change blur and title", func(on: bool) -> void: transition_toggled.emit(on))
+	col.add_child(_transition_box)
+	_options_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_options_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
+	_options_panel.offset_top = 52
+
+
+func _make_check(text: String, on_toggle: Callable) -> CheckBox:
+	var c := CheckBox.new()
+	c.text = text
+	c.focus_mode = Control.FOCUS_NONE
+	c.add_theme_font_size_override("font_size", SMALL_FONT)
+	c.toggled.connect(on_toggle)
+	return c
+
+
+## Put the saved settings into the Options panel (sends no signals).
+func set_options(volume: float, muted: bool, effects: bool, transition: bool) -> void:
+	_music_slider.set_value_no_signal(volume)
+	_mute_box.set_pressed_no_signal(muted)
+	_effects_box.set_pressed_no_signal(effects)
+	_transition_box.set_pressed_no_signal(transition)
+
+
+func set_muted(muted: bool) -> void:
+	_mute_box.set_pressed_no_signal(muted)
 
 
 func show_round(text: String) -> void:
@@ -372,7 +444,7 @@ func show_message(text: String) -> void:
 
 ## True when `screen_pos` is over a visible HUD panel, so the map ignores it.
 func covers(screen_pos: Vector2) -> bool:
-	for panel in [_top_bar, _tile_panel, _actions_panel, _city_panel]:
+	for panel in [_top_bar, _tile_panel, _actions_panel, _city_panel, _options_panel]:
 		if panel.visible and panel.get_global_rect().has_point(screen_pos):
 			return true
 	return false

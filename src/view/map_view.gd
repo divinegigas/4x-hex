@@ -65,6 +65,9 @@ var _bands: Array[TerrainBand] = []
 var _overlay: Overlay
 var _borders: BorderLayer
 var _fog: FogLayer
+var _flip: FlipLayer
+var _flip_time := 0.0
+var _flip_bands: Array[int] = []
 var art: TileArt
 var atlas: Texture2D
 var _atlas_size := Vector2.ONE
@@ -77,6 +80,22 @@ var _grid_alpha := 0.1
 var _ravaged_darken := 0.45
 ## coord -> owner id of the city there (rebuilt on refresh).
 var _city_owner := {}
+## Season sweep (season change): while it runs, bands not yet flipped keep
+## drawing the old season. `_wave_order` lists band indices in flip order
+## (visible bands top to bottom first, then the rest); `_wave_done` is how many
+## have flipped. `_drawn_season` is the season the map shows when no sweep runs.
+var _drawn_season := ""
+var _wave_old := ""
+var _wave_order: Array[int] = []
+var _wave_flipped := {}
+var _wave_done := 0
+var _wave_t := 0.0
+var _wave_delay := 0.0
+var _wave_time := 0.0
+## When true, a season change waits for `start_season_sweep` instead of flipping
+## every tile at once (main.gd sets it while the season transition is on).
+var animate_seasons := false
+var _last_zoom := -1.0
 
 
 ## One band of rows: a cached mesh of its tiles plus their glyphs.
@@ -107,6 +126,41 @@ class FogLayer extends Node2D:
 
 	func _draw() -> void:
 		draw_rect(rect, Color.WHITE)
+
+
+## Season change, card flip (Dec 13, Arlo: "Can the tiles litterly flip"): the
+## tiles on screen, each drawn on its own, turning over like a card around its
+## vertical axis in a ripple. The old season shows until a tile is edge-on, then
+## the new one on its back. The bands under it are hidden while it runs.
+class FlipLayer extends Node2D:
+	var view
+	## Each entry: [coord, centre, start delay, old mesh, new mesh].
+	var tiles: Array = []
+	var t := 0.0
+	var tile_time := 0.45
+	var lift := 8.0
+
+	func phase_of(entry: Array) -> float:
+		return clampf((t - float(entry[2])) / tile_time, 0.0, 1.0)
+
+	func _draw() -> void:
+		for e in tiles:
+			var ph := phase_of(e)
+			var ang := ph * PI
+			var s := cos(ang)
+			var sx := maxf(absf(s), 0.03)
+			var c: Vector2 = e[1]
+			var up := sin(ang) * lift
+			var mesh: ArrayMesh = e[3] if ph < 0.5 else e[4]
+			if mesh == null:
+				continue
+			# Scale x about the tile centre and raise it a little mid-flip.
+			var xf := Transform2D(Vector2(sx, 0.0), Vector2(0.0, 1.0), Vector2(c.x - sx * c.x, -up))
+			var shade := lerpf(0.55, 1.0, absf(s))
+			draw_mesh(mesh, view.atlas, xf, Color(shade, shade, shade))
+			if ph <= 0.0 or ph >= 1.0:
+				var one: Array[Vector2i] = [e[0]]
+				view._draw_glyphs(self, one)
 
 
 ## Everything above the terrain.
@@ -167,6 +221,11 @@ func bind(game_state: GameState) -> void:
 	state.season_changed.connect(_on_season_changed)
 	state.terrain_changed.connect(_on_terrain_changed)
 	has_selection = false
+	_drawn_season = state.season()
+	_wave_old = ""
+	_wave_order.clear()
+	_wave_flipped.clear()
+	_flip_time = 0.0
 	geometry.build(state.map.tiles.keys(), func(c: Vector2i) -> float:
 		return state.data.terrain_elevation(state.map.get_tile(c).terrain)
 	)
@@ -174,7 +233,7 @@ func bind(game_state: GameState) -> void:
 		remove_child(b)
 		b.queue_free()
 	_bands.clear()
-	for n in [_overlay, _borders, _fog]:
+	for n in [_overlay, _borders, _fog, _flip]:
 		if n != null:
 			remove_child(n)
 			n.queue_free()
@@ -195,6 +254,12 @@ func bind(game_state: GameState) -> void:
 			band.coords.append(c)
 		add_child(band)
 		_bands.append(band)
+	_flip = FlipLayer.new()
+	_flip.view = self
+	_flip.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_flip.visible = false
+	add_child(_flip)
+	_flip_bands.clear()
 	_fog = _make_fog()
 	add_child(_fog)
 	_borders = BorderLayer.new()
@@ -240,14 +305,13 @@ func _make_fog() -> FogLayer:
 func refresh() -> void:
 	if state == null:
 		return
-	var season := state.season()
 	_city_owner.clear()
 	for city in state.cities:
 		_city_owner[city.coord] = city.owner_id
 	var dirty := {}
 	for i in _bands.size():
 		var band := _bands[i]
-		var sig := _band_signature(band, season)
+		var sig := _band_signature(band, band_season(i))
 		if sig != band.signature or band.mesh == null:
 			band.signature = sig
 			for j in [i - 1, i, i + 1]:
@@ -255,12 +319,202 @@ func refresh() -> void:
 					dirty[j] = true
 	for i in dirty:
 		var band := _bands[i]
-		band.mesh = _build_band_mesh(band.coords, season)
+		band.mesh = _build_band_mesh(band.coords, band_season(i))
 		band.queue_redraw()
 	if not dirty.is_empty():
 		_borders.mesh = _build_border_mesh()
 		_borders.queue_redraw()
 	_overlay.queue_redraw()
+
+
+## The season band `i` is drawn in: the old one until the sweep reaches it.
+func band_season(i: int) -> String:
+	if _wave_old != "" and not _wave_flipped.has(i):
+		return _wave_old
+	return state.season()
+
+
+## Flip the tiles to the new season in a sweep: bands on screen top to bottom
+## over `seconds` (after `delay`), then the rest. Called by main.gd from the
+## season transition; does nothing if no change is waiting.
+func start_season_sweep(delay: float, seconds: float) -> void:
+	if _wave_old == "":
+		return
+	if _wave_old == state.season():
+		_wave_old = ""
+		return
+	if _start_card_flip(delay, seconds):
+		return
+	var view_rect := get_viewport().get_canvas_transform().affine_inverse() * get_viewport_rect()
+	var on_screen: Array = []
+	var off_screen: Array[int] = []
+	for i in _bands.size():
+		var top := INF
+		var bottom := -INF
+		for c in _bands[i].coords:
+			var y: float = geometry.centers[c].y
+			top = minf(top, y)
+			bottom = maxf(bottom, y)
+		if bottom + layout.size >= view_rect.position.y and top - layout.size <= view_rect.end.y:
+			on_screen.append([top, i])
+		else:
+			off_screen.append(i)
+	on_screen.sort()
+	_wave_order.clear()
+	for e in on_screen:
+		_wave_order.append(int(e[1]))
+	_wave_order.append_array(off_screen)
+	_wave_flipped.clear()
+	_wave_done = 0
+	_wave_t = 0.0
+	_wave_delay = delay
+	_wave_time = maxf(seconds, 0.01)
+	_wave_visible = on_screen.size()
+
+
+## The card flip: every tile on screen (plus a margin) gets an old-season and a
+## new-season mesh of its own and turns over in a ripple from the middle of the
+## screen, starting after `delay`, over `seconds`. The bands on screen are hidden
+## meanwhile. Rebuilding the bands for the new season is the slow part (about
+## 20 ms a band), so it waits until the tiles have turned and then goes one band a
+## frame, the ones on screen first (see _process). Returns false, and the plain
+## sweep runs instead, with too many tiles on screen.
+func _start_card_flip(delay: float, seconds: float) -> bool:
+	if _flip == null:
+		return false
+	var tr: Dictionary = _cfg.get("season_transition", {})
+	var view_rect := get_viewport().get_canvas_transform().affine_inverse() * get_viewport_rect()
+	var area := view_rect.grow(layout.size * 3.0)
+	var picked: Array = []
+	var on_screen: Array[int] = []
+	var off_screen: Array[int] = []
+	for i in _bands.size():
+		var in_band := false
+		for c in _bands[i].coords:
+			if area.has_point(geometry.centers[c]):
+				picked.append(c)
+				in_band = true
+		if in_band:
+			on_screen.append(i)
+		else:
+			off_screen.append(i)
+	if picked.is_empty() or picked.size() > int(tr.get("flip_max_tiles", 1600)):
+		return false
+	var new_season := state.season()
+	var mid := view_rect.get_center()
+	var reach := maxf(view_rect.size.length() * 0.5, 1.0)
+	var tile_time := clampf(float(tr.get("flip_tile_time", 0.45)), 0.05, seconds)
+	var spread := maxf(seconds - tile_time, 0.0)
+	_flip.tiles.clear()
+	for c in picked:
+		var center: Vector2 = geometry.centers[c]
+		var one: Array[Vector2i] = [c]
+		var d := clampf(center.distance_to(mid) / reach, 0.0, 1.0)
+		_flip.tiles.append([c, center, d * spread, _build_band_mesh(one, _wave_old), _build_band_mesh(one, new_season)])
+	_flip_bands = on_screen
+	for i in on_screen:
+		_bands[i].visible = false
+	_wave_order.clear()
+	_wave_order.append_array(on_screen)
+	_wave_order.append_array(off_screen)
+	_wave_flipped.clear()
+	_wave_done = 0
+	_wave_visible = on_screen.size()
+	_flip.t = -maxf(delay, 0.0)
+	_flip.tile_time = tile_time
+	_flip.lift = layout.size * float(tr.get("flip_lift", 0.18))
+	_flip_time = spread + tile_time
+	_flip.visible = true
+	_flip.queue_redraw()
+	return true
+
+
+## After the tiles have turned: rebuild one band for the new season. Once the
+## bands on screen are done the flip layer gives way to them.
+func _card_flip_step() -> void:
+	if _wave_done < _wave_order.size():
+		var i := _wave_order[_wave_done]
+		var band := _bands[i]
+		_wave_flipped[i] = true
+		band.signature = _band_signature(band, state.season())
+		band.mesh = _build_band_mesh(band.coords, state.season())
+		band.queue_redraw()
+		_wave_done += 1
+	if _wave_done >= _wave_visible:
+		_end_card_flip()
+	if _wave_done >= _wave_order.size():
+		_wave_old = ""
+		_wave_order.clear()
+		_wave_flipped.clear()
+		_drawn_season = state.season()
+		_flip_time = 0.0
+
+
+## True while tiles are turning over.
+func is_card_flipping() -> bool:
+	return _flip != null and _flip.visible
+
+
+func _end_card_flip() -> void:
+	if _flip == null:
+		return
+	_flip.visible = false
+	_flip.tiles.clear()
+	for i in _flip_bands:
+		if i < _bands.size():
+			_bands[i].visible = true
+	_flip_bands.clear()
+
+
+## Flip any season change that is still waiting, at once (new map, sweep off).
+func finish_season_sweep() -> void:
+	_end_card_flip()
+	_flip_time = 0.0
+	if _wave_old == "":
+		return
+	_wave_old = ""
+	_wave_order.clear()
+	_wave_flipped.clear()
+	_drawn_season = state.season()
+	refresh()
+
+
+var _wave_visible := 0
+
+
+func _process(delta: float) -> void:
+	var z := get_viewport().get_canvas_transform().get_scale().x
+	if absf(z - _last_zoom) > 0.002:
+		_last_zoom = z
+		if _overlay != null:
+			_overlay.queue_redraw()  # name plates keep their size on screen
+	if _flip != null and _flip.visible:
+		_flip.t += delta
+		if _flip.t >= _flip_time:
+			_card_flip_step()
+		elif _flip.t >= 0.0:
+			_flip.queue_redraw()
+		return
+	if _wave_old != "" and _wave_done < _wave_order.size() and _wave_done >= _wave_visible and _flip_time > 0.0:
+		_card_flip_step()  # bands off screen, one a frame, after a card flip
+		return
+	if _wave_old == "" or _wave_order.is_empty():
+		return
+	_wave_t += delta
+	var p := clampf((_wave_t - _wave_delay) / _wave_time, 0.0, 1.0)
+	# Bands on screen flip one after another across the sweep; the rest at its end.
+	var target := int(floor(p * float(_wave_visible))) if p < 1.0 else _wave_order.size()
+	if target <= _wave_done:
+		return
+	while _wave_done < target:
+		_wave_flipped[_wave_order[_wave_done]] = true
+		_wave_done += 1
+	if _wave_done >= _wave_order.size():
+		_wave_old = ""
+		_wave_order.clear()
+		_wave_flipped.clear()
+		_drawn_season = state.season()
+	refresh()
 
 
 func _band_signature(band: TerrainBand, season: String) -> int:
@@ -379,8 +633,21 @@ func _redraw_overlay() -> void:
 
 
 func _on_season_changed(_season_id: String) -> void:
+	if hold_season_change():
+		return
+	_drawn_season = state.season()
 	refresh()
 
+
+## With `animate_seasons` on, keep drawing the old season until
+## `start_season_sweep` (main.gd calls this first, since its signal handler runs
+## before this node's). Returns true when the change is being held.
+func hold_season_change() -> bool:
+	if not animate_seasons or _drawn_season == "":
+		return false
+	if _wave_old == "":
+		_wave_old = _drawn_season
+	return true
 
 func _on_terrain_changed(c: Vector2i) -> void:
 	geometry.rebuild_tile(c, state.data.terrain_elevation(state.map.get_tile(c).terrain))
@@ -588,22 +855,26 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 		if not city.reserve.is_empty() and geometry.centers.has(city.coord):
 			_draw_reserve(canvas, city)
 
+	var badges: Array = []
 	for u in state.units:
 		var at: Vector2 = geometry.centers[u.coord]
+		var role := TileArt.unit_role(u.type_id, state.data.unit_type(u.type_id))
+		var role_col := _role_color(role)
 		if u.job != "":
 			_draw_scaffold(canvas, at, state.job_rounds_left(u))
 		if state.city_at(u.coord) != null or state.camp_at(u.coord) != null:
 			at += Vector2(layout.size * 0.32, layout.size * 0.18)  # beside the keep or tent, not inside it
 		var banner := _faction_color(u.owner_id)
 		var sprite := art.unit_sprite(u.type_id, u.job != "")
+		badges.append([u, at, role])
 		if u.type_id == "detachment" and not u.troops.is_empty():
 			# Reinforcements on the march: a smaller figure of their first unit.
 			sprite = art.unit_sprite(u.troops[0].type_id)
 			if sprite != "" and atlas != null:
-				_draw_unit_sprite(canvas, sprite, at, banner, true, float(_cfg.get("detachment_marker", {}).get("scale", 0.8)))
+				_draw_unit_sprite(canvas, sprite, at, banner, true, float(_cfg.get("detachment_marker", {}).get("scale", 0.8)), role_col)
 				continue
 		if sprite != "" and atlas != null:
-			_draw_unit_sprite(canvas, sprite, at, banner, u.moves_left > 0.0)
+			_draw_unit_sprite(canvas, sprite, at, banner, u.moves_left > 0.0, 1.0, role_col)
 		elif bool(state.data.unit_type(u.type_id).get("builds", false)):
 			_draw_engineers(canvas, at, banner, u.moves_left > 0.0)
 		else:
@@ -612,9 +883,9 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 	for city in state.cities:
 		if not city.reserve.is_empty() and geometry.centers.has(city.coord):
 			_reserve_tag(canvas, city)
-	for u in state.units:
-		if (u.type_id == "army" or u.type_id == "detachment") and geometry.centers.has(u.coord):
-			_army_tag(canvas, u)
+	var zoom := _zoom(canvas)
+	for b in badges:
+		_draw_unit_badge(canvas, b[0], b[1], b[2], zoom)
 	for camp in state.camps:
 		if geometry.centers.has(camp.coord):
 			_camp_tags(canvas, camp)
@@ -664,13 +935,18 @@ func _draw_citizen(canvas: CanvasItem, center: Vector2, color: Color) -> void:
 ## A unit's KayKit figure (baked by tools/bake_tiles.gd) standing in a ring
 ## of its owner's colour, so whose unit it is reads at any zoom. Spent units
 ## (no movement left this round) are dimmed. Settings: view.json unit_ring.
-func _draw_unit_sprite(canvas: CanvasItem, sprite: String, at: Vector2, banner: Color, can_move: bool, scale: float = 1.0) -> void:
+func _draw_unit_sprite(canvas: CanvasItem, sprite: String, at: Vector2, banner: Color, can_move: bool, scale: float = 1.0, role_color: Color = Color.TRANSPARENT) -> void:
 	var ring: Dictionary = _cfg.get("unit_ring", {})
 	var r := layout.size * float(ring.get("radius", 0.3)) * scale
 	var spent := _cfg_color_in("unit_ring", "spent_tint", Color(0.6, 0.6, 0.6))
 	var tint := Color.WHITE if can_move else spent
 	canvas.draw_set_transform(at, 0.0, Vector2(1.0, layout.y_scale))
 	canvas.draw_circle(Vector2.ZERO, r, Color(0, 0, 0, float(ring.get("shadow_alpha", 0.45))))
+	if role_color.a > 0.0:
+		# What the piece is for, at a glance at any zoom: the disc takes the role colour.
+		var fill := role_color * tint
+		fill.a = float(_cfg.get("unit_badge", {}).get("fill_alpha", 0.5))
+		canvas.draw_circle(Vector2.ZERO, r * 0.86, fill)
 	canvas.draw_arc(Vector2.ZERO, r, 0.0, TAU, 28, banner * tint, float(ring.get("width", 3.0)))
 	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	var sp: Dictionary = art.sprites[sprite]
@@ -764,6 +1040,81 @@ func _army_tag(canvas: CanvasItem, u) -> void:
 		at += Vector2(layout.size * 0.32, layout.size * 0.18)
 	at += Vector2(layout.size * 0.22, -layout.size * 0.55)
 	_draw_count(canvas, at, str(u.troops.size()), _faction_color(u.owner_id))
+
+
+func _role_color(role: String) -> Color:
+	var r: Dictionary = _cfg.get("unit_roles", {}).get(role, {})
+	return Color.html(str(r.get("color", "#b8b0a0")))
+
+
+## The camera zoom the overlay is drawn at (1 = base size).
+func _zoom(canvas: CanvasItem) -> float:
+	var vp := canvas.get_viewport()
+	return vp.get_canvas_transform().get_scale().x if vp != null else 1.0
+
+
+## What a piece's name plate says: its name, or for an army its general and
+## units (held / most it can lead), for reinforcements how many are on the way.
+func unit_badge_text(u) -> String:
+	if u.type_id == "army":
+		var g = state.army_general(u)
+		if g != null:
+			return "%s  %d/%d" % [g.general_name, u.troops.size(), state.army_cap(g)]
+		return "Army  %d" % u.troops.size()
+	if u.type_id == "detachment":
+		return "Reinforcing  %d" % u.troops.size()
+	return state.data.unit_name(u.type_id)
+
+
+## The name plate under a piece: a role-coloured chip with the role's icon, then
+## the name on a dark plate edged in the role colour. Kept a steady size on
+## screen as you zoom out (up to unit_badge.max_scale), then icon only, then
+## hidden. Settings: view.json unit_badge and unit_roles.
+func _draw_unit_badge(canvas: CanvasItem, u, at: Vector2, role: String, zoom: float) -> void:
+	var cfg: Dictionary = _cfg.get("unit_badge", {})
+	if zoom < float(cfg.get("hide_below_zoom", 0.32)):
+		return
+	var k := clampf(1.0 / maxf(zoom, 0.01), 1.0, float(cfg.get("max_scale", 1.9)))
+	var col := _role_color(role)
+	var icon := str(_cfg.get("unit_roles", {}).get(role, {}).get("icon", "dot"))
+	var font := ThemeDB.fallback_font
+	var fs := int(round(float(cfg.get("font_px", 12)) * k))
+	var h := fs * 1.45
+	var r := layout.size * float(_cfg.get("unit_ring", {}).get("radius", 0.3))
+	var top := at + Vector2(0, r * layout.y_scale + 3.0 * k)
+	var text := "" if zoom < float(cfg.get("icon_only_below_zoom", 0.55)) else unit_badge_text(u)
+	var tw := 0.0 if text == "" else font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + fs * 0.6
+	var w := h + tw
+	var box := Rect2(top + Vector2(-w * 0.5, 0), Vector2(w, h))
+	canvas.draw_rect(box.grow(1.0), Color(0, 0, 0, 0.5))
+	canvas.draw_rect(box, Color(0.06, 0.05, 0.08, 0.88))
+	var chip := Rect2(box.position, Vector2(h, h))
+	canvas.draw_rect(chip, col)
+	draw_role_icon(canvas, chip.get_center(), h * 0.36, icon, Color(0.07, 0.05, 0.06))
+	canvas.draw_rect(box, col, false, maxf(1.0, k))
+	if text != "":
+		var spent: bool = u.moves_left <= 0.0 and u.type_id != "detachment"
+		var tc := Color(0.95, 0.92, 0.85) if not spent else Color(0.7, 0.68, 0.64)
+		canvas.draw_string(font, Vector2(chip.end.x + fs * 0.3, box.position.y + h * 0.5 + fs * 0.36), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tc)
+
+
+## A small role icon drawn with lines (no art needed): sword, hammer, house or dot.
+static func draw_role_icon(canvas: CanvasItem, c: Vector2, s: float, icon: String, color: Color) -> void:
+	var w := maxf(1.2, s * 0.28)
+	match icon:
+		"sword":
+			canvas.draw_line(c + Vector2(-s, s), c + Vector2(s * 0.9, -s * 0.9), color, w)
+			canvas.draw_line(c + Vector2(-s * 0.75, s * 0.15), c + Vector2(-s * 0.15, s * 0.75), color, w)
+		"hammer":
+			canvas.draw_line(c + Vector2(-s * 0.8, s), c + Vector2(s * 0.3, -s * 0.1), color, w)
+			canvas.draw_colored_polygon(PackedVector2Array([
+				c + Vector2(-s * 0.1, -s * 0.9), c + Vector2(s * 0.5, -s * 1.0 + s * 0.1),
+				c + Vector2(s * 1.0, -s * 0.2), c + Vector2(s * 0.4, s * 0.3)]), color)
+		"house":
+			canvas.draw_colored_polygon(PackedVector2Array([c + Vector2(-s, -s * 0.05), c + Vector2(0, -s), c + Vector2(s, -s * 0.05)]), color)
+			canvas.draw_rect(Rect2(c + Vector2(-s * 0.65, -s * 0.05), Vector2(s * 1.3, s * 0.95)), color)
+		_:
+			canvas.draw_circle(c, s * 0.5, color)
 
 
 ## A small number on a dark tag, for unit counts beside figures.

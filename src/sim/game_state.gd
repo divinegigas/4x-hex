@@ -574,7 +574,7 @@ func can_train(city: City, type_id: String, tier: int = 1) -> String:
 		return "%s have no tiers" % data.unit_name(type_id)
 	if city.training != "":
 		var left := training_rounds_left(city)
-		return "Already training %s (%d round%s left)" % [data.unit_name(city.training), left, "" if left == 1 else "s"]
+		return "Already training %s (%d turn%s left)" % [data.unit_name(city.training), left, "" if left == 1 else "s"]
 	var pop_cost := float(t.get("train_population", 0.0))
 	var keep := float(t.get("min_city_population_after_training", 1.0))
 	if city.population - pop_cost < keep:
@@ -915,32 +915,45 @@ func find_path(from: Vector2i, to: Vector2i, allow: Array = [], owner_id: int = 
 	if from == to:
 		out.append(from)
 		return out
+	# A* with a binary heap. Ties go to the tile that joined the open list first
+	# (same picks as the old linear scan, so routes didn't change); tile checks
+	# are cached per call. Fast enough for hover previews on the 156 x 107 map.
+	var occupied := {}
+	for u in units:
+		occupied[u.coord] = true
+	var step_cost := {}  # coord -> move cost, or -1.0 when it can't be entered
 	var cost := {from: 0.0}
 	var came := {}
-	var open: Array[Vector2i] = [from]
-	while not open.is_empty():
-		var pick := 0
-		var best_f := INF
-		for i in open.size():
-			var f := float(cost[open[i]]) + float(Hex.distance(open[i], to))
-			if f < best_f:
-				best_f = f
-				pick = i
-		var c: Vector2i = open[pick]
-		open.remove_at(pick)
+	var in_open := {from: 0}  # coord -> order it joined the open list
+	var joined := 1
+	var heap: Array = [[float(Hex.distance(from, to)), 0, from]]
+	while not heap.is_empty():
+		var item: Array = _path_heap_pop(heap)
+		var c: Vector2i = item[2]
+		if not in_open.has(c) or int(in_open[c]) != int(item[1]) or float(item[0]) != float(cost[c]) + float(Hex.distance(c, to)):
+			continue  # stale entry
+		in_open.erase(c)
 		if c == to:
 			break
 		for n in map.neighbors_of(c):
-			if not is_walkable(n) or blocks(owner_id, n):
+			var sc: float
+			if step_cost.has(n):
+				sc = step_cost[n]
+			else:
+				sc = move_cost(n) if is_walkable(n) and not blocks(owner_id, n) else -1.0
+				step_cost[n] = sc
+			if sc < 0.0:
 				continue
-			if n != to and not allow.has(n) and unit_at(n) != null:
+			if n != to and occupied.has(n) and not allow.has(n):
 				continue
-			var g := float(cost[c]) + move_cost(n)
+			var g := float(cost[c]) + sc
 			if not cost.has(n) or g < float(cost[n]):
 				cost[n] = g
 				came[n] = c
-				if not open.has(n):
-					open.append(n)
+				if not in_open.has(n):
+					in_open[n] = joined
+					joined += 1
+				_path_heap_push(heap, [g + float(Hex.distance(n, to)), int(in_open[n]), n])
 	if not came.has(to):
 		return out
 	var c2: Vector2i = to
@@ -949,6 +962,50 @@ func find_path(from: Vector2i, to: Vector2i, allow: Array = [], owner_id: int = 
 		c2 = came[c2]
 	out.push_front(from)
 	return out
+
+
+static func _path_less(a: Array, b: Array) -> bool:
+	if float(a[0]) != float(b[0]):
+		return float(a[0]) < float(b[0])
+	return int(a[1]) < int(b[1])
+
+
+static func _path_heap_push(heap: Array, item: Array) -> void:
+	heap.append(item)
+	var i := heap.size() - 1
+	while i > 0:
+		@warning_ignore("integer_division")
+		var parent := (i - 1) / 2
+		if not _path_less(heap[i], heap[parent]):
+			break
+		var tmp: Array = heap[i]
+		heap[i] = heap[parent]
+		heap[parent] = tmp
+		i = parent
+
+
+static func _path_heap_pop(heap: Array) -> Array:
+	var top: Array = heap[0]
+	var last: Array = heap.pop_back()
+	if heap.is_empty():
+		return top
+	heap[0] = last
+	var i := 0
+	while true:
+		var l := 2 * i + 1
+		var r := l + 1
+		var smallest := i
+		if l < heap.size() and _path_less(heap[l], heap[smallest]):
+			smallest = l
+		if r < heap.size() and _path_less(heap[r], heap[smallest]):
+			smallest = r
+		if smallest == i:
+			break
+		var tmp: Array = heap[i]
+		heap[i] = heap[smallest]
+		heap[smallest] = tmp
+		i = smallest
+	return top
 
 
 ## Rounds a piece with `moves` points a round needs to walk `path` (step rule

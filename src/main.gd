@@ -9,12 +9,17 @@ const MapView = preload("res://src/view/map_view.gd")
 const CameraController = preload("res://src/view/camera_controller.gd")
 const Hud = preload("res://src/ui/hud.gd")
 const Hex = preload("res://src/sim/hex.gd")
+const SeasonFx = preload("res://src/view/season_fx.gd")
+const Music = preload("res://src/audio/music.gd")
+const SETTINGS_PATH := "user://settings.cfg"
 
 var data: GameData
 var state: GameState
 var map_view: MapView
 var camera: CameraController
 var hud: Hud
+var season_fx: SeasonFx
+var music: Music
 var map_type: String
 ## Selected player unit (its reach is highlighted; right-click moves it).
 var selected_unit_id: int = -1
@@ -44,9 +49,16 @@ func _ready() -> void:
 	camera = CameraController.new()
 	add_child(camera)
 	camera.make_current()
+	season_fx = SeasonFx.new()
+	season_fx.setup(MapView.load_view_config())
+	season_fx.layer = 2  # above the map and vignette (layer 1), below the HUD
+	add_child(season_fx)
+	music = Music.new()
+	add_child(music)
 	hud = Hud.new()
-	hud.layer = 2  # above the vignette (layer 1)
+	hud.layer = 3
 	add_child(hud)
+	_load_settings()
 
 	camera.ui_hit_test = hud.covers
 	camera.tapped.connect(_on_tapped)
@@ -62,6 +74,23 @@ func _ready() -> void:
 	hud.ravage_pressed.connect(_on_ravage)
 	hud.action_pressed.connect(_on_action)
 	hud.city_screen_closed.connect(_deselect)
+	hud.music_volume_changed.connect(func(v: float) -> void:
+		music.set_volume(v)
+		if v > 0.0 and music.muted:
+			music.set_muted(false)
+			hud.set_muted(false)
+		_save_settings())
+	hud.music_muted_changed.connect(func(m: bool) -> void:
+		music.set_muted(m)
+		_save_settings())
+	hud.effects_toggled.connect(func(on: bool) -> void:
+		season_fx.effects_enabled = on
+		_save_settings())
+	hud.transition_toggled.connect(func(on: bool) -> void:
+		season_fx.transition_enabled = on
+		map_view.animate_seasons = on
+		map_view.finish_season_sweep()
+		_save_settings())
 
 	_start_game(int(data.setup.get("seed", 0)))
 
@@ -74,6 +103,8 @@ func _start_game(map_seed: int) -> void:
 	state = GameSetup.start(data, map)
 	state.season_changed.connect(_on_season_changed)
 	map_view.bind(state)
+	map_view.animate_seasons = season_fx.transition_enabled
+	season_fx.show_season(state.season(), false)
 	camera.frame(map_view.world_rect())
 	selected_unit_id = -1
 	map_view.clear_highlights()
@@ -156,7 +187,7 @@ func _on_right_clicked(screen_pos: Vector2) -> void:
 		state.order_march(unit, c)
 		if unit.marching:
 			var n := state.march_rounds_left(unit)
-			hud.show_message("%s marching: about %d round%s to go. Press Enter to end the round" % [state.unit_label(unit), n, "" if n == 1 else "s"])
+			hud.show_message("%s marching: about %d turn%s to go. Press Enter to end the turn" % [state.unit_label(unit), n, "" if n == 1 else "s"])
 		map_view.refresh()
 		_select(unit.coord, false)
 
@@ -228,6 +259,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				_on_action(id)
 		elif i < _actions.size() and bool(_actions[i].get("enabled", true)):
 			_on_action(str(_actions[i]["id"]))
+	elif key == KEY_M:
+		music.set_muted(not music.muted)
+		hud.set_muted(music.muted)
+		hud.show_message("Music off" if music.muted else "Music on")
+		_save_settings()
 	elif (key == KEY_Q or key == KEY_E) and hud.city_screen_open():
 		hud.cycle_city_tab(-1 if key == KEY_Q else 1)
 	else:
@@ -279,7 +315,7 @@ func _select_next_unit(armies_only := false) -> void:
 	else:
 		mine = state.units.filter(func(u) -> bool: return u.owner_id == 0 and u.job == "" and u.moves_left > 0.0 and u.type_id != "detachment" and not u.marching)
 	if mine.is_empty():
-		hud.show_message("You have no armies yet. Lead one out from a city's Military tab" if armies_only else "No units can act. Press Enter to end the round")
+		hud.show_message("You have no armies yet. Lead one out from a city's Military tab" if armies_only else "No units can act. Press Enter to end the turn")
 		return
 	var pick = mine[0]
 	for i in mine.size():
@@ -364,8 +400,23 @@ func _on_end_round() -> void:
 		hud.show_message(" · ".join(news))
 
 
-func _on_season_changed(_season_id: String) -> void:
+## A new season: the blurred title card ("Summer, Year 1") while the tiles flip
+## over like cards in a ripple, then the season's effect (SeasonFx). With the transition off in
+## Options the map flips at once (MapView handles that itself).
+func _on_season_changed(season_id: String) -> void:
+	map_view.hold_season_change()
 	_refresh_round()
+	var sub := ""
+	match state.season_shift_at(state.round_number):
+		"early":
+			sub = "%s came a month early" % data.season_name(season_id)
+		"late":
+			sub = "%s is lasting a month longer" % data.season_name(season_id)
+	var tr: Dictionary = MapView.load_view_config().get("season_transition", {})
+	var flip_time := float(tr.get("flip_time", 1.6))
+	var flip_wait := maxf(float(tr.get("flip_start", 1.0)) - float(tr.get("blur_in", 0.45)), 0.0)
+	season_fx.show_season(season_id, true, "%s, Year %d" % [data.season_name(season_id), state.year()], sub,
+		func() -> void: map_view.start_season_sweep(flip_wait, flip_time))
 	map_view.refresh()
 	if map_view.has_selection:
 		_show_selection(map_view.selected)
@@ -398,16 +449,16 @@ func _show_selection(c: Vector2i) -> void:
 			_detachment_panel(unit, notes, actions)
 		elif unit.job != "":
 			var left := state.job_rounds_left(unit)
-			notes.append("%s: %s, %d round%s left" % [uname, state.job_label(unit), left, "" if left == 1 else "s"])
+			notes.append("%s: %s, %d turn%s left" % [uname, state.job_label(unit), left, "" if left == 1 else "s"])
 			actions.append({"id": "stop", "label": "Stop work", "detail": "The work and its cost are lost"})
 		elif unit.marching:
 			var n := state.march_rounds_left(unit)
-			notes.append("%s: marching, about %d round%s to go" % [uname, n, "" if n == 1 else "s"])
+			notes.append("%s: marching, about %d turn%s to go" % [uname, n, "" if n == 1 else "s"])
 			actions.append({"id": "march_stop", "label": "Stop marching", "detail": "stays here and waits for orders"})
 		elif unit.moves_left > 0.0:
 			notes.append("%s: right-click a blue tile to move, or a farther tile to march there" % uname)
 		else:
-			notes.append("%s: no moves left. Right-click a tile to march there from next round" % uname)
+			notes.append("%s: no moves left. Right-click a tile to march there from next turn" % uname)
 		if unit.type_id == "army":
 			_army_panel(unit, notes, actions)
 		if bool(data.unit_type(unit.type_id).get("builds_camps", false)) and unit.job == "":
@@ -585,7 +636,7 @@ func _camp_builder_actions(u, actions: Array) -> void:
 	if camp != null:
 		var rwhy := state.can_repair_camp(u)
 		actions.append({"id": "repair_camp", "label": "Repair %s" % camp.camp_name,
-			"detail": "health %d / %d · %s a round, +%d health a round" % [roundi(camp.health), roundi(camp.max_health),
+			"detail": "health %d / %d · %s a turn, +%d health a turn" % [roundi(camp.health), roundi(camp.max_health),
 				_cost_text(data.camps.get("repair_cost", {}), 0.0, 0), int(data.camps.get("repair_per_round", 50))],
 			"enabled": rwhy == "", "why": rwhy})
 
@@ -595,7 +646,7 @@ func _detachment_panel(d, notes: PackedStringArray, actions: Array) -> void:
 	var path: Array = state.detachment_path(d)
 	map_view.set_highlights(path.slice(1), ROUTE_COLOR)
 	var rounds := state.detachment_rounds_left(d)
-	var when := "at the end of this round" if rounds <= 1 else "in about %d rounds" % rounds
+	var when := "at the end of this turn" if rounds <= 1 else "in about %d turns" % rounds
 	notes.append("%s: %s" % [state.unit_label(d), _troop_summary(d.troops)])
 	var army = state.get_unit(d.target_id)
 	var camp = state.get_camp(d.target_camp_id) if army == null else null
@@ -611,7 +662,7 @@ func _detachment_panel(d, notes: PackedStringArray, actions: Array) -> void:
 		notes.append("They reach %s %s. The gold line shows the route." % [camp.camp_name, when])
 	else:
 		notes.append("They reach home %s." % when)
-	notes.append("Reinforcements march on their own at the end of each round and can't fight")
+	notes.append("Reinforcements march on their own at the end of each turn and can't fight")
 	if army != null or camp != null:
 		actions.append({"id": "detach_home", "label": "Send them home", "detail": "back to the reserve they came from"})
 
@@ -696,7 +747,7 @@ func _military_page(city) -> Array:
 		"detail": _cost_text(state.hire_cost(), 0.0, 0) + ((" · %s waits here" % next_name) if next_name != "" else ""),
 		"enabled": hire_why == "", "why": hire_why})
 	page.append({"actions": gen_actions})
-	page.append({"text": "A general leads up to 2 units at level 1, one more each level, 6 at level 5. Generals gain experience every round. Select an army on the map to add or send back units while it is in or next to one of your cities. %d more general%s can be hired." % [f.general_pool.size() if f != null else 0, "" if f != null and f.general_pool.size() == 1 else "s"]})
+	page.append({"text": "A general leads up to 2 units at level 1, one more each level, 6 at level 5. Generals gain experience every turn. Select an army on the map to add or send back units while it is in or next to one of your cities. %d more general%s can be hired." % [f.general_pool.size() if f != null else 0, "" if f != null and f.general_pool.size() == 1 else "s"]})
 	var armies: Array = state.units.filter(func(u) -> bool: return u.type_id == "army" and u.owner_id == city.owner_id)
 	var my_camps: Array = state.camps.filter(func(cp) -> bool: return cp.owner_id == city.owner_id)
 	if not armies.is_empty() or not my_camps.is_empty() or not city.reserve.is_empty():
@@ -708,7 +759,7 @@ func _military_page(city) -> Array:
 			var detail := ""
 			if why == "":
 				var near := Hex.distance(city.coord, army.coord) <= 1
-				var eta := "joins at once" if near else "about %d round%s away" % [_eta(city, army, ids), "" if _eta(city, army, ids) == 1 else "s"]
+				var eta := "joins at once" if near else "about %d turn%s away" % [_eta(city, army, ids), "" if _eta(city, army, ids) == 1 else "s"]
 				detail = "%d unit%s · %s" % [ids.size(), "" if ids.size() == 1 else "s", eta]
 			r_actions.append({"id": "reinforce:%d" % army.id, "label": "Send units to %s" % state.unit_label(army),
 				"detail": detail, "enabled": why == "", "why": why})
@@ -718,7 +769,7 @@ func _military_page(city) -> Array:
 			var detail := "garrison %d / %d" % [cp.garrison.size(), state.garrison_cap(cp)]
 			if why == "":
 				var e := _eta(city, cp, ids)
-				detail += " · sends %d unit%s · about %d round%s away" % [ids.size(), "" if ids.size() == 1 else "s", e, "" if e == 1 else "s"]
+				detail += " · sends %d unit%s · about %d turn%s away" % [ids.size(), "" if ids.size() == 1 else "s", e, "" if e == 1 else "s"]
 			r_actions.append({"id": "garrison:%d" % cp.id, "label": "Send units to %s" % cp.camp_name,
 				"detail": detail, "enabled": why == "", "why": why})
 		if not r_actions.is_empty():
@@ -730,7 +781,7 @@ func _military_page(city) -> Array:
 				var target = state.get_unit(d.target_id)
 				var tcamp = state.get_camp(d.target_camp_id)
 				var where_to: String = ("to " + state.unit_label(target)) if target != null else (("to " + tcamp.camp_name) if tcamp != null else "coming home")
-				lines.append("On the way: %s %s, %s" % [_troop_summary(d.troops), where_to, ("about %d rounds" % rl) if rl > 1 else "arriving this round"])
+				lines.append("On the way: %s %s, %s" % [_troop_summary(d.troops), where_to, ("about %d turns" % rl) if rl > 1 else "arriving this turn"])
 		lines.append("Units from the reserve fill the free places of an army or a camp. Away from the city they march on their own as reinforcements, which can't fight, and join when they arrive." if not (armies.is_empty() and my_camps.is_empty()) else "Lead an army out or build a camp first, then send it units from here.")
 		page.append({"text": "\n".join(lines)})
 	page.append({"heading": "Train"})
@@ -769,21 +820,21 @@ func _city_pages(city) -> Dictionary:
 
 	# Production: the production stat, what is being made now, what can be made, and the work pace.
 	var rate: Dictionary = r["production_breakdown"]
-	var production: Array = [{"heading": "Production %.1f a round" % float(rate["rate"])}]
+	var production: Array = [{"heading": "Production %.1f a turn" % float(rate["rate"])}]
 	var parts: PackedStringArray = ["%.1f base" % float(rate["base"]), "%.1f from %.1f people" % [float(rate["from_population"]), city.population]]
 	if float(rate["from_districts"]) > 0.0:
 		parts.append("%.1f from districts" % float(rate["from_districts"]))
-	production.append({"text": "(%s) × %.2f pace and morale.\nTraining units, and engineers building for this city, each get the full rate every round." % [" + ".join(parts), float(rate["multiplier"])]})
+	production.append({"text": "(%s) × %.2f pace and morale.\nTraining units, and engineers building for this city, each get the full rate every turn." % [" + ".join(parts), float(rate["multiplier"])]})
 	production.append({"heading": "In production"})
 	var now: PackedStringArray = []
 	if city.training != "":
 		var tl := state.training_rounds_left(city)
-		now.append("Training %s: %d of %d work done, about %d round%s left" % [data.unit_name(city.training), floori(city.training_progress),
+		now.append("Training %s: %d of %d work done, about %d turn%s left" % [data.unit_name(city.training), floori(city.training_progress),
 			roundi(state.train_work(city.training, city.training_tier)), tl, plural.call(tl)])
 	for u in state.units:
 		if u.job != "" and u.job_city_id == city.id:
 			var jl := state.job_rounds_left(u)
-			now.append("%s at (%d, %d): about %d round%s left, by %s" % [data.improvement_name(u.job), u.coord.x, u.coord.y,
+			now.append("%s at (%d, %d): about %d turn%s left, by %s" % [data.improvement_name(u.job), u.coord.x, u.coord.y,
 				jl, plural.call(jl), data.unit_name(u.type_id)])
 	if now.is_empty():
 		now.append("Nothing is being made right now.")
@@ -792,12 +843,12 @@ func _city_pages(city) -> Dictionary:
 	production.append({"actions": _train_actions(city)})
 	var imps: PackedStringArray = []
 	for imp_id in data.improvements:
-		imps.append("%s (%d rounds)" % [data.improvement_name(imp_id).to_lower(), state.build_rounds(imp_id, city)])
+		imps.append("%s (%d turns)" % [data.improvement_name(imp_id).to_lower(), state.build_rounds(imp_id, city)])
 	production.append({"text": "Engineers build " + ", ".join(imps) + ". Select an Engineers unit on a green tile next to the city."})
 	production.append({"heading": "Work pace"})
 	production.append({"choice": "pace", "title": "Pace", "options": [["low", "Low"], ["normal", "Normal"], ["high", "High"]], "selected": city.pace})
 	var pace: Dictionary = data.pace(city.pace)
-	production.append({"text": "Output ×%.2f · stamina %+d a round" % [float(pace.get("output", 1.0)), roundi(float(pace.get("stamina", 0.0)))]})
+	production.append({"text": "Output ×%.2f · stamina %+d a turn" % [float(pace.get("output", 1.0)), roundi(float(pace.get("stamina", 0.0)))]})
 	production.append({"text": "All output ×%.2f now (pace ×%.2f · morale ×%.2f)" % [r["output_multiplier"], r["pace_multiplier"], r["morale_multiplier"]]})
 
 	# Citizens: who works which tile, and the focus new citizens follow.
@@ -807,7 +858,7 @@ func _city_pages(city) -> Dictionary:
 	var cl: PackedStringArray = []
 	cl.append("%d citizen%s for %d whole people. The city centre is worked for free." % [slots, plural.call(slots), slots])
 	if idle > 0:
-		cl.append("%d idle: they go to the best free tile at the end of the round." % idle)
+		cl.append("%d idle: they go to the best free tile at the end of the turn." % idle)
 	cl.append("Click your city's land on the map to move a citizen there, or click a worked tile to take them off.")
 	citizens.append({"text": "\n".join(cl)})
 	var fopts: Array = []
@@ -852,10 +903,10 @@ func _city_pages(city) -> Dictionary:
 	if not why.is_empty():
 		lines.append("   morale: " + ", ".join(why))
 	if float(r["rebellion_chance"]) > 0.0:
-		lines.append("REBELLION RISK %d%% this round" % roundi(float(r["rebellion_chance"]) * 100.0))
+		lines.append("REBELLION RISK %d%% this turn" % roundi(float(r["rebellion_chance"]) * 100.0))
 	if city.last_report.get("rebelled", false):
-		lines.append("%.1f people rebelled last round" % float(city.last_report["rebels"]))
-	lines.append("Manpower %.1f  (+%.1f a round, ×%.2f stamina)" % [city.manpower, r["manpower_produced"], r["stamina_multiplier"]])
+		lines.append("%.1f people rebelled last turn" % float(city.last_report["rebels"]))
+	lines.append("Manpower %.1f  (+%.1f a turn, ×%.2f stamina)" % [city.manpower, r["manpower_produced"], r["stamina_multiplier"]])
 	population.append({"text": "\n".join(lines)})
 	population.append({"heading": "Borders"})
 	var high := data.border_value("high_morale", 120.0)
@@ -878,7 +929,7 @@ func _city_pages(city) -> Dictionary:
 	var cap: float = r["food_cap"]
 	var flines: PackedStringArray = []
 	flines.append("Stored %.1f / %s" % [r["food_before"], ("%d" % cap) if cap < INF else "∞"])
-	flines.append("Grown +%.1f  ·  eaten −%.1f  ·  next round %.1f" % [prod["food"], r["food_eaten"], r["food_after"]])
+	flines.append("Grown +%.1f  ·  eaten −%.1f  ·  next turn %.1f" % [prod["food"], r["food_eaten"], r["food_after"]])
 	if float(r["food_wasted"]) > 0.0:
 		flines.append("%.1f food spoils (storage full)" % r["food_wasted"])
 	if r["starving"]:
@@ -893,11 +944,11 @@ func _city_pages(city) -> Dictionary:
 	agriculture.append({"heading": "Rations"})
 	agriculture.append({"choice": "rations", "title": "Rations", "options": [["half", "Half"], ["normal", "Normal"], ["extra", "Extra"]], "selected": city.rations})
 	var rat: Dictionary = data.rations(city.rations)
-	agriculture.append({"text": "Each person eats ×%.1f · stamina %+d, morale %+d a round" % [
+	agriculture.append({"text": "Each person eats ×%.1f · stamina %+d, morale %+d a turn" % [
 		float(rat.get("food_use", 1.0)), roundi(float(rat.get("stamina", 0.0))), roundi(float(rat.get("morale", 0.0)))]})
 
 	# Economics: the city's income and its districts.
-	var economics: Array = [{"heading": "This city each round"}]
+	var economics: Array = [{"heading": "This city each turn"}]
 	var elines: PackedStringArray = []
 	elines.append("Gold %+.1f · Wood %+.1f · Stone %+.1f" % [prod["gold"], prod["wood"], prod["stone"]])
 	var upkeep: Dictionary = r.get("upkeep", {})
@@ -956,7 +1007,7 @@ func _cost_text(cost: Dictionary, people: float, rounds: int) -> String:
 	if people > 0.0:
 		parts.append("%d population" % roundi(people))
 	if rounds > 0:
-		parts.append("%d round%s" % [rounds, "" if rounds == 1 else "s"])
+		parts.append("%d turn%s" % [rounds, "" if rounds == 1 else "s"])
 	return " · ".join(parts)
 
 
@@ -967,7 +1018,7 @@ func _on_city_action(action_id: String, city) -> void:
 		var t := Vector2i(int(xy[0]), int(xy[1]))
 		if action_id.begins_with("unwork:"):
 			if state.stop_working(city, t):
-				hud.show_message("Citizen taken off %s. They are idle until you place them or the round ends" % _tile_short(t))
+				hud.show_message("Citizen taken off %s. They are idle until you place them or the turn ends" % _tile_short(t))
 		else:
 			var why := state.can_work_tile(city, t)
 			var left = state.work_tile(city, t)
@@ -1009,7 +1060,7 @@ func _on_action(action_id: String) -> void:
 		var type_id := action_id.get_slice(":", 1)
 		var tier := int(action_id.get_slice(":", 2)) if action_id.get_slice_count(":") > 2 else 1
 		if city != null and state.start_training(city, type_id, tier):
-			hud.show_message("%s will be ready in %s in about %d rounds" % [data.unit_name(type_id), city.city_name, state.training_rounds_left(city)])
+			hud.show_message("%s will be ready in %s in about %d turns" % [data.unit_name(type_id), city.city_name, state.training_rounds_left(city)])
 	elif action_id == "hire_general":
 		var city = state.city_at(c)
 		var g = state.hire_general(city) if city != null else null
@@ -1036,7 +1087,7 @@ func _on_action(action_id: String) -> void:
 			if sent == army:
 				hud.show_message("%d unit%s joined %s" % [ids.size(), "" if ids.size() == 1 else "s", state.unit_label(army)])
 			elif sent != null:
-				hud.show_message("%d unit%s set out for %s: about %d round%s" % [ids.size(), "" if ids.size() == 1 else "s", state.unit_label(army), state.detachment_rounds_left(sent), "" if state.detachment_rounds_left(sent) == 1 else "s"])
+				hud.show_message("%d unit%s set out for %s: about %d turn%s" % [ids.size(), "" if ids.size() == 1 else "s", state.unit_label(army), state.detachment_rounds_left(sent), "" if state.detachment_rounds_left(sent) == 1 else "s"])
 	elif action_id.begins_with("garrison:"):
 		var city = state.city_at(c)
 		var camp = state.get_camp(int(action_id.get_slice(":", 1)))
@@ -1045,13 +1096,13 @@ func _on_action(action_id: String) -> void:
 			var sent = state.send_to_camp(city, camp, ids)
 			if sent != null:
 				var r := state.detachment_rounds_left(sent)
-				hud.show_message("%d unit%s set out for %s: about %d round%s" % [ids.size(), "" if ids.size() == 1 else "s", camp.camp_name, r, "" if r == 1 else "s"])
+				hud.show_message("%d unit%s set out for %s: about %d turn%s" % [ids.size(), "" if ids.size() == 1 else "s", camp.camp_name, r, "" if r == 1 else "s"])
 	elif action_id == "build_camp":
 		if unit != null and state.start_camp(unit):
-			hud.show_message("Camp started: ready in %d rounds" % state.job_rounds_left(unit))
+			hud.show_message("Camp started: ready in %d turns" % state.job_rounds_left(unit))
 	elif action_id == "repair_camp":
 		if unit != null and state.start_repair(unit):
-			hud.show_message("Repairs started: about %d rounds" % state.job_rounds_left(unit))
+			hud.show_message("Repairs started: about %d turns" % state.job_rounds_left(unit))
 	elif action_id.begins_with("station:"):
 		if unit != null and state.station_troop(unit, int(action_id.get_slice(":", 1))):
 			hud.show_message("Unit stationed at %s" % state.camp_near(unit.owner_id, unit.coord).camp_name)
@@ -1094,10 +1145,10 @@ func _on_action(action_id: String) -> void:
 	elif action_id.begins_with("build:"):
 		var imp_id := action_id.trim_prefix("build:")
 		if unit != null and state.start_building(unit, imp_id):
-			hud.show_message("%s started: ready in about %d rounds" % [data.improvement_name(imp_id), state.job_rounds_left(unit)])
+			hud.show_message("%s started: ready in about %d turns" % [data.improvement_name(imp_id), state.job_rounds_left(unit)])
 	elif action_id == "clear":
 		if unit != null and state.start_clearing(unit):
-			hud.show_message("Clearing started: done in %d rounds" % state.job_rounds_left(unit))
+			hud.show_message("Clearing started: done in %d turns" % state.job_rounds_left(unit))
 	_refresh_round()
 	map_view.refresh()
 	_show_selection(c)
@@ -1119,7 +1170,7 @@ func _refresh_round() -> void:
 	if player != null:
 		hud.show_treasury("Gold %d  ·  Wood %d  ·  Stone %d" % [
 			roundi(player.treasury["gold"]), roundi(player.treasury["wood"]), roundi(player.treasury["stone"])])
-	hud.show_round("Year %d  ·  %s, month %d  ·  Round %d" % [
+	hud.show_round("Year %d  ·  %s, month %d  ·  Turn %d" % [
 		state.year(), data.season_name(state.season()), state.month_of_season(), state.round_number])
 
 
@@ -1174,3 +1225,25 @@ func _describe_tile(c: Vector2i) -> String:
 		lines.append("")
 		lines.append("%s  ·  population %.1f  ·  morale %d  ·  food %d" % [city.city_name, city.population, roundi(city.morale), roundi(city.food)])
 	return "\n".join(lines)
+
+
+# --- Settings (Options panel) ---
+
+## Music volume and the season effect switches, kept between games in user://settings.cfg.
+func _load_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_PATH)  # a missing file just leaves the defaults
+	music.set_volume(float(cfg.get_value("audio", "music_volume", music.volume)))
+	music.set_muted(bool(cfg.get_value("audio", "music_muted", false)))
+	season_fx.effects_enabled = bool(cfg.get_value("view", "season_effects", true))
+	season_fx.transition_enabled = bool(cfg.get_value("view", "season_transition", season_fx.transition_enabled))
+	hud.set_options(music.volume, music.muted, season_fx.effects_enabled, season_fx.transition_enabled)
+
+
+func _save_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("audio", "music_volume", music.volume)
+	cfg.set_value("audio", "music_muted", music.muted)
+	cfg.set_value("view", "season_effects", season_fx.effects_enabled)
+	cfg.set_value("view", "season_transition", season_fx.transition_enabled)
+	cfg.save(SETTINGS_PATH)

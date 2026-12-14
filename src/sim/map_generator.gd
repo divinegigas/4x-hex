@@ -93,10 +93,16 @@ static func generate(data, map_seed: int, overrides: Dictionary = {}) -> HexMap:
 		assigned[land_by_elev[land_n - 1 - i]] = "mountains"
 	for i in clampi(hills_n, 0, maxi(0, land_n - mountain_n)):
 		assigned[land_by_elev[land_n - 1 - mountain_n - i]] = "hills"
-	# Lakes that ended up touching a converted lake-coast join the coast too.
-	for c in coords:
-		if assigned.get(c, "") == "lake" and _touches(c, assigned, SALT):
-			assigned[c] = "coast"
+	# Lakes that ended up touching a converted lake-coast join the coast too,
+	# repeated until none do (a chain of lake tiles can run back up the scan
+	# order; the 156 x 107 map showed this).
+	var spread := true
+	while spread:
+		spread = false
+		for c in coords:
+			if assigned.get(c, "") == "lake" and _touches(c, assigned, SALT):
+				assigned[c] = "coast"
+				spread = true
 
 	# Swamps: wet and low.
 	var rest := _unassigned(coords, assigned)
