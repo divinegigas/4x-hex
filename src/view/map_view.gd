@@ -239,9 +239,7 @@ func bind(game_state: GameState) -> void:
 	_wave_order.clear()
 	_wave_flipped.clear()
 	_flip_time = 0.0
-	geometry.build(state.map.tiles.keys(), func(c: Vector2i) -> float:
-		return state.data.terrain_elevation(state.map.get_tile(c).terrain)
-	)
+	geometry.build(state.map.tiles.keys(), draw_elevation)
 	for b in _bands:
 		remove_child(b)
 		b.queue_free()
@@ -677,8 +675,43 @@ func hold_season_change() -> bool:
 	return true
 
 func _on_terrain_changed(c: Vector2i) -> void:
-	geometry.rebuild_tile(c, state.data.terrain_elevation(state.map.get_tile(c).terrain))
+	geometry.rebuild_tile(c, draw_elevation(c))
 	refresh()
+
+
+## River mouths: a river tile next to the sea or a lake is drawn as a shore
+## tile at that water's height (an estuary: sand banks with the channel open to
+## the river and the water), and the river tile behind it sits part way down
+## (view.json river_mouth.upstream_drop), so the river steps down to the sea
+## instead of ending in a wall. Returns the shore terrain it opens into, or "".
+func river_mouth(c: Vector2i) -> String:
+	var tile = state.map.get_tile(c)
+	if tile == null or tile.terrain != "river":
+		return ""
+	var best := ""
+	for d in 6:
+		var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
+		if n != null and _shore_terrains.has(n.terrain):
+			if best == "" or state.data.terrain_elevation(n.terrain) < state.data.terrain_elevation(best):
+				best = n.terrain
+	return best
+
+
+## The height a tile is drawn at (terrain elevation, with river mouths lowered).
+func draw_elevation(c: Vector2i) -> float:
+	var tile = state.map.get_tile(c)
+	var e := state.data.terrain_elevation(tile.terrain)
+	if tile.terrain != "river":
+		return e
+	var mouth := river_mouth(c)
+	if mouth != "":
+		return state.data.terrain_elevation(mouth)
+	var drop := float(_cfg.get("river_mouth", {}).get("upstream_drop", 0.5))
+	for d in 6:
+		var m := river_mouth(c + Hex.DIRECTIONS[d])
+		if m != "":
+			e = minf(e, lerpf(e, state.data.terrain_elevation(m), drop))
+	return e
 
 
 # --- Terrain mesh ---
@@ -714,14 +747,20 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 				elif state.data.terrain_water(n.terrain) != "":
 					weak |= 1 << d
 		var coast := -1
-		if _shore_terrains.has(tile.terrain):
+		var terrain: String = tile.terrain
+		var mouth := river_mouth(c)
+		if mouth != "":
+			terrain = mouth
+			strong = 0
+			weak = 0
+		if _shore_terrains.has(terrain):
 			# Shore tiles: the one whose land sides match the land around it.
 			coast = 0
 			for d in 6:
 				var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
 				if n == null or state.data.terrain_water(n.terrain) != "":
 					coast |= 1 << d
-		var ground := art.terrain_sprite(tile.terrain, c, winter, tile.improvement, strong, weak, coast)
+		var ground := art.terrain_sprite(terrain, c, winter, tile.improvement, strong, weak, coast)
 		if art.is_shore(ground):
 			# Shore tiles hold land and water, with the water's shade baked in,
 			# so they take the "shore" tint instead of the water terrain's.

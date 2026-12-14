@@ -140,10 +140,13 @@ per city in `Economy.improvement_effects`. Training and building advance in
 Military camps wait for combat engineers (step 5). Settlers don't eat yet.
 
 Borders and city screen (Dec 11, on top of step 4): a city claims free tiles out to
-`city_claim_radius` (2); which of them yield is now set by citizens (below). `City.border_radius` grows a ring for every `borders.population_per_ring`
+`city_claim_radius` (2); which of them yield is now set by citizens (below). The border then grows one tile (Dec 14) for every `borders.population_per_hex`
 people grown while morale >= `borders.high_morale` (`GameState._advance_border`, after the economy
-resolves), or when bought (`can_buy_border` / `buy_border`, gold price rises per ring). Growth never
-takes owned tiles and stops at `borders.max_radius`; a grown ring is a `"border"` round event. The
+resolves), or when bought (`can_buy_border` / `buy_border`, gold price rises per tile added,
+`City.border_tiles_added`). The tile is `next_border_tile`: free land next to the border, nearest
+the centre, then best `tile_score`. Growth never takes owned tiles or goes past
+`borders.max_radius`; `City.border_radius` is the farthest claimed tile; each tile is a `"border"`
+round event. The
 city screen (`Hud.show_city_screen`) is a tabbed panel on the right: main.gd builds each tab as
 blocks (heading, text, numbered actions, choice rows) in `_city_pages`. Choice rows send
 `"pace:<id>"` / `"rations:<id>"` through `action_pressed`; Q/E switch tabs, 1-9 press the open tab's

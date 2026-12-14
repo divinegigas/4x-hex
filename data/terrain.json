@@ -117,7 +117,7 @@
     },
     "swamp": {
       "name": "Swamp",
-      "elevation": 0.5,
+      "elevation": 1.0,
       "base": {
         "passable": true,
         "move_cost": 3.0,

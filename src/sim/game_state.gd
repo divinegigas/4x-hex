@@ -20,6 +20,9 @@ const Camp = preload("res://src/sim/camp.gd")
 const Supply = preload("res://src/sim/supply.gd")
 const Battle = preload("res://src/sim/battle.gd")
 
+## "No tile" for functions that return a coordinate.
+const NO_TILE := Vector2i(-99999, -99999)
+
 var data: GameData
 var map: HexMap
 ## 1-based. Every round is one month; a season is data.rounds_per_season
@@ -65,6 +68,13 @@ func rounds_per_year() -> int:
 ## 0-based month of the year (0 is the first month of spring).
 func month() -> int:
 	return (round_number - 1) % rounds_per_year()
+
+
+## Month of the year as the player sees it: 1 is the first month of spring,
+## counting up to 12 (Arlo, Dec 14). Follows the calendar, so an early or late
+## winter changes the season shown, not the month number.
+func month_of_year() -> int:
+	return month() + 1
 
 
 ## Season of the current round, after any early or late winter.
@@ -169,7 +179,7 @@ func found_city(owner_id: int, at: Vector2i, display_name: String) -> City:
 	return city
 
 
-# --- Borders (control range): grow with population at high morale, or bought with gold ---
+# --- Borders (control range): grow a tile at a time with population at high morale, or bought with gold ---
 
 ## Claim every unowned tile within `radius` of the city. Tiles another city or
 ## faction already owns are never taken. Returns how many tiles were claimed.
@@ -185,14 +195,51 @@ func _claim_within(city: City, radius: int) -> int:
 	return claimed
 
 
-## Unowned tiles the city's next ring of border would claim.
-func free_tiles_in_next_ring(city: City) -> int:
-	var count := 0
-	for c in Hex.within(city.coord, city.border_radius + 1):
+## Free tiles the border could take next: unowned land next to one of this
+## city's tiles, within border_max_radius of its centre.
+func border_candidates(city: City) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var seen := {}
+	var max_r := border_max_radius()
+	for c in Hex.within(city.coord, max_r):
 		var tile := map.get_tile(c)
-		if tile != null and tile.owner_id < 0:
-			count += 1
-	return count
+		if tile == null or tile.owner_id >= 0 or seen.has(c):
+			continue
+		for d in Hex.DIRECTIONS:
+			var n := map.get_tile(c + d)
+			if n != null and n.city_id == city.id:
+				seen[c] = true
+				out.append(c)
+				break
+	return out
+
+
+## The tile the border takes next: the nearest to the city first, then the one
+## the city's focus likes best, ties to the lower coordinate (replays exactly).
+## NO_TILE when there is none.
+func next_border_tile(city: City) -> Vector2i:
+	var best := NO_TILE
+	var best_d := 0
+	var best_s := 0.0
+	for c in border_candidates(city):
+		var d := Hex.distance(c, city.coord)
+		var sc := tile_score(city, c)
+		var better := best == NO_TILE or d < best_d
+		if not better and d == best_d:
+			if not is_equal_approx(sc, best_s):
+				better = sc > best_s
+			else:
+				better = c.y < best.y or (c.y == best.y and c.x < best.x)
+		if better:
+			best = c
+			best_d = d
+			best_s = sc
+	return best
+
+
+## How many free tiles the border could still take (0 = it can't grow).
+func free_border_tiles(city: City) -> int:
+	return border_candidates(city).size()
 
 
 func border_max_radius() -> int:
@@ -204,34 +251,37 @@ func border_morale_ok(city: City) -> bool:
 	return city.morale >= data.border_value("high_morale", 120.0)
 
 
-## Push the border out one ring and claim what is free there. Returns the
-## number of tiles claimed, or -1 when the border is already at its maximum.
+## Push the border out by one tile (Arlo, Dec 14: one hex at a time, not a
+## whole ring). Returns 1, or -1 when there is no free tile within reach.
 func grow_border(city: City) -> int:
-	if city.border_radius >= border_max_radius():
+	var c := next_border_tile(city)
+	if c == NO_TILE:
 		return -1
-	city.border_radius += 1
-	var claimed := _claim_within(city, city.border_radius)
+	var tile := map.get_tile(c)
+	tile.owner_id = city.owner_id
+	tile.city_id = city.id
+	city.border_tiles_added += 1
+	city.border_radius = maxi(city.border_radius, Hex.distance(c, city.coord))
 	sync_citizens(city)
-	last_round_events.append({"kind": "border", "city_id": city.id, "radius": city.border_radius, "claimed": claimed})
-	return claimed
+	last_round_events.append({"kind": "border", "city_id": city.id, "coord": c, "radius": city.border_radius, "claimed": 1})
+	return 1
 
 
-## Gold for the next ring: base + per_ring x rings added since founding.
+## Gold for the next tile: base + per_hex x tiles added since founding.
 func border_buy_cost(city: City) -> float:
-	var added := maxi(0, city.border_radius - int(data.econ("city_claim_radius", 1)))
-	return data.border_value("buy_gold_base", 40.0) + data.border_value("buy_gold_per_ring", 20.0) * added
+	return data.border_value("buy_gold_base", 15.0) + data.border_value("buy_gold_per_hex", 3.0) * city.border_tiles_added
 
 
-## "" when the city can buy its next ring of border now, otherwise why not.
+## "" when the city can buy its next tile of border now, otherwise why not.
 func can_buy_border(city: City) -> String:
-	if city.border_radius >= border_max_radius():
-		return "Border is at its widest (%d tiles)" % border_max_radius()
-	if free_tiles_in_next_ring(city) == 0:
-		return "No free land in the next ring"
+	if free_border_tiles(city) == 0:
+		if city.border_radius >= border_max_radius():
+			return "Border is at its widest (%d tiles)" % border_max_radius()
+		return "No free land next to the border"
 	return _missing_cost(city, {"gold": border_buy_cost(city)})
 
 
-## Pay gold and push the border out one ring. Returns false if it can't.
+## Pay gold and push the border out one tile. Returns false if it can't.
 func buy_border(city: City) -> bool:
 	if can_buy_border(city) != "":
 		return false
@@ -240,20 +290,19 @@ func buy_border(city: City) -> bool:
 	return true
 
 
-## End of round: people grown while morale was high count toward the next ring.
+## End of round: people grown while morale was high count toward the next tile.
 ## Growth at lower morale, and people lost, don't move the border either way.
 func _advance_border(city: City, report: Dictionary) -> void:
 	var grown := float(report["population_after"]) - float(report["population_before"])
 	if grown <= 0.0 or float(report["morale_before"]) < data.border_value("high_morale", 120.0):
 		return
-	var per_ring := data.border_value("population_per_ring", 2.0)
-	if city.border_radius >= border_max_radius():
-		city.border_progress = minf(city.border_progress + grown, per_ring)
-		return
+	var per_hex := data.border_value("population_per_hex", 1.0)
 	city.border_progress += grown
-	while city.border_progress >= per_ring and city.border_radius < border_max_radius():
-		city.border_progress -= per_ring
-		grow_border(city)
+	while city.border_progress >= per_hex:
+		if grow_border(city) < 0:
+			city.border_progress = minf(city.border_progress, per_hex)
+			return
+		city.border_progress -= per_hex
 
 
 # --- Citizens: one worked tile per whole person (Arlo, Dec 11) ---

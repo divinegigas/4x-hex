@@ -11,12 +11,15 @@
 ## baked atlas ships with the game. Characters (KayKit Skeletons and Adventurers,
 ## CC0) are in tools/kaykit_source/characters: rigged .glb files, posed by
 ## playing one frame of an animation, keeping their own textures.
+## Desert dune and swamp tiles come from tools/terrain_source (made by
+## tools/make_terrain_tiles.py in Blender).
 ## Shore tiles come from tools/shore_source (made by tools/make_shores.py in
 ## Blender); they carry vertex colours instead of the palette texture.
 extends SceneTree
 
 const SOURCE_DIR := "res://tools/kaykit_source/"
 const SHORE_DIR := "res://tools/shore_source/"
+const TERRAIN_DIR := "res://tools/terrain_source/"
 const CONFIG_PATH := "res://tools/kaykit_bake.json"
 const VIEW_PATH := "res://data/view.json"
 const OUT_PNG := "res://assets/tiles/kaykit_atlas.png"
@@ -85,7 +88,7 @@ func _run() -> void:
 	px_per_unit = hex_size / KAYKIT_HEX_RADIUS * float(cfg.get("supersample", 1.5))
 	_work_dir = ProjectSettings.globalize_path("user://kaykit_bake/")
 	DirAccess.make_dir_recursive_absolute(_work_dir)
-	for dir in [SOURCE_DIR, SOURCE_DIR + "characters/", SHORE_DIR]:
+	for dir in [SOURCE_DIR, SOURCE_DIR + "characters/", SHORE_DIR, TERRAIN_DIR]:
 		if not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(dir)):
 			continue
 		for f in DirAccess.get_files_at(dir):
@@ -212,14 +215,21 @@ func _bake_icons() -> void:
 		out.save_png(ProjectSettings.globalize_path(ICON_DIR + name + ".png"))
 
 
-## Bake only the named characters or buildings (building names with colour,
-## e.g. mine_blue) into separate PNGs, for tuning poses and props.
+## Bake only the named tiles (name@winter for the winter look), characters or
+## buildings (building names with colour, e.g. mine_blue) into separate PNGs, for tuning poses and props.
 func _preview(names: PackedStringArray) -> void:
 	var characters: Dictionary = cfg.get("characters", {})
 	var buildings: Dictionary = cfg.get("buildings", {})
 	for name in names:
 		var parts: Array = []
-		if characters.has(name):
+		var winter := ""
+		var tiles: Dictionary = cfg["tiles"]
+		var base := name.trim_suffix("@winter")
+		if tiles.has(base):
+			parts = tiles[base]["parts"]
+			if base != name:
+				winter = str(tiles[base].get("winter", "snow"))
+		elif characters.has(name):
 			parts = characters[name]["parts"]
 		else:
 			for b in buildings:
@@ -231,9 +241,9 @@ func _preview(names: PackedStringArray) -> void:
 						parts = [{"model": model, "scale": float(entry.get("scale", cfg.get("building_scale", 0.6)))}]
 						parts.append_array(entry.get("props", []))
 		if parts.is_empty():
-			push_error("No character or building named " + name)
+			push_error("No tile, character or building named " + name)
 			continue
-		var shot := await _shoot(parts, 0.0, "", false)
+		var shot := await _shoot(parts, 0.0, winter, tiles.has(base))
 		if characters.has(name):
 			_finish_character(shot, characters[name])
 		else:
