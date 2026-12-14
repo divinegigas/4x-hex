@@ -15,6 +15,7 @@ signal ravage_pressed
 signal action_pressed(action_id: String)
 signal city_screen_closed
 signal next_unit_pressed
+signal supply_pressed
 ## Options panel (music and season effects); main.gd applies and saves them.
 signal music_volume_changed(value: float)
 signal music_muted_changed(muted: bool)
@@ -40,6 +41,7 @@ const CITY_TABS := [["production", "Production"], ["military", "Military"], ["ci
 
 var _top_bar: PanelContainer
 var _season_label: Label
+var _supply_button: Button
 var _resource_labels := {}  # resource -> Label beside its icon on the top bar
 var _map_type_button: Button
 var _tile_panel: PanelContainer
@@ -74,7 +76,7 @@ func _ready() -> void:
 	add_child(_top_bar)
 	_top_bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
+	row.add_theme_constant_override("separation", 6)
 	_top_bar.add_child(row)
 	_season_label = Label.new()
 	_season_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -90,7 +92,7 @@ func _ready() -> void:
 		var path := "res://assets/ui/icons/%s.png" % key
 		if ResourceLoader.exists(path):
 			icon.texture = load(path)
-		icon.custom_minimum_size = Vector2(30, 30)
+		icon.custom_minimum_size = Vector2(26, 26)
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		icon.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -98,7 +100,7 @@ func _ready() -> void:
 		var label := Label.new()
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		label.add_theme_color_override("font_color", Color("#e8c15a"))
-		label.custom_minimum_size = Vector2(34, 0)
+		label.custom_minimum_size = Vector2(22, 0)
 		item.add_child(label)
 		row.add_child(item)
 		_resource_labels[key] = label
@@ -109,6 +111,10 @@ func _ready() -> void:
 	var next := _make_button("Next unit  [Tab]", next_unit_pressed)
 	next.tooltip_text = "Select your next unit that can still act"
 	row.add_child(next)
+	_supply_button = _make_button("Supply  [L]", supply_pressed)
+	_supply_button.toggle_mode = true
+	_supply_button.tooltip_text = "Show your supply zone, supply lines and cut-off camps"
+	row.add_child(_supply_button)
 	var opts := Button.new()
 	opts.text = "Options"
 	opts.custom_minimum_size = BUTTON_SIZE
@@ -222,6 +228,11 @@ func set_options(volume: float, muted: bool, effects: bool, transition: bool) ->
 	_mute_box.set_pressed_no_signal(muted)
 	_effects_box.set_pressed_no_signal(effects)
 	_transition_box.set_pressed_no_signal(transition)
+
+
+## Keep the Supply button's pressed look in step with the L key.
+func set_supply_shown(on: bool) -> void:
+	_supply_button.set_pressed_no_signal(on)
 
 
 func set_muted(muted: bool) -> void:

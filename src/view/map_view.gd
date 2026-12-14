@@ -40,6 +40,7 @@ const BAND_ROWS := 6
 ## (edge i runs from corner i to corner i + 1; see HexLayout.corners).
 const DIR_TO_EDGE := [0, 5, 4, 3, 2, 1]
 const Hex = preload("res://src/sim/hex.gd")
+const Supply = preload("res://src/sim/supply.gd")
 
 var layout: HexLayout
 var geometry: IsoMapGeometry
@@ -81,6 +82,14 @@ var _grid_alpha := 0.1
 var _ravaged_darken := 0.45
 ## coord -> owner id of the city there (rebuilt on refresh).
 var _city_owner := {}
+## Camp tiles -> owner (roads run into camps as they do into cities).
+var _camp_owner := {}
+## Whose supply zone, lines and cut-off camps the overlay shows (-1: none).
+## main.gd sets it while an army or engineer is selected, or with the
+## Logistics view (L). Settings: view.json supply_view.
+var supply_owner := -1
+var _supply_mesh: ArrayMesh = null
+var _supply_cut: Array = []  # camp coords with no supply line
 ## Season sweep (season change): while it runs, bands not yet flipped keep
 ## drawing the old season. `_wave_order` lists band indices in flip order
 ## (visible bands top to bottom first, then the rest); `_wave_done` is how many
@@ -309,6 +318,10 @@ func refresh() -> void:
 	_city_owner.clear()
 	for city in state.cities:
 		_city_owner[city.coord] = city.owner_id
+	_camp_owner.clear()
+	for camp in state.camps:
+		_camp_owner[camp.coord] = camp.owner_id
+	_supply_mesh = null
 	var dirty := {}
 	for i in _bands.size():
 		var band := _bands[i]
@@ -532,7 +545,7 @@ func _band_signature(band: TerrainBand, season: String) -> int:
 	var parts := PackedStringArray([season])
 	for c in band.coords:
 		var t = state.map.tiles[c]
-		parts.append("%s%d%s%d%d" % [t.terrain, t.owner_id, t.improvement, int(t.ravaged_seasons > 0), int(_city_owner.get(c, -1))])
+		parts.append("%s%d%s%d%d%d%d" % [t.terrain, t.owner_id, t.improvement, int(t.ravaged_seasons > 0), int(_city_owner.get(c, -1)), t.road_owner, int(_camp_owner.get(c, -1))])
 	return "".join(parts).hash()
 
 
@@ -703,6 +716,7 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 		if _grid_alpha > 0.0:
 			for i in 6:
 				_add_line_uv(verts, uvs, cols, top[i], top[(i + 1) % 6], 1.0, grid, white_uv)
+		_add_road(verts, uvs, cols, c, tile, white_uv, winter)
 		if tile.savage_spawn:
 			var lair := art.lair_sprite(c)
 			if lair != "":
@@ -733,6 +747,141 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	return mesh
+
+
+## A road (build step 6) on the ground: a dirt strip from the tile centre to
+## the middle of each side that meets another road, city or camp. Cities and
+## camps draw the half that leads out to an adjoining road, so the two halves
+## meet on the shared edge. Settings: view.json road.
+func _add_road(verts: PackedVector2Array, uvs: PackedVector2Array, cols: PackedColorArray, c: Vector2i, tile, white_uv: Vector2, winter: bool) -> void:
+	var is_road: bool = tile.road_owner >= 0
+	var is_hub := _city_owner.has(c) or _camp_owner.has(c)
+	if not is_road and not is_hub:
+		return
+	var cfg: Dictionary = _cfg.get("road", {})
+	var center: Vector2 = geometry.centers[c]
+	var top: PackedVector2Array = geometry.tops[c]
+	var dirs: Array[int] = []
+	for d in 6:
+		var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
+		if n == null:
+			continue
+		var nc: Vector2i = c + Hex.DIRECTIONS[d]
+		if n.road_owner >= 0 or (is_road and (_city_owner.has(nc) or _camp_owner.has(nc))):
+			dirs.append(d)
+	if dirs.is_empty() and not is_road:
+		return
+	var w := layout.size * float(cfg.get("width", 0.16))
+	var edge := Color(str(cfg.get("edge_color", "#2a2016")))
+	var fill := Color(str(cfg.get("winter_color" if winter else "color", "#8a6c48")))
+	for pass_i in 2:
+		var width := w * (1.45 if pass_i == 0 else 1.0)
+		var col := edge if pass_i == 0 else fill
+		for d in dirs:
+			var e: int = DIR_TO_EDGE[d]
+			var mid := (top[e] + top[(e + 1) % 6]) * 0.5
+			_add_line_uv(verts, uvs, cols, center, mid, width, col, white_uv)
+		if is_road:
+			var hub := PackedVector2Array()
+			for k in 8:
+				hub.append(center + Vector2.from_angle(TAU * k / 8.0) * Vector2(width * 0.62, width * 0.62 * layout.y_scale))
+			_add_poly_uv(verts, uvs, cols, hub, col, white_uv)
+
+
+## The supply view (build step 6) for `supply_owner`: a faint wash over every
+## supplied tile (green where a city or connected camp reaches, amber where
+## only a cut-off camp's store does), a line around the zone's edge, and the
+## supply lines from each camp back along the roads. Built once per refresh.
+func _build_supply_mesh() -> ArrayMesh:
+	var verts := PackedVector2Array()
+	var cols := PackedColorArray()
+	var cfg: Dictionary = _cfg.get("supply_view", {})
+	var ok_fill := Color(str(cfg.get("fill", "#7fd09a22")))
+	var store_fill := Color(str(cfg.get("store_fill", "#e0a84028")))
+	var ok_edge := Color(str(cfg.get("edge", "#8fe0aa")))
+	var store_edge := Color(str(cfg.get("store_edge", "#e8b050")))
+	var line_col := Color(str(cfg.get("line", "#f0e0a0")))
+	var edge_w := float(cfg.get("edge_width", 2.5))
+	var net := Supply.network(state, supply_owner)
+	var zone := Supply.zone(state, supply_owner, net)
+	_supply_cut.clear()
+	for camp in state.camps:
+		if camp.owner_id == supply_owner and net["cut"].has(camp.id):
+			_supply_cut.append(camp.coord)
+	for c in zone:
+		if not geometry.tops.has(c):
+			continue
+		var connected: bool = zone[c]
+		_add_poly(verts, cols, geometry.tops[c], ok_fill if connected else store_fill)
+	for c in zone:
+		if not geometry.tops.has(c):
+			continue
+		var connected: bool = zone[c]
+		var top: PackedVector2Array = geometry.tops[c]
+		var center: Vector2 = geometry.centers[c]
+		for d in 6:
+			var n: Vector2i = c + Hex.DIRECTIONS[d]
+			if zone.has(n) and (zone[n] == connected or connected == false):
+				continue
+			var e: int = DIR_TO_EDGE[d]
+			var a: Vector2 = center + (top[e] - center) * 0.94
+			var b: Vector2 = center + (top[(e + 1) % 6] - center) * 0.94
+			_add_line(verts, cols, a, b, edge_w + 2.0, Color(0, 0, 0, 0.45))
+			_add_line(verts, cols, a, b, edge_w, ok_edge if connected else store_edge)
+	# Supply lines: dashes along the road from each camp back to its source.
+	var dash := float(cfg.get("dash", 9.0))
+	for line in net["lines"]:
+		var pts: Array = []
+		for c in line:
+			if geometry.centers.has(c):
+				pts.append(geometry.centers[c])
+		var on := true
+		var left := dash
+		for i in range(pts.size() - 1):
+			var a: Vector2 = pts[i]
+			var b: Vector2 = pts[i + 1]
+			var seg := a.distance_to(b)
+			var t := 0.0
+			while t < seg:
+				var step := minf(left, seg - t)
+				if on:
+					_add_line(verts, cols, a.lerp(b, t / seg), a.lerp(b, (t + step) / seg), 3.0, line_col)
+				t += step
+				left -= step
+				if left <= 0.0:
+					on = not on
+					left = dash
+	if verts.is_empty():
+		return null
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_COLOR] = cols
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+## Show `owner_id`'s supply zone on the map, or hide it with -1.
+func set_supply_view(owner_id: int) -> void:
+	if owner_id == supply_owner:
+		return
+	supply_owner = owner_id
+	_supply_mesh = null
+	_overlay.queue_redraw()
+
+
+## A cut-off camp: a red ring with a cross by the tent.
+func _draw_cut_mark(canvas: CanvasItem, c: Vector2i) -> void:
+	var camp = state.camp_at(c)
+	if camp == null:
+		return
+	var at := _camp_at(camp) + Vector2(layout.size * 0.42, -layout.size * 0.62)
+	var r := 8.0
+	canvas.draw_circle(at, r, Color(0.06, 0.05, 0.08, 0.92))
+	canvas.draw_arc(at, r, 0.0, TAU, 20, Color("#d8453a"), 2.0)
+	canvas.draw_line(at + Vector2(-4, -4), at + Vector2(4, 4), Color("#d8453a"), 2.0)
+	canvas.draw_line(at + Vector2(-4, 4), at + Vector2(4, -4), Color("#d8453a"), 2.0)
 
 
 ## One baked sprite as a textured quad, its tile-centre origin at `at`.
@@ -854,6 +1003,12 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 			canvas.draw_polyline(ring, group[1], 3.0)
 		inset -= 0.14  # A later group sits inside an earlier one on shared tiles.
 
+	if supply_owner >= 0:
+		if _supply_mesh == null:
+			_supply_mesh = _build_supply_mesh()
+		if _supply_mesh != null:
+			canvas.draw_mesh(_supply_mesh, null)
+
 	for c in _citizen_marks:
 		if geometry.centers.has(c):
 			_draw_citizen(canvas, geometry.centers[c], _citizen_color)
@@ -900,6 +1055,9 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 	for camp in state.camps:
 		if geometry.centers.has(camp.coord):
 			_camp_tags(canvas, camp)
+	if supply_owner >= 0:
+		for c in _supply_cut:
+			_draw_cut_mark(canvas, c)
 	for city in state.cities:
 		if geometry.centers.has(city.coord):
 			_draw_city_banner(canvas, city, zoom)
