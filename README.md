@@ -49,7 +49,9 @@ experience every round. A city can also send reserve units to an army anywhere o
 they march on their own at the end of each round and join when they reach it. Combat
 engineers (also on the Military tab) build camps in the field and repair them. An army next to
 its camp can station units there, and cities can send reserve units straight to a camp.
-Fighting comes in a later build step.
+Right-click a tile out of reach to march there over several rounds; hovering shows the route
+and how many rounds it takes. Tab skips marching units, Shift+Tab cycles your armies. Armies
+can't enter other factions' cities, camps or armies yet: fighting comes in a later build step.
 
 Touch controls still work for the Android port: drag to pan, pinch to zoom, tap to
 select, tap a blue tile to move.

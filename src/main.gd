@@ -23,6 +23,8 @@ var _actions: Array = []
 ## When a unit stands in one of your cities, the first click shows the unit and
 ## a second click on the same tile shows the city.
 var _focus_city := false
+## The tile the march preview was last drawn for, so hovering doesn't redo the route every frame.
+var _route_tile: Variant = null
 
 const REACH_COLOR := Color("#9fd3ff")
 const BUILD_COLOR := Color("#7ee07e")
@@ -144,10 +146,19 @@ func _on_right_clicked(screen_pos: Vector2) -> void:
 		_move_selected(c)
 	elif unit.job != "":
 		hud.show_message("%s are busy building" % data.unit_name(unit.type_id))
-	elif unit.moves_left <= 0.0:
-		hud.show_message("%s have no moves left this round" % data.unit_name(unit.type_id))
+	elif unit.type_id == "detachment":
+		hud.show_message("Reinforcements march on their own")
 	else:
-		hud.show_message("Too far, or the way is blocked")
+		var why := state.can_march(unit, c)
+		if why != "":
+			hud.show_message(why)
+			return
+		state.order_march(unit, c)
+		if unit.marching:
+			var n := state.march_rounds_left(unit)
+			hud.show_message("%s marching: about %d round%s to go. Press Enter to end the round" % [state.unit_label(unit), n, "" if n == 1 else "s"])
+		map_view.refresh()
+		_select(unit.coord, false)
 
 
 ## Touch (Android, later): a tap on a reachable tile moves the selected unit,
@@ -166,7 +177,34 @@ func _on_tapped(screen_pos: Vector2) -> void:
 
 
 func _on_hovered(screen_pos: Vector2) -> void:
-	map_view.set_hover(null if hud.covers(screen_pos) else _tile_under(screen_pos))
+	var c = null if hud.covers(screen_pos) else _tile_under(screen_pos)
+	map_view.set_hover(c)
+	_preview_route(c)
+
+
+## While one of your pieces is selected, hovering a tile shows the route it
+## would march there and the rounds it takes (right-click to order it).
+func _preview_route(c) -> void:
+	if c == _route_tile:
+		return
+	_route_tile = c
+	var unit = state.get_unit(selected_unit_id)
+	if unit == null or unit.owner_id != 0 or hud.city_screen_open():
+		return
+	if c == null or c == unit.coord or state.can_march(unit, c) != "":
+		_show_unit_route(unit)
+		return
+	var path: Array = state.march_path(unit, c)
+	map_view.set_route(path, state.march_schedule(unit, path))
+
+
+## A marching piece's current route, or none.
+func _show_unit_route(unit) -> void:
+	if unit != null and unit.marching:
+		var path: Array = state.march_path(unit, unit.march_to)
+		map_view.set_route(path, state.march_schedule(unit, path))
+	else:
+		map_view.clear_route()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -175,6 +213,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	var key: int = event.keycode
 	if key == KEY_ENTER or key == KEY_KP_ENTER or key == KEY_SPACE:
 		_on_end_round()
+	elif key == KEY_TAB and event.shift_pressed:
+		_select_next_unit(true)
 	elif key == KEY_TAB:
 		_select_next_unit()
 	elif key == KEY_ESCAPE:
@@ -213,6 +253,8 @@ func _unit_and_city_at(c: Vector2i) -> bool:
 
 func _deselect() -> void:
 	selected_unit_id = -1
+	_route_tile = null
+	map_view.clear_route()
 	_actions = []
 	map_view.clear_selection()
 	map_view.clear_highlights()
@@ -228,11 +270,16 @@ func _move_selected(c: Vector2i) -> void:
 	_select(c)
 
 
-## Select the player's next unit that can still move (Tab), and look at it.
-func _select_next_unit() -> void:
-	var mine: Array = state.units.filter(func(u) -> bool: return u.owner_id == 0 and u.job == "" and u.moves_left > 0.0 and u.type_id != "detachment")
+## Select the player's next unit that can still move and has no march order
+## (Tab), or with `armies_only` the next army whatever it is doing (Shift+Tab).
+func _select_next_unit(armies_only := false) -> void:
+	var mine: Array
+	if armies_only:
+		mine = state.units.filter(func(u) -> bool: return u.owner_id == 0 and u.type_id == "army")
+	else:
+		mine = state.units.filter(func(u) -> bool: return u.owner_id == 0 and u.job == "" and u.moves_left > 0.0 and u.type_id != "detachment" and not u.marching)
 	if mine.is_empty():
-		hud.show_message("No units can act. Press Enter to end the round")
+		hud.show_message("You have no armies yet. Lead one out from a city's Military tab" if armies_only else "No units can act. Press Enter to end the round")
 		return
 	var pick = mine[0]
 	for i in mine.size():
@@ -299,6 +346,14 @@ func _on_end_round() -> void:
 				news.append("Repairs at %s paused: not enough wood" % camp.camp_name)
 		elif e["kind"] == "detachment_home":
 			news.append("%d unit%s returned to %s's reserve" % [int(e["count"]), "" if int(e["count"]) == 1 else "s", where])
+		elif e["kind"] == "march_blocked":
+			var mu = state.get_unit(int(e["unit_id"]))
+			if mu != null and mu.owner_id == 0:
+				news.append("%s found the way blocked and stopped" % state.unit_label(mu))
+		elif e["kind"] == "march_done":
+			var mu = state.get_unit(int(e["unit_id"]))
+			if mu != null and mu.owner_id == 0:
+				news.append("%s arrived" % state.unit_label(mu))
 		elif e["kind"] == "general_level":
 			var g = state.get_general(int(e["general_id"]))
 			if g != null and g.owner_id == 0:
@@ -331,6 +386,8 @@ func _show_selection(c: Vector2i) -> void:
 	var notes: PackedStringArray = []
 	var actions: Array = []
 	map_view.clear_highlights()
+	_route_tile = null
+	_show_unit_route(unit if unit != null and unit.owner_id == 0 else null)
 	if unit != null and unit.owner_id == 0 and not (both and _focus_city):
 		selected_unit_id = unit.id
 		var uname := state.unit_label(unit)
@@ -343,10 +400,14 @@ func _show_selection(c: Vector2i) -> void:
 			var left := state.job_rounds_left(unit)
 			notes.append("%s: %s, %d round%s left" % [uname, state.job_label(unit), left, "" if left == 1 else "s"])
 			actions.append({"id": "stop", "label": "Stop work", "detail": "The work and its cost are lost"})
+		elif unit.marching:
+			var n := state.march_rounds_left(unit)
+			notes.append("%s: marching, about %d round%s to go" % [uname, n, "" if n == 1 else "s"])
+			actions.append({"id": "march_stop", "label": "Stop marching", "detail": "stays here and waits for orders"})
 		elif unit.moves_left > 0.0:
-			notes.append("%s: right-click a blue tile to move" % uname)
+			notes.append("%s: right-click a blue tile to move, or a farther tile to march there" % uname)
 		else:
-			notes.append("%s: no moves left this round" % uname)
+			notes.append("%s: no moves left. Right-click a tile to march there from next round" % uname)
 		if unit.type_id == "army":
 			_army_panel(unit, notes, actions)
 		if bool(data.unit_type(unit.type_id).get("builds_camps", false)) and unit.job == "":
@@ -560,7 +621,9 @@ func _army_panel(army, notes: PackedStringArray, actions: Array) -> void:
 	var g = state.army_general(army)
 	if g != null:
 		notes.append(_general_line(g))
-	notes.append("%d / %d units: %s" % [army.troops.size(), army.troops.size() + state.army_room(army), _troop_summary(army.troops)])
+	notes.append("%d / %d units: %s · moves %s / %s" % [army.troops.size(), army.troops.size() + state.army_room(army), _troop_summary(army.troops),
+		str(snappedf(army.moves_left, 0.1)), str(snappedf(state.unit_max_moves(army), 0.1))])
+	notes.append("Shift+Tab: next army. Armies can't enter other factions' armies, cities or camps until fighting comes")
 	var camp = state.camp_near(army.owner_id, army.coord)
 	if camp != null:
 		notes.append("%s: %d / %d stationed%s" % [camp.camp_name, camp.garrison.size(), state.garrison_cap(camp),
@@ -995,6 +1058,10 @@ func _on_action(action_id: String) -> void:
 	elif action_id.begins_with("ungarrison:"):
 		if unit != null and state.take_from_garrison(unit, int(action_id.get_slice(":", 1))):
 			hud.show_message("Unit joined %s" % state.unit_label(unit))
+	elif action_id == "march_stop":
+		if unit != null:
+			state.cancel_march(unit)
+			hud.show_message("%s stopped" % state.unit_label(unit))
 	elif action_id == "detach_home":
 		if unit != null and unit.type_id == "detachment":
 			state.recall_detachment(unit)

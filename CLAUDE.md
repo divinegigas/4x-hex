@@ -71,7 +71,7 @@ CI (`.github/workflows/tests.yml`) runs the same tests on every push.
 2. [x] One city: resources, food balance, storage cap
 3. [x] Pace, rations, stamina and morale for cities
 4. [x] City expansion: Settlers found cities; Engineers build adjoining districts, farms, mines over rounds
-5. [ ] Combat units and armies led by generals, city reserves, reinforcements, combat engineers, military camps and movement
+5. [x] Combat units and armies led by generals, city reserves, reinforcements, combat engineers, military camps and movement
    (plan in design doc section 15, "Step 5 plan": five PRs, units + reserve -> generals + armies -> reinforcements -> combat engineers + camps -> army orders/display; no fighting until step 7)
 6. [ ] Supply network: radius, camps, roads overlay, connectivity check, starvation
 7. [ ] Auto-resolved combat with the battle preview
@@ -266,6 +266,17 @@ Step 5, piece 4 (combat engineers and camps, Dec 13):
   Reinforcements lists camps, tile info shows camp health and garrison. Map: baked `camp` sprite
   (`view.json` `tile_art.camp`, `camp_marker`) with a garrison tag and a health bar when damaged.
   Figures `unit_combat_engineer(_working)`. Extra CC0 props (tent, weaponrack, crate_long_A, flag_yellow).
+
+Step 5, piece 5 (army orders, Dec 13):
+- `GameState.blocks(owner, coord)`: other factions' cities and camps can't be entered or passed (used by
+  `reachable`, `find_path`, `detachment_path`). Other pieces already block. Step 7 turns this into attacks.
+- March orders: `Unit.marching` / `march_to`. `march_path`, `march_schedule` (round per tile: 0 = start,
+  1 = this round), `can_march`, `order_march` (steps at once), `cancel_march`, `march_rounds_left`.
+  `_begin_round` calls `_step_march` after moves reset; events `march_done` and `march_blocked` (stops).
+  Moving by hand cancels the order.
+- UI: right-click a tile out of reach to march there; hovering shows the route (`map_view.set_route`, gold
+  line, ring and round count at each round's end). Army panel shows moves, a "Stop marching" button and
+  hints. Tab skips marching units; Shift+Tab cycles armies.
 
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).
