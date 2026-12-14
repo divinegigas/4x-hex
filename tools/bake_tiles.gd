@@ -18,6 +18,7 @@ const CONFIG_PATH := "res://tools/kaykit_bake.json"
 const VIEW_PATH := "res://data/view.json"
 const OUT_PNG := "res://assets/tiles/kaykit_atlas.png"
 const OUT_JSON := "res://assets/tiles/kaykit_atlas.json"
+const ICON_DIR := "res://assets/ui/icons/"
 ## KayKit hex: corners 1.1547 units from the centre, flat sides 1.0.
 const KAYKIT_HEX_RADIUS := 1.1547005
 const ATLAS_WIDTH := 2048
@@ -86,6 +87,10 @@ func _run() -> void:
 			await _preview(arg.trim_prefix("--preview=").split(","))
 			quit(0)
 			return
+		if arg == "--icons":
+			await _bake_icons()
+			quit(0)
+			return
 
 	var sprites := {}  # name -> {image, origin}
 	var rivers := []
@@ -136,7 +141,30 @@ func _run() -> void:
 		else:
 			_grade(sprites[name]["image"], grade)
 	_write_atlas(sprites, rivers)
+	await _bake_icons()
 	quit(0)
+
+
+## Top-bar resource icons: each model shot on its own, fitted into a square,
+## outlined and saved as assets/ui/icons/<name>.png.
+func _bake_icons() -> void:
+	var icons: Dictionary = cfg.get("icons", {})
+	var size := int(icons.get("size", 48))
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(ICON_DIR))
+	var items: Dictionary = icons.get("items", {})
+	for name in items:
+		var entry: Dictionary = items[name]
+		var shot := await _shoot(entry["parts"], 0.0, "", false)
+		var img: Image = shot["image"]
+		_grade(img, cfg.get(str(icons.get("grade", "unit_grade")), {}))
+		var inner := size - 6
+		var k := minf(float(inner) / img.get_width(), float(inner) / img.get_height())
+		img.resize(maxi(1, roundi(img.get_width() * k)), maxi(1, roundi(img.get_height() * k)), Image.INTERPOLATE_LANCZOS)
+		img = _outlined(img, Color.html(str(icons.get("outline", "#100c16cc"))))
+		var out := Image.create(size, size, false, Image.FORMAT_RGBA8)
+		out.fill(Color(0, 0, 0, 0))
+		out.blend_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), (Vector2i(size, size) - img.get_size()) / 2)
+		out.save_png(ProjectSettings.globalize_path(ICON_DIR + name + ".png"))
 
 
 ## Bake only the named characters or buildings (building names with colour,
@@ -358,8 +386,8 @@ func _shoot(parts: Array, rot_deg: float, winter: String, is_tile: bool) -> Dict
 		n.rotation_degrees = Vector3(0.0, rot_deg + float(part.get("rot", 0.0)), 0.0)
 		var y := float(part.get("y", 0.0))
 		n.position = Vector3(float(part.get("x", 0.0)), y, float(part.get("z", 0.0))).rotated(Vector3.UP, deg_to_rad(rot_deg))
-		if is_character:
-			pass  # characters keep their own textures
+		if is_character or bool(part.get("own_texture", false)):
+			pass  # characters and models with their own texture keep it
 		elif winter != "":
 			_set_winter(n)
 		else:

@@ -1168,8 +1168,16 @@ func _on_ravage() -> void:
 func _refresh_round() -> void:
 	var player := state.get_faction(0)
 	if player != null:
-		hud.show_treasury("Gold %d  ·  Wood %d  ·  Stone %d" % [
-			roundi(player.treasury["gold"]), roundi(player.treasury["wood"]), roundi(player.treasury["stone"])])
+		var food := 0.0
+		var manpower := 0.0
+		for city in state.cities:
+			if city.owner_id == player.id:
+				food += city.food
+				manpower += city.manpower
+		hud.show_resources({
+			"gold": player.treasury["gold"], "wood": player.treasury["wood"],
+			"stone": player.treasury["stone"], "food": food, "manpower": manpower,
+		})
 	hud.show_round("Year %d  ·  %s, month %d  ·  Turn %d" % [
 		state.year(), data.season_name(state.season()), state.month_of_season(), state.round_number])
 

@@ -21,6 +21,15 @@ signal music_muted_changed(muted: bool)
 signal effects_toggled(on: bool)
 signal transition_toggled(on: bool)
 
+## Resources on the top bar, in order, with the tooltip for each. Icons are
+## baked from free KayKit models (see tools/kaykit_bake.json, icons).
+const RESOURCE_ICONS := {
+	"gold": "Gold in your treasury",
+	"wood": "Wood in your treasury",
+	"stone": "Stone in your treasury",
+	"food": "Food stored in all your cities",
+	"manpower": "Manpower (people ready to train) in all your cities",
+}
 const FONT_SIZE := 15
 const SMALL_FONT := 13
 const BUTTON_SIZE := Vector2(0, 30)
@@ -31,7 +40,7 @@ const CITY_TABS := [["production", "Production"], ["military", "Military"], ["ci
 
 var _top_bar: PanelContainer
 var _season_label: Label
-var _treasury_label: Label
+var _resource_labels := {}  # resource -> Label beside its icon on the top bar
 var _map_type_button: Button
 var _tile_panel: PanelContainer
 var _tile_label: Label
@@ -72,10 +81,27 @@ func _ready() -> void:
 	_season_label.clip_text = true
 	_season_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(_season_label)
-	_treasury_label = Label.new()
-	_treasury_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_treasury_label.add_theme_color_override("font_color", Color("#e8c15a"))
-	row.add_child(_treasury_label)
+	for key in RESOURCE_ICONS:
+		var item := HBoxContainer.new()
+		item.add_theme_constant_override("separation", 2)
+		item.tooltip_text = RESOURCE_ICONS[key]
+		item.mouse_filter = Control.MOUSE_FILTER_PASS
+		var icon := TextureRect.new()
+		var path := "res://assets/ui/icons/%s.png" % key
+		if ResourceLoader.exists(path):
+			icon.texture = load(path)
+		icon.custom_minimum_size = Vector2(30, 30)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.mouse_filter = Control.MOUSE_FILTER_PASS
+		item.add_child(icon)
+		var label := Label.new()
+		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		label.add_theme_color_override("font_color", Color("#e8c15a"))
+		label.custom_minimum_size = Vector2(34, 0)
+		item.add_child(label)
+		row.add_child(item)
+		_resource_labels[key] = label
 	_map_type_button = _make_button("Continents", map_type_pressed)
 	_map_type_button.tooltip_text = "Switch map type and start a new map"
 	row.add_child(_map_type_button)
@@ -210,8 +236,11 @@ func show_map_type(text: String) -> void:
 	_map_type_button.text = text
 
 
-func show_treasury(text: String) -> void:
-	_treasury_label.text = text
+## Top-bar numbers, one per resource beside its icon (keys of RESOURCE_ICONS).
+func show_resources(values: Dictionary) -> void:
+	for key in values:
+		if _resource_labels.has(key):
+			(_resource_labels[key] as Label).text = str(roundi(float(values[key])))
 
 
 func show_tile(text: String) -> void:
