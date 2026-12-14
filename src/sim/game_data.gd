@@ -312,7 +312,7 @@ func _validate() -> void:
 	for sec_name in ["stamina", "morale", "rebellion"]:
 		if not condition.has(sec_name):
 			errors.append("condition.json: missing '%s' section" % sec_name)
-	for id in ["ocean", "coast", "lake", "river", "grassland", "plains", "forest", "hills", "mountains", "swamp"]:
+	for id in ["ocean", "coast", "lake", "river", "grassland", "plains", "desert", "forest", "hills", "mountains", "swamp"]:
 		if not terrains.has(id):
 			errors.append("terrain.json: map generator needs terrain '%s'" % id)
 	var types: Dictionary = map_types.get("types", {})

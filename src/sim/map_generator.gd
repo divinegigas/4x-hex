@@ -55,18 +55,46 @@ static func generate(data, map_seed: int, overrides: Dictionary = {}) -> HexMap:
 			moist[c] = moist_noise.get_noise_2d(x, y)
 			edge_dist[c] = mini(mini(col, width - 1 - col), mini(row, height - 1 - row))
 
-	# Elevation as a rank in [0, 1], lowered near the edges so oceans ring the land.
 	var n := coords.size()
+	var assigned := {}
+	var elev := {}
+	if str(gen.get("script", "")) == "continents":
+		_continents(coords, edge_dist, moist, gen, map_seed, width, height, assigned, elev)
+	else:
+		_noise_terrain(coords, raw_elev, moist, edge_dist, gen, assigned, elev)
+	var elev_rank := _ranks(coords, elev)
+
+	# 4. Rivers.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = map_seed
+	# river_sources is set for a map of river_reference_tiles tiles; bigger maps get more.
+	var ref_tiles := maxf(1.0, float(gen.get("river_reference_tiles", n)))
+	var sources := roundi(float(gen.get("river_sources", 4)) * float(n) / ref_tiles)
+	_carve_rivers(coords, assigned, elev_rank, sources, rng)
+
+	for c in coords:
+		map.add_tile(Tile.new(c, str(assigned[c])))
+
+	# 5. Lairs (own RNG stream so river changes don't reshuffle them).
+	_place_lairs(map, coords, setup, map_seed)
+	return map
+
+
+## The noise map types: sea is the lowest ocean_fraction of all tiles by noise
+## elevation (pushed down near the edges), then land terrain by noise rank.
+## Fills `assigned` (coord -> terrain) and `elev` (coord -> elevation used by the rivers).
+static func _noise_terrain(coords: Array[Vector2i], raw_elev: Dictionary, moist: Dictionary,
+		edge_dist: Dictionary, gen: Dictionary, assigned: Dictionary, elev: Dictionary) -> void:
+	var n := coords.size()
+	# Elevation as a rank in [0, 1], lowered near the edges so oceans ring the land.
 	var noise_rank := _ranks(coords, raw_elev)
 	var edge_width := maxf(1.0, float(gen.get("edge_ocean_width", 5)))
 	var edge_strength := float(gen.get("edge_ocean_strength", 0.7))
-	var elev := {}
 	for c in coords:
 		var near_edge := maxf(0.0, 1.0 - float(edge_dist[c]) / edge_width)
 		elev[c] = float(noise_rank[c]) - edge_strength * near_edge * near_edge
 	var elev_rank := _ranks(coords, elev)
 
-	var assigned := {}
 	# 1-2. Ocean, then coast wherever ocean meets land.
 	var by_elev := _sorted_by(coords, elev)
 	var ocean_n := int(n * float(gen.get("ocean_fraction", 0.22)))
@@ -131,20 +159,305 @@ static func generate(data, map_seed: int, overrides: Dictionary = {}) -> HexMap:
 		else:
 			assigned[c] = "grassland"
 
-	# 4. Rivers.
+## The continents script (map_types.json "script": "continents"): 3 to 5 big
+## land masses, kept apart by straits at least continent_gap tiles wide, in one
+## ocean that reaches every map edge, plus small islands out at sea. Salt water
+## shut in by land becomes lakes, and more lakes sit well inland. Deserts of
+## dunes lie on the west coasts (the dry side of the prevailing winds), inside
+## the desert_band of latitudes. Fills `assigned` and `elev` like _noise_terrain.
+static func _continents(coords: Array[Vector2i], edge_dist: Dictionary, moist: Dictionary,
+		gen: Dictionary, map_seed: int, width: int, height: int,
+		assigned: Dictionary, elev: Dictionary) -> void:
+	var n := coords.size()
 	var rng := RandomNumberGenerator.new()
-	rng.seed = map_seed
-	# river_sources is set for a map of river_reference_tiles tiles; bigger maps get more.
-	var ref_tiles := maxf(1.0, float(gen.get("river_reference_tiles", n)))
-	var sources := roundi(float(gen.get("river_sources", 4)) * float(n) / ref_tiles)
-	_carve_rivers(coords, assigned, elev_rank, sources, rng)
+	rng.seed = hash([map_seed, "continents"])
+	var w_e := float(width)
+	var h_e := float(height) * 0.866
+	var land_share := 1.0 - float(gen.get("ocean_fraction", 0.5))
 
+	# Continent centres, spread apart inside the map.
+	var k := rng.randi_range(int(gen.get("continents_min", 3)), int(gen.get("continents_max", 5)))
+	var centres: Array[Vector2] = []
+	var min_d := sqrt(w_e * h_e / float(k)) * 0.8
+	var mx := float(gen.get("continent_margin", 0.16))
+	while centres.size() < k:
+		centres.clear()
+		var tries := 0
+		while centres.size() < k and tries < 600:
+			tries += 1
+			var p := Vector2(rng.randf_range(mx, 1.0 - mx) * w_e, rng.randf_range(mx, 1.0 - mx) * h_e)
+			var ok := true
+			for q in centres:
+				if q.distance_to(p) < min_d:
+					ok = false
+					break
+			if ok:
+				centres.append(p)
+		min_d *= 0.9
+	# Each continent an ellipse of its own size, shape and heading.
+	var base_r := sqrt(w_e * h_e * land_share / (float(k) * PI))
+	var shapes: Array = []  # [centre, half-width, half-height, cos, sin, radius]
+	for ctr in centres:
+		var r := base_r * sqrt(rng.randf_range(0.75, 1.3)) * 1.2
+		var aspect := rng.randf_range(0.6, 1.6)
+		var ang := rng.randf_range(0.0, PI)
+		shapes.append([ctr, r * sqrt(aspect), r / sqrt(aspect), cos(ang), sin(ang), r])
+
+	var coast_noise := _make_noise(hash([map_seed, "coastline"]), float(gen.get("coast_noise_frequency", 0.045)))
+	var strength := float(gen.get("coast_noise_strength", 0.5))
+	var gap := float(gen.get("continent_gap", 8))
+	var edge_width := maxf(1.0, float(gen.get("edge_ocean_width", 6)))
+	var edge_strength := float(gen.get("edge_ocean_strength", 0.9))
+	var pos := {}
+	var score := {}
+	var owner := {}
 	for c in coords:
-		map.add_tile(Tile.new(c, str(assigned[c])))
+		var off := Hex.axial_to_offset(c)
+		var p := Vector2(off.x + 0.5 * (off.y & 1), off.y * 0.866)
+		pos[c] = p
+		var d1 := INF
+		var d2 := INF
+		var i1 := 0
+		for i in shapes.size():
+			var sh: Array = shapes[i]
+			var v: Vector2 = p - (sh[0] as Vector2)
+			var u := v.x * float(sh[3]) + v.y * float(sh[4])
+			var w := -v.x * float(sh[4]) + v.y * float(sh[3])
+			var d := sqrt(pow(u / float(sh[1]), 2.0) + pow(w / float(sh[2]), 2.0))
+			if d < d1:
+				d2 = d1
+				d1 = d
+				i1 = i
+			elif d < d2:
+				d2 = d
+		owner[c] = i1
+		var near_edge := maxf(0.0, 1.0 - float(edge_dist[c]) / edge_width)
+		var sc := 1.0 - d1 + strength * coast_noise.get_noise_2d(p.x, p.y) - edge_strength * near_edge * near_edge
+		# A strait between two continents: roughly within gap/2 tiles of the line between them.
+		if shapes.size() > 1 and (d2 - d1) * float(shapes[i1][5]) < gap:
+			sc = -10.0
+		score[c] = sc
+	var by_score := _sorted_by(coords, score)
+	by_score.reverse()
+	var land := {}
+	var land_n := int(n * land_share * (1.0 - float(gen.get("island_share", 0.06))))
+	for i in mini(land_n, n):
+		var c: Vector2i = by_score[i]
+		if float(score[c]) <= -10.0:
+			break
+		land[c] = true
 
-	# 5. Lairs (own RNG stream so river changes don't reshuffle them).
-	_place_lairs(map, coords, setup, map_seed)
-	return map
+	# Islands out at sea, well clear of the continents and each other.
+	var sea_dist := _distance_to(coords, land)
+	var spots: Array[Vector2i] = []
+	var min_gap := int(gen.get("island_min_gap", 4))
+	for c in coords:
+		if int(sea_dist[c]) >= min_gap + 3 and int(edge_dist[c]) >= 3:
+			spots.append(c)
+	_shuffle(spots, rng)
+	var want := roundi(float(n) * float(gen.get("islands_per_1000_tiles", 0.6)) / 1000.0)
+	var island_r: Array = gen.get("island_radius", [1, 3])
+	var islands: Array[Vector2i] = []
+	for c in spots:
+		if islands.size() >= want:
+			break
+		var r := rng.randi_range(int(island_r[0]), int(island_r[1]))
+		if int(sea_dist[c]) < min_gap + r + 1:
+			continue
+		var clear := true
+		for o in islands:
+			if Hex.distance(c, o) < 2 * int(island_r[1]) + min_gap + 2:
+				clear = false
+				break
+		if not clear:
+			continue
+		islands.append(c)
+		for t in Hex.within(c, r):
+			if not edge_dist.has(t) or int(edge_dist[t]) < 2:
+				continue
+			var p: Vector2 = pos[t]
+			# Ragged edges: the outer ring is land only where the noise is high.
+			if Hex.distance(c, t) == r and r > 0 and coast_noise.get_noise_2d(p.x * 3.0, p.y * 3.0) < 0.0:
+				continue
+			land[t] = true
+
+	# One ocean: salt water that can't reach the map edge is shut in, so it's a lake.
+	var sea := {}
+	var queue: Array[Vector2i] = []
+	for c in coords:
+		if not land.has(c) and int(edge_dist[c]) == 0:
+			sea[c] = true
+			queue.append(c)
+	var qi := 0
+	while qi < queue.size():
+		for nb in Hex.neighbors(queue[qi]):
+			if edge_dist.has(nb) and not land.has(nb) and not sea.has(nb):
+				sea[nb] = true
+				queue.append(nb)
+		qi += 1
+	for c in coords:
+		if land.has(c):
+			continue
+		if sea.has(c):
+			assigned[c] = "ocean"
+		else:
+			assigned[c] = "lake"
+	# Coast wherever the ocean meets land (land never touches ocean).
+	for c in coords:
+		if assigned.get(c, "") != "ocean":
+			continue
+		for nb in Hex.neighbors(c):
+			if land.has(nb):
+				assigned[c] = "coast"
+				break
+
+	# Height: noise, rising inland, so mountains and hills sit in the interiors.
+	var inland := _distance_to(coords, _matching(coords, assigned, SALT))
+	var height_noise := _make_noise(hash([map_seed, "height"]), float(gen.get("noise_frequency", 0.06)))
+	var raw := {}
+	for c in coords:
+		var p: Vector2 = pos[c]
+		raw[c] = height_noise.get_noise_2d(p.x, p.y)
+	var noise_rank := _ranks(coords, raw)
+	var inland_ref := maxf(1.0, float(gen.get("inland_reference", 12)))
+	for c in coords:
+		if assigned.has(c):
+			elev[c] = -1.0 + 0.01 * float(inland[c]) if assigned[c] != "lake" else -0.5
+		else:
+			elev[c] = 0.6 * float(noise_rank[c]) + 0.4 * minf(1.0, float(inland[c]) / inland_ref)
+
+	var land_list := _unassigned(coords, assigned)
+	var land_count := land_list.size()
+	# Lakes inside the big land, at least lake_min_inland tiles from the sea.
+	var lake_noise := _make_noise(hash([map_seed, "lakes"]), float(gen.get("lake_noise_frequency", 0.11)))
+	var lake_score := {}
+	var lake_spots: Array[Vector2i] = []
+	for c in land_list:
+		if int(inland[c]) >= int(gen.get("lake_min_inland", 3)):
+			var p: Vector2 = pos[c]
+			lake_score[c] = lake_noise.get_noise_2d(p.x, p.y) - 0.3 * float(elev[c])
+			lake_spots.append(c)
+	var by_lake := _sorted_by(lake_spots, lake_score)
+	by_lake.reverse()
+	var lake_n := mini(int(land_count * float(gen.get("lake_fraction", 0.035))), by_lake.size())
+	for i in lake_n:
+		assigned[by_lake[i]] = "lake"
+
+	land_list = _unassigned(coords, assigned)
+	var by_elev := _sorted_by(land_list, elev)
+	var mountain_n := mini(int(land_count * float(gen.get("mountain_fraction", 0.08))), by_elev.size())
+	var hills_n := clampi(int(land_count * float(gen.get("hills_fraction", 0.14))), 0, by_elev.size() - mountain_n)
+	for i in mountain_n:
+		assigned[by_elev[by_elev.size() - 1 - i]] = "mountains"
+	for i in hills_n:
+		assigned[by_elev[by_elev.size() - 1 - mountain_n - i]] = "hills"
+
+	# Deserts on the west coasts, inside the desert band of latitudes.
+	var rest := _unassigned(coords, assigned)
+	var moist_rank := _ranks(coords, moist)
+	var reach := maxi(1, int(gen.get("desert_reach", 10)))
+	var band: Array = gen.get("desert_band", [0.2, 0.8])
+	var desert_score := {}
+	var desert_spots: Array[Vector2i] = []
+	for c in rest:
+		var wd := west_coast_distance(c, assigned, edge_dist, reach + 1)
+		if wd > reach or coast_distance(c, assigned, edge_dist, wd + 1, 0) <= wd:
+			continue  # too far from the west coast, or nearer the east one
+		var lat := float(c.y) / maxf(1.0, float(height - 1))
+		if lat < float(band[0]) or lat > float(band[1]):
+			continue
+		var mid := 1.0 - absf(lat - 0.5 * (float(band[0]) + float(band[1]))) / maxf(0.01, 0.5 * (float(band[1]) - float(band[0])))
+		desert_score[c] = (1.0 - float(moist_rank[c])) + 0.8 * (1.0 - float(wd) / float(reach)) + 0.4 * mid
+		desert_spots.append(c)
+	var by_dry := _sorted_by(desert_spots, desert_score)
+	by_dry.reverse()
+	var desert_n := mini(int(land_count * float(gen.get("desert_fraction", 0.07))), by_dry.size())
+	for i in desert_n:
+		assigned[by_dry[i]] = "desert"
+
+	# Swamps: wet and low. Then forest, plains and grassland by moisture.
+	rest = _unassigned(coords, assigned)
+	var elev_rank := _ranks(coords, elev)
+	var wetness := {}
+	for c in rest:
+		wetness[c] = float(moist_rank[c]) - 0.5 * float(elev_rank[c])
+	var by_wet := _sorted_by(rest, wetness)
+	by_wet.reverse()
+	var swamp_n := mini(int(land_count * float(gen.get("swamp_fraction", 0.08))), by_wet.size())
+	for i in swamp_n:
+		assigned[by_wet[i]] = "swamp"
+	_fill_open_land(coords, assigned, moist, land_count, gen)
+
+
+## Forest on the wettest open land, plains on the driest, grassland between.
+static func _fill_open_land(coords: Array[Vector2i], assigned: Dictionary, moist: Dictionary,
+		land_n: int, gen: Dictionary) -> void:
+	var rest := _unassigned(coords, assigned)
+	var by_moist := _sorted_by(rest, moist)
+	by_moist.reverse()
+	var forest_n := mini(int(land_n * float(gen.get("forest_fraction", 0.26))), by_moist.size())
+	var plains_n := int((by_moist.size() - forest_n) * float(gen.get("plains_fraction_of_rest", 0.4)))
+	for i in by_moist.size():
+		var c: Vector2i = by_moist[i]
+		if i < forest_n:
+			assigned[c] = "forest"
+		elif i >= by_moist.size() - plains_n:
+			assigned[c] = "plains"
+		else:
+			assigned[c] = "grassland"
+
+
+## Tiles walked due west from `c` before reaching salt water; `cap` when there
+## is none that close (or the map edge comes first).
+static func west_coast_distance(c: Vector2i, assigned: Dictionary, on_map: Dictionary, cap: int) -> int:
+	return coast_distance(c, assigned, on_map, cap, 3)
+
+
+## Like west_coast_distance, walking in Hex.DIRECTIONS[dir] (0 = east, 3 = west).
+static func coast_distance(c: Vector2i, assigned: Dictionary, on_map: Dictionary, cap: int, dir: int) -> int:
+	var at := c
+	for i in range(1, cap + 1):
+		at = at + Hex.DIRECTIONS[dir]
+		if not on_map.has(at):
+			return cap
+		if SALT.has(assigned.get(at, "")):
+			return i
+	return cap
+
+
+## Steps from each tile to the nearest tile in `targets` (a set); tiles with no
+## target anywhere get a large number.
+static func _distance_to(coords: Array[Vector2i], targets: Dictionary) -> Dictionary:
+	var dist := {}
+	var queue: Array[Vector2i] = []
+	for c in coords:
+		if targets.has(c):
+			dist[c] = 0
+			queue.append(c)
+	var on_map := {}
+	for c in coords:
+		on_map[c] = true
+	var i := 0
+	while i < queue.size():
+		var c := queue[i]
+		for nb in Hex.neighbors(c):
+			if on_map.has(nb) and not dist.has(nb):
+				dist[nb] = int(dist[c]) + 1
+				queue.append(nb)
+		i += 1
+	for c in coords:
+		if not dist.has(c):
+			dist[c] = 1 << 20
+	return dist
+
+
+## The set of tiles whose assigned terrain is in `terrains`.
+static func _matching(coords: Array[Vector2i], assigned: Dictionary, terrains: Array) -> Dictionary:
+	var out := {}
+	for c in coords:
+		if terrains.has(assigned.get(c, "")):
+			out[c] = true
+	return out
 
 
 ## Lakes drain to the sea first, then extra rivers run from highland sources.

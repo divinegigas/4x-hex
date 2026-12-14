@@ -1,5 +1,5 @@
 {
-  "_notes": "Map types (like AoE map scripts). 'defaults' holds every generation setting; each type lists only the settings it changes. Settings: noise_frequency (higher = smaller, more broken-up features); ocean_fraction (share of ALL tiles that is sea; ocean touching land becomes coast); edge_ocean_width/strength (how strongly seas hug the map edges; 0 strength = seas anywhere); lake_/mountain_/hills_/swamp_/forest_fraction (shares of the LAND tiles); plains_fraction_of_rest (driest share of the remaining open land); river_sources (extra rivers from hills/mountains on a map of river_reference_tiles tiles; scaled by the map's real tile count, so a bigger map gets more rivers; every lake also gets one). Types needing more than parameters (e.g. scripted layouts) can add a 'script' key later and branch in map_generator.gd.",
+  "_notes": "Map types (like AoE map scripts). 'defaults' holds every generation setting; each type lists only the settings it changes. Settings: noise_frequency (higher = smaller, more broken-up features); ocean_fraction (share of ALL tiles that is sea; ocean touching land becomes coast); edge_ocean_width/strength (how strongly seas hug the map edges; 0 strength = seas anywhere); lake_/mountain_/hills_/swamp_/forest_fraction (shares of the LAND tiles); plains_fraction_of_rest (driest share of the remaining open land); river_sources (extra rivers from hills/mountains on a map of river_reference_tiles tiles; scaled by the map's real tile count, so a bigger map gets more rivers; every lake also gets one). Types needing more than parameters (e.g. scripted layouts) can add a 'script' key later and branch in map_generator.gd. script: '' for the noise layouts above; 'continents' builds separate land masses instead (map_generator.gd _continents): continents_min..continents_max land masses, centred at least continent_margin (share of the map) in from the edges, never closer than continent_gap tiles of open sea; coast_noise_frequency/strength make the coastlines ragged; island_share of the land is left for islands, islands_per_1000_tiles small islands of island_radius [min, max] tiles at least island_min_gap tiles from other land; salt water shut in by land becomes lakes, and lake_fraction more lake tiles sit at least lake_min_inland tiles from the sea (lake_noise_frequency: higher = more, smaller lakes); height rises inland over inland_reference tiles, so mountains and hills sit in the interiors; desert_fraction of the land is sand dunes on the west coasts, within desert_reach tiles of the sea to the west and inside desert_band (the share of the map's height, top to bottom, where deserts can be). All continents numbers are placeholders (Arlo, Dec 14: 3-5 large land masses in one big ocean with some islands, lakes on the big land, dune deserts on the west coasts).",
   "default": "continents",
   "defaults": {
     "noise_frequency": 0.08,
@@ -13,18 +13,50 @@
     "forest_fraction": 0.26,
     "plains_fraction_of_rest": 0.4,
     "river_sources": 4,
-    "river_reference_tiles": 1120
+    "river_reference_tiles": 1120,
+    "script": "",
+    "continents_min": 3,
+    "continents_max": 5,
+    "continent_margin": 0.16,
+    "continent_gap": 8,
+    "coast_noise_frequency": 0.045,
+    "coast_noise_strength": 0.5,
+    "island_share": 0.06,
+    "islands_per_1000_tiles": 0.6,
+    "island_radius": [
+      1,
+      3
+    ],
+    "island_min_gap": 4,
+    "inland_reference": 12,
+    "lake_min_inland": 3,
+    "lake_noise_frequency": 0.11,
+    "desert_fraction": 0.07,
+    "desert_reach": 10,
+    "desert_band": [
+      0.2,
+      0.8
+    ]
   },
   "types": {
     "continents": {
       "name": "Continents",
-      "generation": {}
+      "generation": {
+        "script": "continents",
+        "noise_frequency": 0.06,
+        "ocean_fraction": 0.5,
+        "edge_ocean_width": 6,
+        "edge_ocean_strength": 0.9,
+        "lake_fraction": 0.035,
+        "coast_noise_strength": 0.6,
+        "river_sources": 2
+      }
     },
     "islands": {
       "name": "Islands",
       "generation": {
         "noise_frequency": 0.13,
-        "ocean_fraction": 0.5,
+        "ocean_fraction": 0.6,
         "edge_ocean_width": 3,
         "edge_ocean_strength": 0.5,
         "lake_fraction": 0.01,

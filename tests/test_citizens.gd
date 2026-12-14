@@ -235,10 +235,10 @@ func test_clearing_rules() -> void:
 	check_eq(state.can_clear(eng2), "This land belongs to someone else")
 
 
-func test_map_is_about_three_times_the_90x62_map() -> void:
+func test_map_is_about_one_and_a_half_times_the_156x107_map() -> void:
 	var data := GameData.new()
 	var area := int(data.setup["map_width"]) * int(data.setup["map_height"])
-	check(area >= 3 * 90 * 62 * 0.97 and area <= 3 * 90 * 62 * 1.03, "about 3x 90x62 (%d tiles)" % area)
+	check(area >= 1.5 * 156 * 107 * 0.97 and area <= 1.5 * 156 * 107 * 1.03, "about 1.5x 156x107 (%d tiles)" % area)
 
 
 func test_rivers_scale_with_map_size() -> void:

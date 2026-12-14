@@ -1,5 +1,5 @@
 {
-  "_notes": "Terrain types (design doc section 3). 'base' is the tile's stat block; 'season_overrides' replaces any base field for one season before the global season multipliers in seasons.json apply. 'colors' are the placeholder seasonal art (one flat colour per season) until real tile art exists. All yields and costs are placeholders to tune. 'elevation' is the tile's height in the isometric view (and later terrain effects); multiplied by height_unit in view.json. 'water' marks water tiles: 'salt' (ocean, coast) or 'fresh' (lake, river); land has none. Ocean, coast and lakes are impassable to land units; rivers can be forded at a higher move cost.",
+  "_notes": "Terrain types (design doc section 3). 'base' is the tile's stat block; 'season_overrides' replaces any base field for one season before the global season multipliers in seasons.json apply. 'colors' are the placeholder seasonal art (one flat colour per season) until real tile art exists. All yields and costs are placeholders to tune. 'elevation' is the tile's height in the isometric view (and later terrain effects); multiplied by height_unit in view.json. 'water' marks water tiles: 'salt' (ocean, coast) or 'fresh' (lake, river); land has none. Ocean, coast and lakes are impassable to land units; rivers can be forded at a higher move cost. Desert (Dec 14, sand dunes on the west coasts of the continents map): slow, no food, a little gold; placeholder numbers.",
   "terrains": {
     "grassland": {
       "name": "Grassland",
@@ -37,6 +37,25 @@
         "summer": "#9a8d4c",
         "fall": "#8e6b3a",
         "winter": "#d5d8da"
+      }
+    },
+    "desert": {
+      "name": "Desert",
+      "elevation": 1.0,
+      "base": {
+        "passable": true,
+        "move_cost": 2.0,
+        "food": 0.0,
+        "wood": 0.0,
+        "stone": 0.0,
+        "gold": 1.0
+      },
+      "season_overrides": {},
+      "colors": {
+        "spring": "#b49a62",
+        "summer": "#c2a466",
+        "fall": "#a98d5a",
+        "winter": "#b8a88a"
       }
     },
     "forest": {
