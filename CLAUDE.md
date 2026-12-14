@@ -251,5 +251,21 @@ Step 5, piece 3 (reinforcements, Dec 13):
   detachment shows its route in gold and a "Send them home" button. On the map a detachment is a smaller
   figure of its first unit (`view.json` `detachment_marker`) with a count tag.
 
+Step 5, piece 4 (combat engineers and camps, Dec 13):
+- `units.json` class `support`: trained on the Military tab (`GameData.is_military_unit`) but placed on the
+  map like civilians. `combat_engineer` has `builds_camps` (engineers keep `builds` for improvements).
+- `data/camps.json`: cost (treasury), `build_rounds`, `max_health`, `min_distance` between camps,
+  `garrison_cap`, `repair_per_round` and `repair_cost` (per round).
+- `src/sim/camp.gd` (`Camp`: name, owner, coord, health, garrison of Troops) in `GameState.camps`, not a tile
+  improvement. Engineer jobs "camp" (fixed rounds, `start_camp`/`_finish_camp`, named "<nearest city> camp")
+  and "repair" (`start_repair`/`_advance_repair`, pays each round, stalls without wood). `damage_camp` is
+  only used by the debug Ravage button until step 7.
+- Garrison: an army on or next to its camp (`camp_near`) can `station_troop` / `take_from_garrison`; a city
+  can `send_to_camp` (a detachment with `target_camp_id`; stationed on arrival up to the cap).
+- UI: combat engineer buttons (build here, repair), army panel station/take buttons, Military tab
+  Reinforcements lists camps, tile info shows camp health and garrison. Map: baked `camp` sprite
+  (`view.json` `tile_art.camp`, `camp_marker`) with a garrison tag and a health bar when damaged.
+  Figures `unit_combat_engineer(_working)`. Extra CC0 props (tent, weaponrack, crate_long_A, flag_yellow).
+
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

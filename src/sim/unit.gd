@@ -26,6 +26,8 @@ var troops: Array = []
 ## they came from, which takes them back if the army is gone.
 var target_id: int = -1
 var home_city_id: int = -1
+## Detachments sent to a camp's garrison instead of an army (-1: none).
+var target_camp_id: int = -1
 
 
 func _init(unit_id: int = 0, unit_type: String = "", owner: int = -1, at: Vector2i = Vector2i.ZERO) -> void:

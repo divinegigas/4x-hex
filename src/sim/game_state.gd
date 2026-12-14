@@ -16,6 +16,7 @@ const Economy = preload("res://src/sim/economy.gd")
 const Unit = preload("res://src/sim/unit.gd")
 const Troop = preload("res://src/sim/troop.gd")
 const General = preload("res://src/sim/general.gd")
+const Camp = preload("res://src/sim/camp.gd")
 
 var data: GameData
 var map: HexMap
@@ -32,6 +33,9 @@ var _next_troop_id: int = 0
 ## Every general in the game (General), waiting in a city or leading an army.
 var generals: Array = []
 var _next_general_id: int = 0
+## Military camps on the map (Camp).
+var camps: Array = []
+var _next_camp_id: int = 0
 ## What finished in the last end_round, for the HUD: dictionaries
 ## {"kind": "trained", "unit_id", "city_id"} (a civilian on the map) and
 ## {"kind": "trained", "troop_id", "type_id", "city_id"} (a combat unit in the reserve) and
@@ -745,6 +749,9 @@ func unit_label(u: Unit) -> String:
 		var target := get_unit(u.target_id)
 		if target != null:
 			return "Reinforcements for %s" % unit_label(target)
+		var camp := get_camp(u.target_camp_id)
+		if camp != null and camp.owner_id == u.owner_id:
+			return "Reinforcements for %s" % camp.camp_name
 		var home := get_city(u.home_city_id)
 		return ("Reinforcements going home to %s" % home.city_name) if home != null else "Reinforcements"
 	return data.unit_name(u.type_id)
@@ -1019,6 +1026,9 @@ func detachment_goal(d: Unit) -> Variant:
 	var army := get_unit(d.target_id)
 	if army != null:
 		return army.coord
+	var camp := get_camp(d.target_camp_id)
+	if camp != null and camp.owner_id == d.owner_id:
+		return camp.coord
 	var home := get_city(d.home_city_id)
 	if home == null:
 		for city in cities:
@@ -1049,6 +1059,7 @@ func detachment_rounds_left(d: Unit) -> int:
 ## Turn a detachment back to its home city.
 func recall_detachment(d: Unit) -> void:
 	d.target_id = -1
+	d.target_camp_id = -1
 
 
 ## End of round: detachments march along their route and join their army
@@ -1079,12 +1090,300 @@ func _advance_detachments() -> void:
 				if d.troops.is_empty():
 					remove_unit(d)
 			continue
+		var camp := get_camp(d.target_camp_id)
+		if camp != null and camp.owner_id == d.owner_id:
+			if Hex.distance(d.coord, camp.coord) <= 1:
+				var stationed := 0
+				while not d.troops.is_empty() and garrison_room(camp) > 0:
+					camp.garrison.append(d.troops.pop_front())
+					stationed += 1
+				if stationed > 0:
+					last_round_events.append({"kind": "garrisoned", "camp_id": camp.id, "count": stationed, "waiting": d.troops.size()})
+				if d.troops.is_empty():
+					remove_unit(d)
+			continue
 		var home := get_city(d.home_city_id)
 		if home != null and Hex.distance(d.coord, home.coord) <= 1:
 			home.reserve.append_array(d.troops)
 			last_round_events.append({"kind": "detachment_home", "city_id": home.id, "count": d.troops.size()})
 			d.troops.clear()
 			remove_unit(d)
+
+
+# --- Combat engineers and military camps (build step 5, piece 4) ---
+
+func get_camp(id: int) -> Camp:
+	if id < 0:
+		return null
+	for c in camps:
+		if c.id == id:
+			return c
+	return null
+
+
+func camp_at(c: Vector2i) -> Camp:
+	for camp in camps:
+		if camp.coord == c:
+			return camp
+	return null
+
+
+## The owner's camp on `at` or next to it (on the tile first), or null.
+func camp_near(owner_id: int, at: Vector2i) -> Camp:
+	var best: Camp = null
+	for camp in camps:
+		if camp.owner_id != owner_id:
+			continue
+		var d := Hex.distance(camp.coord, at)
+		if d <= 1 and (best == null or d < Hex.distance(best.coord, at)):
+			best = camp
+	return best
+
+
+func camp_value(key: String, default: Variant = null) -> Variant:
+	return data.camps.get(key, default)
+
+
+func garrison_cap(_camp: Camp) -> int:
+	return int(camp_value("garrison_cap", 6))
+
+
+func garrison_room(camp: Camp) -> int:
+	return garrison_cap(camp) - camp.garrison.size()
+
+
+## Treasury cost check for work paid by the faction (camps, repairs).
+func _treasury_missing(owner_id: int, cost: Dictionary) -> String:
+	var faction := get_faction(owner_id)
+	var short: PackedStringArray = []
+	for k in cost:
+		var have := float(faction.treasury.get(k, 0.0)) if faction != null else 0.0
+		if have < float(cost[k]):
+			short.append("%s %d/%d" % [str(k).capitalize(), floori(have), ceili(float(cost[k]))])
+	return "" if short.is_empty() else "Not enough: " + ", ".join(short)
+
+
+func _pay_treasury(owner_id: int, cost: Dictionary) -> void:
+	var faction := get_faction(owner_id)
+	if faction == null:
+		return
+	for k in cost:
+		faction.treasury[k] = float(faction.treasury.get(k, 0.0)) - float(cost[k])
+
+
+## "" when this unit can start a camp where it stands, otherwise why not.
+func can_build_camp(u: Unit) -> String:
+	if not bool(data.unit_type(u.type_id).get("builds_camps", false)):
+		return "%s cannot build camps" % unit_label(u)
+	if u.job != "":
+		return "Already %s" % job_label(u)
+	var tile := map.get_tile(u.coord)
+	if tile == null or not is_walkable(u.coord):
+		return "Camps need open ground"
+	if tile.owner_id >= 0 and tile.owner_id != u.owner_id:
+		return "This land belongs to someone else"
+	if city_at(u.coord) != null:
+		return "Not on a city"
+	var gap := int(camp_value("min_distance", 3))
+	for camp in camps:
+		if Hex.distance(camp.coord, u.coord) < gap:
+			return "Too close to %s (camps need %d tiles between them)" % [camp.camp_name, gap]
+	for other in units:
+		if other != u and other.job == "camp" and Hex.distance(other.coord, u.coord) < gap:
+			return "Another camp is going up nearby"
+	return _treasury_missing(u.owner_id, camp_value("cost", {}))
+
+
+## Start a camp: pays now from the treasury, the camp stands after build_rounds.
+func start_camp(u: Unit) -> bool:
+	if can_build_camp(u) != "":
+		return false
+	_pay_treasury(u.owner_id, camp_value("cost", {}))
+	u.job = "camp"
+	u.job_city_id = -1
+	u.job_progress = 0.0
+	u.job_work = maxf(1.0, float(camp_value("build_rounds", 4)))
+	u.moves_left = 0.0
+	return true
+
+
+## "Ashford camp", "Ashford camp 2": named after the owner's nearest city.
+func next_camp_name(owner_id: int, at: Vector2i) -> String:
+	var near: City = null
+	for city in cities:
+		if city.owner_id == owner_id and (near == null or Hex.distance(city.coord, at) < Hex.distance(near.coord, at)):
+			near = city
+	var base := ("%s camp" % near.city_name) if near != null else "Camp"
+	var n := 1
+	var taken := camps.map(func(c) -> String: return c.camp_name)
+	var pick := base
+	while taken.has(pick):
+		n += 1
+		pick = "%s %d" % [base, n]
+	return pick
+
+
+func _finish_camp(u: Unit) -> void:
+	if camp_at(u.coord) != null:
+		return
+	var camp := Camp.new(_next_camp_id, next_camp_name(u.owner_id, u.coord), u.owner_id, u.coord, float(camp_value("max_health", 200)))
+	_next_camp_id += 1
+	camps.append(camp)
+	last_round_events.append({"kind": "camp_built", "camp_id": camp.id, "coord": camp.coord})
+
+
+## "" when this unit can repair a damaged camp on or next to its tile, otherwise why not.
+func can_repair_camp(u: Unit) -> String:
+	if not bool(data.unit_type(u.type_id).get("builds_camps", false)):
+		return "%s cannot repair camps" % unit_label(u)
+	if u.job != "":
+		return "Already %s" % job_label(u)
+	var camp := camp_near(u.owner_id, u.coord)
+	if camp == null:
+		return "Stand on or next to one of your camps"
+	if camp.health >= camp.max_health:
+		return "%s is not damaged" % camp.camp_name
+	return _treasury_missing(u.owner_id, camp_value("repair_cost", {}))
+
+
+## Start repairs: each round costs repair_cost and restores repair_per_round health.
+func start_repair(u: Unit) -> bool:
+	if can_repair_camp(u) != "":
+		return false
+	u.job = "repair"
+	u.job_city_id = -1
+	u.job_progress = 0.0
+	u.job_work = 0.0
+	u.moves_left = 0.0
+	return true
+
+
+func _advance_repair(u: Unit) -> void:
+	var camp := camp_near(u.owner_id, u.coord)
+	var cost: Dictionary = camp_value("repair_cost", {})
+	if camp == null or camp.health >= camp.max_health:
+		stop_building(u)
+		return
+	if _treasury_missing(u.owner_id, cost) != "":
+		last_round_events.append({"kind": "repair_stalled", "camp_id": camp.id})
+		return
+	_pay_treasury(u.owner_id, cost)
+	camp.health = minf(camp.max_health, camp.health + float(camp_value("repair_per_round", 50)))
+	if camp.health >= camp.max_health:
+		last_round_events.append({"kind": "camp_repaired", "camp_id": camp.id})
+		stop_building(u)
+
+
+## Damage a camp (fighting comes in step 7; the debug button uses this).
+func damage_camp(camp: Camp, amount: float) -> void:
+	camp.health = maxf(1.0, camp.health - amount)
+
+
+func can_station(army: Unit, troop_id: int) -> String:
+	var camp := camp_near(army.owner_id, army.coord)
+	if camp == null:
+		return "The army must be on or next to one of your camps"
+	if army.troops.size() <= 1:
+		return "An army needs at least one unit"
+	if garrison_room(camp) <= 0:
+		return "%s is full (%d units)" % [camp.camp_name, garrison_cap(camp)]
+	for t in army.troops:
+		if t.id == troop_id:
+			return ""
+	return "That unit isn't in this army"
+
+
+## Leave one of the army's units at the nearby camp as part of its garrison.
+func station_troop(army: Unit, troop_id: int) -> bool:
+	if can_station(army, troop_id) != "":
+		return false
+	var camp := camp_near(army.owner_id, army.coord)
+	for t in army.troops:
+		if t.id == troop_id:
+			army.troops.erase(t)
+			camp.garrison.append(t)
+			return true
+	return false
+
+
+func can_take_from_garrison(army: Unit, troop_id: int) -> String:
+	var camp := camp_near(army.owner_id, army.coord)
+	if camp == null:
+		return "The army must be on or next to one of your camps"
+	if army_room(army) <= 0:
+		var g := army_general(army)
+		return "%s can lead %d units at level %d" % [g.general_name, army_cap(g), g.level]
+	for t in camp.garrison:
+		if t.id == troop_id:
+			return ""
+	return "That unit isn't in the garrison"
+
+
+## Take a unit from the nearby camp's garrison into the army.
+func take_from_garrison(army: Unit, troop_id: int) -> bool:
+	if can_take_from_garrison(army, troop_id) != "":
+		return false
+	var camp := camp_near(army.owner_id, army.coord)
+	for t in camp.garrison:
+		if t.id == troop_id:
+			camp.garrison.erase(t)
+			army.troops.append(t)
+			army.moves_left = minf(army.moves_left, army_moves(army))
+			return true
+	return false
+
+
+## Units already marching to a camp's garrison.
+func camp_incoming(camp: Camp) -> int:
+	var n := 0
+	for d in units:
+		if d.type_id == "detachment" and d.target_camp_id == camp.id and d.target_id < 0:
+			n += d.troops.size()
+	return n
+
+
+func default_garrison(city: City, camp: Camp) -> Array:
+	var ids: Array = []
+	for t in city.reserve:
+		if ids.size() >= garrison_room(camp) - camp_incoming(camp):
+			break
+		ids.append(t.id)
+	return ids
+
+
+func can_send_to_camp(city: City, camp: Camp, troop_ids: Array) -> String:
+	if camp == null or camp.owner_id != city.owner_id:
+		return "Pick one of your camps"
+	if troop_ids.is_empty():
+		return "The reserve is empty: train units in the Military tab first" if city.reserve.is_empty() else "%s is full or enough units are on the way" % camp.camp_name
+	if garrison_room(camp) - camp_incoming(camp) <= 0:
+		return "%s is full or enough units are on the way" % camp.camp_name
+	for id in troop_ids:
+		if reserve_troop(city, int(id)) == null:
+			return "That unit isn't in %s's reserve" % city.city_name
+	if army_spawn_tile(city) == null:
+		return "No free tile in or next to %s for the reinforcements" % city.city_name
+	if find_path(city.coord, camp.coord, [city.coord, camp.coord]).is_empty():
+		return "No road from %s to %s" % [city.city_name, camp.camp_name]
+	return ""
+
+
+## Send reserve units to a camp's garrison: they march as reinforcements and
+## are stationed when they reach it.
+func send_to_camp(city: City, camp: Camp, troop_ids: Array) -> Unit:
+	if can_send_to_camp(city, camp, troop_ids) != "":
+		return null
+	var d := Unit.new(_next_unit_id, "detachment", city.owner_id, army_spawn_tile(city))
+	_next_unit_id += 1
+	for id in troop_ids:
+		var t := reserve_troop(city, int(id))
+		city.reserve.erase(t)
+		d.troops.append(t)
+	d.target_camp_id = camp.id
+	d.home_city_id = city.id
+	d.moves_left = army_moves(d)
+	units.append(d)
+	return d
 
 
 ## End of round: every general gains a little XP and levels up at the thresholds.
@@ -1245,8 +1544,13 @@ func job_rounds_left(u: Unit) -> int:
 	if u.job == "":
 		return 0
 	var left := u.job_work - u.job_progress
-	if u.job == "clear":
+	if u.job == "clear" or u.job == "camp":
 		return maxi(1, ceili(left - 0.0001))
+	if u.job == "repair":
+		var camp := camp_near(u.owner_id, u.coord)
+		if camp == null:
+			return 1
+		return maxi(1, ceili((camp.max_health - camp.health) / maxf(1.0, float(data.camps.get("repair_per_round", 50))) - 0.0001))
 	return rounds_for(get_city(u.job_city_id), left)
 
 
@@ -1254,6 +1558,10 @@ func job_rounds_left(u: Unit) -> int:
 func job_label(u: Unit) -> String:
 	if u.job == "clear":
 		return "clearing the %s" % data.terrain_name(map.get_tile(u.coord).terrain).to_lower()
+	if u.job == "camp":
+		return "building a camp"
+	if u.job == "repair":
+		return "repairing the camp"
 	return "building a %s" % data.improvement_name(u.job).to_lower()
 
 
@@ -1387,9 +1695,16 @@ func _advance_building(rates: Dictionary) -> Array[Vector2i]:
 	for u in units:
 		if u.job == "":
 			continue
-		var step := 1.0 if u.job == "clear" else float(rates.get(u.job_city_id, 0.0))
+		if u.job == "repair":
+			_advance_repair(u)
+			continue
+		var step := 1.0 if (u.job == "clear" or u.job == "camp") else float(rates.get(u.job_city_id, 0.0))
 		u.job_progress = minf(u.job_work, u.job_progress + step)
 		if u.job_progress < u.job_work - 0.0001:
+			continue
+		if u.job == "camp":
+			_finish_camp(u)
+			stop_building(u)
 			continue
 		if u.job == "clear":
 			_finish_clearing(u)

@@ -561,6 +561,10 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 		if geometry.centers.has(c):
 			_draw_citizen(canvas, geometry.centers[c], _citizen_color)
 
+	for camp in state.camps:
+		if geometry.centers.has(camp.coord):
+			_draw_camp(canvas, camp)
+
 	for city in state.cities:
 		if not city.reserve.is_empty() and geometry.centers.has(city.coord):
 			_draw_reserve(canvas, city)
@@ -569,8 +573,8 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 		var at: Vector2 = geometry.centers[u.coord]
 		if u.job != "":
 			_draw_scaffold(canvas, at, state.job_rounds_left(u))
-		if state.city_at(u.coord) != null:
-			at += Vector2(layout.size * 0.32, layout.size * 0.18)  # beside the keep, not inside it
+		if state.city_at(u.coord) != null or state.camp_at(u.coord) != null:
+			at += Vector2(layout.size * 0.32, layout.size * 0.18)  # beside the keep or tent, not inside it
 		var banner := _faction_color(u.owner_id)
 		var sprite := art.unit_sprite(u.type_id, u.job != "")
 		if u.type_id == "detachment" and not u.troops.is_empty():
@@ -592,6 +596,9 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 	for u in state.units:
 		if (u.type_id == "army" or u.type_id == "detachment") and geometry.centers.has(u.coord):
 			_army_tag(canvas, u)
+	for camp in state.camps:
+		if geometry.centers.has(camp.coord):
+			_camp_tags(canvas, camp)
 
 	if has_hover and geometry.tops.has(hovered) and not (has_selection and hovered == selected):
 		var hv: PackedVector2Array = geometry.tops[hovered]
@@ -653,6 +660,38 @@ func _draw_unit_sprite(canvas: CanvasItem, sprite: String, at: Vector2, banner: 
 	canvas.draw_texture_rect_region(atlas, Rect2(pos, rect.size * scale / art.supersample), rect, figure * tint)
 
 
+## A military camp (build step 5): the tent figure behind anything standing
+## on the tile, ringed in the owner's colour.
+func _camp_at(camp) -> Vector2:
+	var cfg: Dictionary = _cfg.get("camp_marker", {})
+	var off: Array = cfg.get("offset", [-0.12, -0.12])
+	return geometry.centers[camp.coord] + Vector2(float(off[0]), float(off[1])) * layout.size
+
+
+func _draw_camp(canvas: CanvasItem, camp) -> void:
+	var sprite := art.camp_sprite()
+	var scale := float(_cfg.get("camp_marker", {}).get("scale", 1.0))
+	if sprite != "" and atlas != null:
+		_draw_unit_sprite(canvas, sprite, _camp_at(camp), _faction_color(camp.owner_id), true, scale)
+	else:
+		var at := _camp_at(camp)
+		var tri := PackedVector2Array([at + Vector2(-layout.size * 0.3, 0), at + Vector2(layout.size * 0.3, 0), at + Vector2(0, -layout.size * 0.4)])
+		canvas.draw_colored_polygon(tri, Color(0.55, 0.42, 0.3))
+
+
+## The garrison count and, when damaged, a health bar under the tent.
+func _camp_tags(canvas: CanvasItem, camp) -> void:
+	var at := _camp_at(camp)
+	if not camp.garrison.is_empty():
+		_draw_count(canvas, at + Vector2(-layout.size * 0.62, -layout.size * 0.3), str(camp.garrison.size()), _faction_color(camp.owner_id))
+	if camp.health < camp.max_health:
+		var w := layout.size * 0.7
+		var bar := Rect2(at + Vector2(-w * 0.5, -layout.size * 0.78), Vector2(w, 5))
+		canvas.draw_rect(bar, Color(0.06, 0.05, 0.08, 0.9))
+		var frac := clampf(camp.health / camp.max_health, 0.0, 1.0)
+		canvas.draw_rect(Rect2(bar.position, Vector2(w * frac, 5)), Color(0.85, 0.3, 0.25) if frac < 0.5 else Color(0.9, 0.75, 0.3))
+
+
 ## A city's reserve (build step 5): a small figure of its first combat unit on
 ## the left of the keep. The number waiting is drawn later (_reserve_tag) so
 ## figures in front don't hide it.
@@ -674,7 +713,7 @@ func _reserve_tag(canvas: CanvasItem, city) -> void:
 ## How many units an army (or a detachment) holds, on a tag above its figure's right shoulder.
 func _army_tag(canvas: CanvasItem, u) -> void:
 	var at: Vector2 = geometry.centers[u.coord]
-	if state.city_at(u.coord) != null:
+	if state.city_at(u.coord) != null or state.camp_at(u.coord) != null:
 		at += Vector2(layout.size * 0.32, layout.size * 0.18)
 	at += Vector2(layout.size * 0.22, -layout.size * 0.55)
 	_draw_count(canvas, at, str(u.troops.size()), _faction_color(u.owner_id))

@@ -22,6 +22,8 @@ var units: Dictionary = {}
 var combat: Dictionary = {}
 ## generals.json: start, pool, hiring, XP and army size by level.
 var generals: Dictionary = {}
+## camps.json: building, health, repair and garrison of military camps.
+var camps: Dictionary = {}
 ## City improvements (improvements.json "improvements").
 var improvements: Dictionary = {}
 ## The whole improvements.json (its "clearing" block too).
@@ -49,6 +51,7 @@ func _init(data_dir: String = "res://data") -> void:
 	units = unit_doc.get("units", {})
 	combat = unit_doc.get("combat", {})
 	generals = _load_json(data_dir.path_join("generals.json"))
+	camps = _load_json(data_dir.path_join("camps.json"))
 	improvement_doc = _load_json(data_dir.path_join("improvements.json"))
 	improvements = improvement_doc.get("improvements", {})
 	_validate()
@@ -182,6 +185,11 @@ func unit_name(id: String) -> String:
 
 
 ## "civilian", "combat" (step 5) or "" for an unknown type.
+## Trained in the Military tab: combat units (to the reserve) and support units (on the map).
+func is_military_unit(id: String) -> bool:
+	return unit_class(id) == "combat" or unit_class(id) == "support"
+
+
 func unit_class(id: String) -> String:
 	return str(unit_type(id).get("class", ""))
 
@@ -335,8 +343,8 @@ func _validate() -> void:
 		for key in ["name", "class", "moves", "train_cost", "train_work"]:
 			if not u.has(key):
 				errors.append("units.json: '%s' is missing '%s'" % [id, key])
-		if not ["civilian", "combat"].has(str(u.get("class", ""))):
-			errors.append("units.json: '%s' class must be civilian or combat" % id)
+		if not ["civilian", "combat", "support"].has(str(u.get("class", ""))):
+			errors.append("units.json: '%s' class must be civilian, combat or support" % id)
 		var tc: Dictionary = u.get("train_cost", {})
 		for k in tc:
 			if not (YIELD_KEYS.has(str(k)) or str(k) == "manpower"):
@@ -347,6 +355,9 @@ func _validate() -> void:
 	for key in ["base_health", "base_damage", "tier_growth", "max_tier", "unlocked_tier"]:
 		if not combat.has(key):
 			errors.append("units.json: combat is missing '%s'" % key)
+	for key in ["cost", "build_rounds", "max_health", "min_distance", "garrison_cap", "repair_per_round", "repair_cost"]:
+		if not camps.has(key):
+			errors.append("camps.json: missing '%s'" % key)
 	for key in ["start_generals", "pool_size", "hire_cost", "xp_per_round", "level_xp", "army_size"]:
 		if not generals.has(key):
 			errors.append("generals.json: missing '%s'" % key)
