@@ -258,7 +258,9 @@ func _on_end_round() -> void:
 			continue
 		var city = state.get_city(int(e.get("city_id", -1)))
 		var where: String = city.city_name if city != null else ""
-		if e["kind"] == "trained":
+		if e["kind"] == "trained" and e.has("troop_id"):
+			news.append("%s joined %s's reserve" % [data.unit_name(str(e["type_id"])), where])
+		elif e["kind"] == "trained":
 			var u = state.get_unit(int(e["unit_id"]))
 			if u != null:
 				news.append("%s ready in %s" % [data.unit_name(u.type_id), where])
@@ -391,15 +393,70 @@ func _find_action(id: String) -> Dictionary:
 	return {}
 
 
-func _train_actions(city) -> Array:
+## Train buttons: civilians (Production tab) or, with `combat`, the combat units
+## at the highest tier that can be trained now (Military tab).
+func _train_actions(city, combat := false) -> Array:
 	var actions: Array = []
-	for type_id in ["settler", "engineer"]:
+	for type_id in data.units:
+		if data.is_combat_unit(type_id) != combat:
+			continue
 		var t: Dictionary = data.unit_type(type_id)
-		var why := state.can_train(city, type_id)
-		actions.append({"id": "train:" + type_id, "label": "Train %s" % data.unit_name(type_id),
-			"detail": _cost_text(t.get("train_cost", {}), float(t.get("train_population", 0.0)), state.train_rounds(type_id, city)),
-			"enabled": why == "", "why": why})
+		var tier := data.unlocked_tier() if combat else 1
+		var why := state.can_train(city, type_id, tier)
+		var label := "Train %s" % data.unit_name(type_id)
+		if combat:
+			label += " (tier %d)" % tier
+		actions.append({"id": "train:%s:%d" % [type_id, tier], "label": label,
+			"detail": _cost_text(state.train_cost(type_id, tier), float(t.get("train_population", 0.0)), state.train_rounds(type_id, city, tier)),
+			"enabled": why == "", "why": why, "tooltip": _unit_tooltip(type_id, tier)})
 	return actions
+
+
+## Stats line for a combat unit type: "100 health · 10 damage · 2 moves · beats cavalry".
+func _unit_tooltip(type_id: String, tier: int) -> String:
+	if not data.is_combat_unit(type_id):
+		return ""
+	var t: Dictionary = data.unit_type(type_id)
+	var parts: PackedStringArray = ["%s health" % str(snappedf(state.troop_max_health(type_id, tier), 0.1)),
+		"%s damage" % str(snappedf(state.troop_damage(type_id, tier), 0.1)), "%d moves" % int(t.get("moves", 1))]
+	if str(t.get("counters", "")) != "":
+		parts.append("beats %s" % data.unit_name(str(t["counters"])).to_lower())
+	if t.has("vs_structures"):
+		parts.append("×%s against walls and camps, ×%s against units" % [str(t["vs_structures"]), str(t.get("vs_units", 1.0))])
+	return " · ".join(parts)
+
+
+## The Military tab: the reserve and combat-unit training.
+func _military_page(city) -> Array:
+	var page: Array = [{"heading": "Reserve (%d)" % city.reserve.size()}]
+	if city.reserve.is_empty():
+		page.append({"text": "No combat units here. Units you train wait in the reserve and defend the city until a general leads them out."})
+	else:
+		var counts := {}
+		var order: Array = []
+		for t in city.reserve:
+			var key := state.troop_label(t)
+			if not counts.has(key):
+				counts[key] = [0, 0.0, 0.0]
+				order.append(key)
+			counts[key][0] += 1
+			counts[key][1] += t.health
+			counts[key][2] += state.troop_max_health(t.type_id, t.tier)
+		var lines: PackedStringArray = []
+		for key in order:
+			var c: Array = counts[key]
+			lines.append("%d × %s · health %d / %d" % [c[0], key, roundi(c[1]), roundi(c[2])])
+		lines.append("They defend %s. Fighting comes in a later build step." % city.city_name)
+		page.append({"text": "\n".join(lines)})
+	page.append({"heading": "Train"})
+	page.append({"actions": _train_actions(city, true)})
+	var lines2: PackedStringArray = []
+	lines2.append("Costs food and manpower from this city, gold and wood from the treasury. Manpower here: %.1f." % city.manpower)
+	if data.unlocked_tier() < data.max_tier():
+		lines2.append("Tiers %d to %d need military tech, which isn't in the game yet." % [data.unlocked_tier() + 1, data.max_tier()])
+	lines2.append("Infantry beats cavalry, cavalry beats ranged, ranged beats infantry. Siege is strong against walls and camps and weak against units. Hover a button for stats.")
+	page.append({"text": "\n".join(lines2)})
+	return page
 
 
 func _buy_border_action(city) -> Dictionary:
@@ -437,7 +494,7 @@ func _city_pages(city) -> Dictionary:
 	if city.training != "":
 		var tl := state.training_rounds_left(city)
 		now.append("Training %s: %d of %d work done, about %d round%s left" % [data.unit_name(city.training), floori(city.training_progress),
-			roundi(state.train_work(city.training)), tl, plural.call(tl)])
+			roundi(state.train_work(city.training, city.training_tier)), tl, plural.call(tl)])
 	for u in state.units:
 		if u.job != "" and u.job_city_id == city.id:
 			var jl := state.job_rounds_left(u)
@@ -584,7 +641,7 @@ func _city_pages(city) -> Dictionary:
 		dlines.append("Districts need no citizens to work them.")
 	economics.append({"text": "\n".join(dlines)})
 
-	return {"production": production, "citizens": citizens, "population": population, "agriculture": agriculture, "economics": economics}
+	return {"production": production, "military": _military_page(city), "citizens": citizens, "population": population, "agriculture": agriculture, "economics": economics}
 
 
 ## "Grassland (3, -2)" for the citizens list.
@@ -608,7 +665,7 @@ func _yield_text(c: Vector2i) -> String:
 
 func _cost_text(cost: Dictionary, people: float, rounds: int) -> String:
 	var parts: PackedStringArray = []
-	for k in ["food", "wood", "stone", "gold"]:
+	for k in ["food", "wood", "stone", "gold", "manpower"]:
 		if cost.has(k):
 			parts.append("%d %s" % [roundi(float(cost[k])), k])
 	if people > 0.0:
@@ -663,8 +720,9 @@ func _on_action(action_id: String) -> void:
 			hud.show_message("Work stopped")
 	elif action_id.begins_with("train:"):
 		var city = state.city_at(c)
-		var type_id := action_id.trim_prefix("train:")
-		if city != null and state.start_training(city, type_id):
+		var type_id := action_id.get_slice(":", 1)
+		var tier := int(action_id.get_slice(":", 2)) if action_id.get_slice_count(":") > 2 else 1
+		if city != null and state.start_training(city, type_id, tier):
 			hud.show_message("%s will be ready in %s in about %d rounds" % [data.unit_name(type_id), city.city_name, state.training_rounds_left(city)])
 	elif action_id.begins_with("pace:"):
 		var city = state.city_at(c)

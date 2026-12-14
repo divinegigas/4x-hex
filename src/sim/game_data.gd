@@ -18,6 +18,8 @@ var condition: Dictionary = {}
 var map_types: Dictionary = {}
 ## Unit types (units.json "units").
 var units: Dictionary = {}
+## Combat rules for units (units.json "combat"): tier stats and growth.
+var combat: Dictionary = {}
 ## City improvements (improvements.json "improvements").
 var improvements: Dictionary = {}
 ## The whole improvements.json (its "clearing" block too).
@@ -43,6 +45,7 @@ func _init(data_dir: String = "res://data") -> void:
 	map_types = _load_json(data_dir.path_join("map_types.json"))
 	var unit_doc := _load_json(data_dir.path_join("units.json"))
 	units = unit_doc.get("units", {})
+	combat = unit_doc.get("combat", {})
 	improvement_doc = _load_json(data_dir.path_join("improvements.json"))
 	improvements = improvement_doc.get("improvements", {})
 	_validate()
@@ -171,6 +174,42 @@ func unit_name(id: String) -> String:
 	return str(unit_type(id).get("name", id.capitalize()))
 
 
+## "civilian", "combat" (step 5) or "" for an unknown type.
+func unit_class(id: String) -> String:
+	return str(unit_type(id).get("class", ""))
+
+
+func is_combat_unit(id: String) -> bool:
+	return unit_class(id) == "combat"
+
+
+## Combat unit type ids in units.json order.
+func combat_unit_ids() -> PackedStringArray:
+	var out: PackedStringArray = []
+	for id in units:
+		if is_combat_unit(str(id)):
+			out.append(str(id))
+	return out
+
+
+func combat_value(key: String, default_value: float = 0.0) -> float:
+	return float(combat.get(key, default_value))
+
+
+## (1 + tier_growth)^(tier - 1): 1 at tier 1, 1.5 at tier 2 with the default growth.
+func tier_multiplier(tier: int) -> float:
+	return pow(1.0 + combat_value("tier_growth", 0.5), maxi(0, tier - 1))
+
+
+func max_tier() -> int:
+	return int(combat_value("max_tier", 5.0))
+
+
+## Highest tier that can be trained before military tech (build step 13).
+func unlocked_tier() -> int:
+	return int(combat_value("unlocked_tier", 1.0))
+
+
 func improvement(id: String) -> Dictionary:
 	return improvements.get(id, {})
 
@@ -286,9 +325,23 @@ func _validate() -> void:
 				errors.append("races.json: '%s' starts with unknown unit '%s'" % [id, u])
 	for id in units:
 		var u: Dictionary = units[id]
-		for key in ["name", "moves", "train_cost", "train_work"]:
+		for key in ["name", "class", "moves", "train_cost", "train_work"]:
 			if not u.has(key):
 				errors.append("units.json: '%s' is missing '%s'" % [id, key])
+		if not ["civilian", "combat"].has(str(u.get("class", ""))):
+			errors.append("units.json: '%s' class must be civilian or combat" % id)
+		var tc: Dictionary = u.get("train_cost", {})
+		for k in tc:
+			if not (YIELD_KEYS.has(str(k)) or str(k) == "manpower"):
+				errors.append("units.json: '%s' train_cost has unknown resource '%s'" % [id, k])
+		var counters := str(u.get("counters", ""))
+		if counters != "" and not units.has(counters):
+			errors.append("units.json: '%s' counters unknown unit '%s'" % [id, counters])
+	for key in ["base_health", "base_damage", "tier_growth", "max_tier", "unlocked_tier"]:
+		if not combat.has(key):
+			errors.append("units.json: combat is missing '%s'" % key)
+	if unlocked_tier() < 1 or unlocked_tier() > max_tier():
+		errors.append("units.json: combat.unlocked_tier must be between 1 and max_tier")
 	if improvements.is_empty():
 		errors.append("improvements.json: no improvements defined")
 	for id in improvements:

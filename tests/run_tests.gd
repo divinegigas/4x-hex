@@ -16,6 +16,7 @@ const TEST_FILES := [
 	"res://tests/test_borders.gd",
 	"res://tests/test_citizens.gd",
 	"res://tests/test_tile_art.gd",
+	"res://tests/test_military.gd",
 ]
 
 

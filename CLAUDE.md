@@ -205,5 +205,21 @@ food + gold + manpower; tier 1 = 100 health / 10 damage, +50% per tier; siege st
 units. Trained units wait in the city reserve (defence), reinforce a general's army, or garrison a supply camp.
 Army art for now: the baked KayKit Adventurers figures (`unit_knight`, `unit_rogue`, `unit_mage`).
 
+Step 5, piece 1 (combat units and the city reserve, Dec 12):
+- `units.json` units now have a `class`: `civilian` (settlers, engineers: pieces on the map) or `combat`
+  (infantry, cavalry, ranged, siege). Its `combat` block holds base health/damage, `tier_growth` (+50% a
+  tier), `max_tier` 5 and `unlocked_tier` 1 (tiers 2-5 wait for military tech, step 13), and
+  `cost_growth_per_tier` (higher tiers cost and take more). `counters`, `vs_structures`, `vs_units` are
+  stored for step 7. `train_cost` can include `manpower`, paid from the city's store like food.
+- A combat unit is a `Troop` (`src/sim/troop.gd`: type, tier, health), not a `Unit`: `Unit` stays a piece
+  on the map. Finished combat units go into `City.reserve` (no map piece; "trained" event with `troop_id`).
+  `GameState.make_troop`, `troop_max_health`, `troop_damage`, `train_cost(type, tier)`,
+  `can_train/start_training(city, type, tier)`; `City.training_tier`.
+- UI: a Military tab (reserve list, train buttons with stats in the tooltip); the map shows a small figure
+  of the first reserve unit left of the keep with the count (`view.json` `reserve_marker`). Figures:
+  `unit_infantry` (knight with sword and shield), `unit_cavalry` (barbarian, two-handed axe; no horses in
+  the free packs), `unit_ranged` (hooded rogue, crossbow), `unit_siege` (mage with a barrel) in
+  `kaykit_bake.json` and `view.json` `tile_art.units`.
+
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

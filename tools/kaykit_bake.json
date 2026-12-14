@@ -635,6 +635,79 @@
         }
       ],
       "outline": "#0a080dcc"
+    },
+    "unit_infantry": {
+      "parts": [
+        {
+          "character": "Knight",
+          "anim": "Idle",
+          "show": [
+            "1H_Sword",
+            "Rectangle_Shield",
+            "Knight_Helmet"
+          ],
+          "rot": -25,
+          "scale": 0.46
+        }
+      ],
+      "grade": "unit_grade",
+      "outline": "#100c16cc"
+    },
+    "unit_cavalry": {
+      "parts": [
+        {
+          "character": "Barbarian",
+          "anim": "2H_Melee_Idle",
+          "show": [
+            "2H_Axe",
+            "Barbarian_Hat",
+            "Barbarian_Cape"
+          ],
+          "rot": -25,
+          "scale": 0.46
+        }
+      ],
+      "grade": "unit_grade",
+      "outline": "#100c16cc"
+    },
+    "unit_ranged": {
+      "parts": [
+        {
+          "character": "Rogue_Hooded",
+          "anim": "2H_Melee_Idle",
+          "show": [
+            "2H_Crossbow",
+            "Rogue_Cape"
+          ],
+          "rot": -25,
+          "scale": 0.46
+        }
+      ],
+      "grade": "unit_grade",
+      "outline": "#100c16cc"
+    },
+    "unit_siege": {
+      "parts": [
+        {
+          "character": "Mage",
+          "anim": "Idle",
+          "show": [
+            "2H_Staff",
+            "Mage_Hat"
+          ],
+          "rot": -25,
+          "scale": 0.46
+        },
+        {
+          "model": "barrel",
+          "x": 0.34,
+          "z": 0.12,
+          "scale": 0.95,
+          "rot": 10
+        }
+      ],
+      "grade": "unit_grade",
+      "outline": "#100c16cc"
     }
   },
   "unit_grade": {

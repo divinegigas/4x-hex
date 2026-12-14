@@ -34,6 +34,8 @@ open grassland or plains and press **Found city here**.
 City screen: select your city to open its tabs. **Production** shows the production stat,
 what is being made and what you can start; **Citizens** shows which tiles your people work
 (one tile per person; click your city's land on the map to move them, or pick a focus);
+**Military** trains infantry, cavalry, ranged and siege (tier 1 for now; they cost food, gold
+and manpower) and lists the city's reserve, the trained units waiting there to defend it;
 **Population** shows people, morale and the border; **Agriculture** shows food and rations;
 **Economics** shows income and districts. A city controls land 2 tiles out (outlined in
 blue). Keep morale at 110 or more and every 2 new people push the border out a ring, or buy

@@ -32,6 +32,11 @@ var border_progress: float = 0.0
 ## so far; it appears once that reaches the type's train_work.
 var training: String = ""
 var training_progress: float = 0.0
+## Tier of the unit being trained (combat units; civilians are always 1).
+var training_tier: int = 1
+## Combat units waiting in the city (Troop). They defend it (fighting comes in
+## build step 7) until a general takes them into an army.
+var reserve: Array = []
 ## Tiles the citizens work (one per whole person; the centre is free and not
 ## listed). See GameState.sync_citizens / work_tile / stop_working.
 var worked: Array[Vector2i] = []
