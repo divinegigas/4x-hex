@@ -1,10 +1,20 @@
-## PC-first HUD, built in code: a top bar (season, turn, treasury, controls, Options),
-## a bottom-left tile-info panel, a bottom-right panel of numbered actions for the
-## selected unit, a tabbed city screen on the right for the selected city
-## (Production, Military, Citizens, Population, Agriculture, Economics), and a short message line. Buttons take no keyboard
-## focus, so keys reach the game (main.gd). Emits signals; owns no game logic.
+## PC-first HUD, built in code: a top bar (season and turn, treasury with each
+## resource's change next turn, controls, Options), a bottom-left tile-info
+## panel, the unit card for the selected unit bottom right (unit_card.gd), a
+## tabbed city screen on the right for the selected city (Production, Military,
+## Citizens, Population, Agriculture, Economics), and a short message line.
+## Buttons take no keyboard focus, so keys reach the game (main.gd). Emits
+## signals; owns no game logic.
+##
+## Look (UI research changes 1-5): the type scale, colours and icons come from
+## ui_style.gd; any text may hold icon tokens like {gold 12}; tooltips are
+## tooltips.gd's (they can nest: hover a gold word for its glossary entry).
 ## Sizes are for the 1280x720 base resolution, which scales up with the window.
 extends CanvasLayer
+
+const UiStyle = preload("res://src/ui/ui_style.gd")
+const Tooltips = preload("res://src/ui/tooltips.gd")
+const UnitCard = preload("res://src/ui/unit_card.gd")
 
 signal end_round_pressed
 signal new_map_pressed
@@ -12,7 +22,7 @@ signal map_type_pressed
 signal ravage_pressed
 ## Debug (build step 7): spawn an enemy "army", "camp" or "town" near the selected tile.
 signal debug_enemy_pressed(kind: String)
-## An action button in the actions panel or the city screen; ids are chosen by
+## An action button on the unit card or the city screen; ids are chosen by
 ## the caller. City-screen choice rows send "<choice id>:<option id>".
 signal action_pressed(action_id: String)
 signal city_screen_closed
@@ -24,108 +34,93 @@ signal music_muted_changed(muted: bool)
 signal effects_toggled(on: bool)
 signal transition_toggled(on: bool)
 
-## Resources on the top bar, in order, with the tooltip for each. Icons are
-## baked from free KayKit models (see tools/kaykit_bake.json, icons).
-const RESOURCE_ICONS := {
-	"gold": "Gold in your treasury",
-	"wood": "Wood in your treasury",
-	"stone": "Stone in your treasury",
-	"food": "Food stored in all your cities",
-	"manpower": "Manpower (people ready to train) in all your cities",
+## Resources on the top bar, in order. Their tooltips are where next turn's
+## change comes from (Forecast lines) plus the glossary entry.
+const RESOURCES := ["gold", "wood", "stone", "food", "manpower"]
+const RESOURCE_WHERE := {
+	"gold": "in your treasury",
+	"wood": "in your treasury",
+	"stone": "in your treasury",
+	"food": "stored in all your cities",
+	"manpower": "ready to train in all your cities",
 }
-const FONT_SIZE := 15
-const SMALL_FONT := 13
-const BUTTON_SIZE := Vector2(0, 30)
-const ACTION_WIDTH := 360.0
-const CITY_WIDTH := 470.0
+const BUTTON_HEIGHT := 34.0
+const CITY_WIDTH := 480.0
+const TILE_WIDTH := 330.0
 ## City screen tabs, in order: id -> title.
 const CITY_TABS := [["production", "Production"], ["military", "Military"], ["citizens", "Citizens"], ["population", "Population"], ["agriculture", "Agriculture"], ["economics", "Economics"]]
 
 var _top_bar: PanelContainer
 var _season_label: Label
 var _supply_button: Button
-var _resource_labels := {}  # resource -> Label beside its icon on the top bar
+var _resource_values := {}  # resource -> Label with the amount
+var _resource_deltas := {}  # resource -> Label with next turn's change
+var _amounts := {}  # resource -> float, last shown
+var _changes := {}  # resource -> Forecast entry {"total", "lines"}
 var _map_type_button: Button
 var _tile_panel: PanelContainer
-var _tile_label: Label
+var _tile_label: RichTextLabel
 var _city_panel: PanelContainer
 var _city_title: Label
+var _city_hint: Label
 var _city_tabs: TabContainer
 ## Tab id -> the VBoxContainer its blocks are built into.
 var _city_pages := {}
 ## Tab id -> ids of its numbered action buttons (enabled or not), for the 1-9 keys.
 var _city_action_ids := {}
 var _theme: Theme
-var _actions_panel: PanelContainer
-var _actions_title: Label
-var _actions_box: GridContainer
+var _card: UnitCard
 var _message_panel: PanelContainer
-var _message_label: Label
+var _message_label: RichTextLabel
 var _message_tween: Tween
 var _options_panel: PanelContainer
 var _music_slider: HSlider
 var _mute_box: CheckBox
 var _effects_box: CheckBox
 var _transition_box: CheckBox
+var _tips: Tooltips  # the top child, so tooltips draw over everything
 
 
 func _ready() -> void:
 	var theme := _make_theme()
 	_theme = theme
+	_tips = Tooltips.new()
 
 	_top_bar = PanelContainer.new()
 	_top_bar.theme = theme
 	add_child(_top_bar)
 	_top_bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
+	row.add_theme_constant_override("separation", 8)
 	_top_bar.add_child(row)
 	_season_label = Label.new()
 	_season_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_season_label.clip_text = true
 	_season_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_season_label.mouse_filter = Control.MOUSE_FILTER_PASS
+	_tips.attach(_season_label, func() -> String: return "[b]%s[/b]\n%s" % [_season_label.text, str(UiStyle.glossary().get("turn", {}).get("text", ""))])
 	row.add_child(_season_label)
-	for key in RESOURCE_ICONS:
-		var item := HBoxContainer.new()
-		item.add_theme_constant_override("separation", 2)
-		item.tooltip_text = RESOURCE_ICONS[key]
-		item.mouse_filter = Control.MOUSE_FILTER_PASS
-		var icon := TextureRect.new()
-		var path := "res://assets/ui/icons/%s.png" % key
-		if ResourceLoader.exists(path):
-			icon.texture = load(path)
-		icon.custom_minimum_size = Vector2(26, 26)
-		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		icon.mouse_filter = Control.MOUSE_FILTER_PASS
-		item.add_child(icon)
-		var label := Label.new()
-		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		label.add_theme_color_override("font_color", Color("#e8c15a"))
-		label.custom_minimum_size = Vector2(22, 0)
-		item.add_child(label)
-		row.add_child(item)
-		_resource_labels[key] = label
-	_map_type_button = _make_button("Continents", map_type_pressed)
-	_map_type_button.tooltip_text = "Switch map type and start a new map"
-	row.add_child(_map_type_button)
-	row.add_child(_make_button("New map", new_map_pressed))
+	for key in RESOURCES:
+		row.add_child(_make_resource_item(key))
 	var next := _make_button("Next unit  [Tab]", next_unit_pressed)
-	next.tooltip_text = "Select your next unit that can still act"
+	_tips.attach(next, "[b]Next unit[/b]   [Tab]\nSelect your next unit that can still act. Shift+Tab picks the next army.")
 	row.add_child(next)
 	_supply_button = _make_button("Supply  [L]", supply_pressed)
 	_supply_button.toggle_mode = true
-	_supply_button.tooltip_text = "Show your supply zone, supply lines and cut-off camps"
+	_tips.attach(_supply_button, "[b]Supply view[/b]   [L]\nShow your [url=term:supply]supply[/url] zone, supply lines and cut-off camps.")
 	row.add_child(_supply_button)
 	var opts := Button.new()
 	opts.text = "Options"
-	opts.custom_minimum_size = BUTTON_SIZE
+	opts.custom_minimum_size = Vector2(0, BUTTON_HEIGHT)
 	opts.focus_mode = Control.FOCUS_NONE
-	opts.tooltip_text = "Music volume and season effects  [M mutes]"
+	_tips.attach(opts, "[b]Options[/b]\nMusic volume, season effects and a new map.   [M] mutes the music.")
 	opts.pressed.connect(func() -> void: _options_panel.visible = not _options_panel.visible)
 	row.add_child(opts)
 	var end := _make_button("End turn  [Enter]", end_round_pressed)
-	end.add_theme_color_override("font_color", Color("#e8c15a"))
+	end.add_theme_font_override("font", UiStyle.medium_font())
+	end.add_theme_color_override("font_color", UiStyle.GOLD)
+	end.add_theme_color_override("font_hover_color", UiStyle.GOLD)
+	_tips.attach(end, func() -> String: return _end_turn_tip())
 	row.add_child(end)
 
 	_tile_panel = PanelContainer.new()
@@ -136,49 +131,33 @@ func _ready() -> void:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 8)
 	_tile_panel.add_child(col)
-	_tile_label = Label.new()
-	_tile_label.custom_minimum_size = Vector2(330, 0)
-	_tile_label.add_theme_font_size_override("font_size", SMALL_FONT)
+	_tile_label = _make_rich(TILE_WIDTH, UiStyle.SMALL, UiStyle.BONE)
 	col.add_child(_tile_label)
-	var ravage := _make_button("Ravage (debug)", ravage_pressed)
-	ravage.add_theme_font_size_override("font_size", 11)
-	ravage.custom_minimum_size = Vector2(0, 22)
-	ravage.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	var debug_row := HBoxContainer.new()
-	debug_row.add_theme_constant_override("separation", 6)
+	debug_row.add_theme_constant_override("separation", 4)
+	var debug_label := Label.new()
+	debug_label.text = "Debug:"
+	debug_label.add_theme_font_size_override("font_size", UiStyle.SMALL)
+	debug_label.add_theme_color_override("font_color", UiStyle.ASH)
+	debug_row.add_child(debug_label)
+	var ravage := _make_small_button("Ravage")
+	ravage.pressed.connect(func() -> void: ravage_pressed.emit())
+	_tips.attach(ravage, "[b]Ravage (debug)[/b]\nWrecks this tile's improvements, to try repairs.")
 	debug_row.add_child(ravage)
 	for kind in ["army", "camp", "town"]:
-		var b := Button.new()
-		b.text = "Enemy %s (debug)" % kind
-		b.focus_mode = Control.FOCUS_NONE
-		b.add_theme_font_size_override("font_size", 11)
-		b.custom_minimum_size = Vector2(0, 22)
-		b.tooltip_text = "Puts a raider %s near this tile so you can try battles (raiders never move)" % kind
+		var b := _make_small_button("+ %s" % kind.capitalize())
+		_tips.attach(b, "[b]Enemy %s (debug)[/b]\nPuts a raider %s near this tile so you can try battles. Raiders never move." % [kind, kind])
 		b.pressed.connect(func() -> void: debug_enemy_pressed.emit(kind))
 		debug_row.add_child(b)
 	col.add_child(debug_row)
 	_tile_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 12)
 	_tile_panel.visible = false
 
-	_actions_panel = PanelContainer.new()
-	_actions_panel.theme = theme
-	_actions_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_actions_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	add_child(_actions_panel)
-	var acol := VBoxContainer.new()
-	acol.add_theme_constant_override("separation", 8)
-	_actions_panel.add_child(acol)
-	_actions_title = Label.new()
-	_actions_title.custom_minimum_size = Vector2(ACTION_WIDTH, 0)
-	_actions_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_actions_title.add_theme_font_size_override("font_size", SMALL_FONT)
-	_actions_title.add_theme_color_override("font_color", Color("#d8cfc0"))
-	acol.add_child(_actions_title)
-	_actions_box = GridContainer.new()
-	_actions_box.columns = 1
-	_actions_box.add_theme_constant_override("v_separation", 4)
-	acol.add_child(_actions_box)
-	_actions_panel.visible = false
+	_card = UnitCard.new()
+	_card.theme = theme
+	_card.tooltips = _tips
+	_card.action_pressed.connect(func(id: String) -> void: action_pressed.emit(id))
+	add_child(_card)
 
 	_build_city_screen(theme)
 	_build_options(theme)
@@ -187,15 +166,91 @@ func _ready() -> void:
 	_message_panel.theme = theme
 	_message_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_message_panel)
-	_message_label = Label.new()
-	_message_label.add_theme_font_size_override("font_size", FONT_SIZE + 1)
-	_message_label.add_theme_color_override("font_color", Color("#e8c15a"))
+	_message_label = RichTextLabel.new()
+	_message_label.bbcode_enabled = true
+	_message_label.fit_content = true
+	_message_label.scroll_active = false
+	_message_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_message_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_message_label.add_theme_font_size_override("normal_font_size", UiStyle.BODY)
+	_message_label.add_theme_color_override("default_color", UiStyle.GOLD)
 	_message_panel.add_child(_message_label)
 	_message_panel.visible = false
 
+	add_child(_tips)
+	if is_inside_tree():  # tests build the HUD outside a running scene
+		get_viewport().size_changed.connect(_place_under_top_bar)
+		_place_under_top_bar.call_deferred()
 
-## The Options panel under the top bar's right end: music volume, mute, and the
-## season effects and season change switches.
+
+## One top-bar resource: its icon, the amount in its colour, and next turn's
+## change in green or red. The tooltip says where the change comes from.
+func _make_resource_item(key: String) -> Control:
+	var item := HBoxContainer.new()
+	item.add_theme_constant_override("separation", 3)
+	item.mouse_filter = Control.MOUSE_FILTER_PASS
+	var icon := TextureRect.new()
+	icon.texture = UiStyle.icon(key)
+	icon.custom_minimum_size = Vector2(22, 22)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon.modulate = UiStyle.color_of(key)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	item.add_child(icon)
+	var value := Label.new()
+	value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	value.add_theme_font_override("font", UiStyle.medium_font())
+	value.add_theme_color_override("font_color", UiStyle.color_of(key))
+	value.custom_minimum_size = Vector2(26, 0)
+	item.add_child(value)
+	var delta := Label.new()
+	delta.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	delta.add_theme_font_size_override("font_size", UiStyle.SMALL)
+	item.add_child(delta)
+	_resource_values[key] = value
+	_resource_deltas[key] = delta
+	_tips.attach(item, func() -> String: return resource_tip(key))
+	return item
+
+
+## The breakdown tooltip for one top-bar resource.
+func resource_tip(key: String) -> String:
+	var g: Dictionary = UiStyle.glossary().get(key, {})
+	var lines: PackedStringArray = []
+	lines.append("[b]%s[/b]   {%s %s} %s" % [str(g.get("title", key.capitalize())), key, UiStyle.num(float(_amounts.get(key, 0.0))), RESOURCE_WHERE.get(key, "")])
+	var ch: Dictionary = _changes.get(key, {})
+	if not ch.is_empty():
+		lines.append("Next turn: %s" % UiStyle.delta_bb(float(ch.get("total", 0.0))))
+		var all: Array = ch.get("lines", [])
+		for i in all.size():
+			if i >= 8:
+				lines.append("  [color=#%s]and %d more[/color]" % [UiStyle.ASH.to_html(false), all.size() - i])
+				break
+			var l: Dictionary = all[i]
+			lines.append("  %s  %s" % [UiStyle.delta_bb(float(l.get("amount", 0.0))), str(l.get("label", ""))])
+			if str(l.get("note", "")) != "":
+				lines.append("      [color=#%s]%s[/color]" % [UiStyle.ASH.to_html(false), str(l["note"])])
+		if all.is_empty():
+			lines.append("  [color=#%s]Nothing changes it this turn.[/color]" % UiStyle.ASH.to_html(false))
+	lines.append(str(g.get("text", "")))
+	return "\n".join(lines)
+
+
+func _end_turn_tip() -> String:
+	var parts: PackedStringArray = []
+	for key in RESOURCES:
+		var ch: Dictionary = _changes.get(key, {})
+		if not ch.is_empty():
+			parts.append("{%s} %s" % [key, UiStyle.delta_bb(float(ch.get("total", 0.0)))])
+	var text := "[b]End turn[/b]   [Enter]\nEverything moves on one month: cities grow and work, armies march and eat, and battles are fought."
+	if not parts.is_empty():
+		text += "\nNext turn: " + "   ".join(parts)
+	return text
+
+
+## The Options panel under the top bar's right end: music volume, mute, the
+## season effects and season change switches, and the map controls.
 func _build_options(theme: Theme) -> void:
 	_options_panel = PanelContainer.new()
 	_options_panel.theme = theme
@@ -204,15 +259,12 @@ func _build_options(theme: Theme) -> void:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 6)
 	_options_panel.add_child(col)
-	var head := Label.new()
-	head.text = "Music volume"
-	head.add_theme_font_size_override("font_size", SMALL_FONT)
-	col.add_child(head)
+	col.add_child(_section_label("Music volume"))
 	_music_slider = HSlider.new()
 	_music_slider.min_value = 0.0
 	_music_slider.max_value = 1.0
 	_music_slider.step = 0.05
-	_music_slider.custom_minimum_size = Vector2(220, 24)
+	_music_slider.custom_minimum_size = Vector2(240, 26)
 	_music_slider.focus_mode = Control.FOCUS_NONE
 	_music_slider.value_changed.connect(func(v: float) -> void: music_volume_changed.emit(v))
 	col.add_child(_music_slider)
@@ -222,16 +274,42 @@ func _build_options(theme: Theme) -> void:
 	col.add_child(_effects_box)
 	_transition_box = _make_check("Season change blur and title", func(on: bool) -> void: transition_toggled.emit(on))
 	col.add_child(_transition_box)
+	col.add_child(_section_label("Map"))
+	var maps := HBoxContainer.new()
+	maps.add_theme_constant_override("separation", 6)
+	_map_type_button = _make_button("Continents", map_type_pressed)
+	_tips.attach(_map_type_button, "[b]Map type[/b]\nSwitch map type and start a new map.")
+	maps.add_child(_map_type_button)
+	var new_map := _make_button("New map", new_map_pressed)
+	_tips.attach(new_map, "[b]New map[/b]\nStart again on a fresh map of this type.")
+	maps.add_child(new_map)
+	col.add_child(maps)
 	_options_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_options_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
-	_options_panel.offset_top = 52
+
+
+## Panels that hang under the top bar follow its height (which follows the font).
+func _place_under_top_bar() -> void:
+	var top := _top_bar.size.y + 10.0
+	_options_panel.offset_top = top
+	_city_panel.offset_top = top
+	if _city_panel.visible:
+		_fit_city_panel()
+
+
+func _section_label(text: String) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_override("font", UiStyle.medium_font())
+	l.add_theme_color_override("font_color", UiStyle.GOLD)
+	return l
 
 
 func _make_check(text: String, on_toggle: Callable) -> CheckBox:
 	var c := CheckBox.new()
 	c.text = text
 	c.focus_mode = Control.FOCUS_NONE
-	c.add_theme_font_size_override("font_size", SMALL_FONT)
+	c.add_theme_font_size_override("font_size", UiStyle.SMALL)
 	c.toggled.connect(on_toggle)
 	return c
 
@@ -261,17 +339,34 @@ func show_map_type(text: String) -> void:
 	_map_type_button.text = text
 
 
-## Top-bar numbers, one per resource beside its icon (keys of RESOURCE_ICONS).
-func show_resources(values: Dictionary) -> void:
+## Top-bar numbers, one per resource beside its icon (RESOURCES), and next
+## turn's change for each: `changes` is Forecast.turn_changes' result.
+func show_resources(values: Dictionary, changes: Dictionary = {}) -> void:
 	for key in values:
-		if _resource_labels.has(key):
-			(_resource_labels[key] as Label).text = str(roundi(float(values[key])))
+		if _resource_values.has(key):
+			_amounts[key] = float(values[key])
+			(_resource_values[key] as Label).text = UiStyle.num(roundf(float(values[key])))
+	_changes = changes
+	for key in _resource_deltas:
+		var d: Label = _resource_deltas[key]
+		var ch: Dictionary = changes.get(key, {})
+		if ch.is_empty():
+			d.text = ""
+			continue
+		var v := float(ch.get("total", 0.0))
+		d.text = UiStyle.signed(v)
+		d.add_theme_color_override("font_color", UiStyle.GOOD if v > 0.05 else (UiStyle.BAD if v < -0.05 else UiStyle.ASH))
 
 
+## The bottom-left tile panel; `text` may hold icon tokens.
 func show_tile(text: String) -> void:
-	_tile_label.text = text
+	_tile_label.text = UiStyle.rich(text, UiStyle.SMALL)
 	_tile_panel.visible = true
 	# Re-anchor so the panel stays pinned bottom-left as its content changes height.
+	_relayout_tile.call_deferred()
+
+
+func _relayout_tile() -> void:
 	_tile_panel.reset_size()
 	_tile_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 12)
 
@@ -280,56 +375,28 @@ func hide_tile() -> void:
 	_tile_panel.visible = false
 
 
-## Show the actions panel. `actions` is an Array of {id, label, detail, enabled, why}.
-## Buttons are numbered 1-9 for the keyboard; `detail` (cost, rounds) sits on a
-## second line and `why` explains a greyed-out button in its tooltip.
-## `note` is a short line above the buttons.
+## Show the unit card (see unit_card.gd for `card`'s keys). `actions` is an
+## Array of {id, label, short, icon, detail, enabled, why, tooltip}; they get
+## the 1-9 keys in order.
+func show_card(card: Dictionary, actions: Array) -> void:
+	_card.show_card(card, actions)
+
+
+## Older form: a card with just a title line and notes.
 func show_actions(note: String, actions: Array) -> void:
-	for child in _actions_box.get_children():
-		_actions_box.remove_child(child)
-		child.queue_free()
-	_actions_title.text = note
-	_actions_title.visible = note != ""
-	for i in actions.size():
-		_actions_box.add_child(_make_action_button(actions[i], i, ACTION_WIDTH))
-	_actions_box.visible = not actions.is_empty()
-	_layout_actions()
-
-
-## One numbered action button (see show_actions for the dictionary's keys).
-func _make_action_button(a: Dictionary, index: int, width: float) -> Button:
-	var b := Button.new()
-	var key := ("%d  " % (index + 1)) if index < 9 else ""
-	var detail := str(a.get("detail", ""))
-	var why := str(a.get("why", ""))
-	var enabled := bool(a.get("enabled", true))
-	if not enabled and why != "":
-		detail = why  # The reason it can't be done now; the cost moves to the tooltip.
-	b.text = key + str(a.get("label", "")) + (("\n      " + detail) if detail != "" else "")
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(width, 0)
-	b.add_theme_font_size_override("font_size", FONT_SIZE - 1)
-	b.disabled = not enabled
-	b.tooltip_text = str(a.get("detail", "")) if b.disabled and why != "" else str(a.get("tooltip", ""))
-	var id := str(a.get("id", ""))
-	b.pressed.connect(func() -> void: action_pressed.emit(id))
-	return b
+	var lines := note.split("\n")
+	var card := {"title": lines[0] if lines.size() > 0 else "", "lines": Array(lines.slice(1))}
+	show_card(card, actions)
 
 
 func hide_actions() -> void:
-	for child in _actions_box.get_children():
-		_actions_box.remove_child(child)
-		child.queue_free()
-	_actions_box.visible = false
-	_actions_title.visible = false
-	_layout_actions()
+	_card.hide_card()
+	_tips.close_all()
 
 
-func _layout_actions() -> void:
-	_actions_panel.visible = _actions_box.visible or _actions_title.visible
-	_actions_panel.reset_size()
-	_actions_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
+## True while the unit card is up (for tests).
+func card_shown() -> bool:
+	return _card.visible
 
 
 # --- City screen ---
@@ -344,7 +411,7 @@ func _build_city_screen(theme: Theme) -> void:
 	_city_panel.anchor_bottom = 1.0
 	_city_panel.offset_left = -CITY_WIDTH - 12.0
 	_city_panel.offset_right = -12.0
-	_city_panel.offset_top = 58.0
+	_city_panel.offset_top = 60.0
 	_city_panel.offset_bottom = -12.0
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 6)
@@ -354,20 +421,32 @@ func _build_city_screen(theme: Theme) -> void:
 	_city_title = Label.new()
 	_city_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_city_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_city_title.custom_minimum_size = Vector2(CITY_WIDTH - 130.0, 0)
-	_city_title.add_theme_color_override("font_color", Color("#e8c15a"))
-	head.add_child(_city_title)
+	_city_title.custom_minimum_size = Vector2(CITY_WIDTH - 140.0, 0)
+	_city_title.add_theme_font_override("font", UiStyle.display_font())
+	_city_title.add_theme_font_size_override("font_size", UiStyle.TITLE)
+	_city_title.add_theme_color_override("font_color", UiStyle.GOLD)
+	var names := VBoxContainer.new()
+	names.add_theme_constant_override("separation", 0)
+	names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	names.add_child(_city_title)
+	_city_hint = Label.new()
+	_city_hint.add_theme_font_size_override("font_size", UiStyle.SMALL)
+	_city_hint.add_theme_color_override("font_color", UiStyle.ASH)
+	_city_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_city_hint.custom_minimum_size = Vector2(CITY_WIDTH - 140.0, 0)
+	names.add_child(_city_hint)
+	head.add_child(names)
 	var close := Button.new()
 	close.text = "Close  [Esc]"
 	close.focus_mode = Control.FOCUS_NONE
-	close.add_theme_font_size_override("font_size", SMALL_FONT)
+	close.add_theme_font_size_override("font_size", UiStyle.SMALL)
 	close.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	close.pressed.connect(func() -> void: city_screen_closed.emit())
 	head.add_child(close)
 	_city_tabs = TabContainer.new()
 	_city_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_city_tabs.tab_focus_mode = Control.FOCUS_NONE
-	_city_tabs.add_theme_font_size_override("font_size", SMALL_FONT - 1)
+	_city_tabs.add_theme_font_size_override("font_size", UiStyle.SMALL)
 	col.add_child(_city_tabs)
 	for tab in CITY_TABS:
 		var scroll := ScrollContainer.new()
@@ -381,20 +460,24 @@ func _build_city_screen(theme: Theme) -> void:
 		_city_pages[tab[0]] = page
 	var hint := Label.new()
 	hint.text = "Q / E switch tabs  ·  1-9 press the numbered buttons"
-	hint.add_theme_font_size_override("font_size", 11)
-	hint.add_theme_color_override("font_color", Color(0.6, 0.57, 0.53))
+	hint.add_theme_font_size_override("font_size", UiStyle.SMALL)
+	hint.add_theme_color_override("font_color", UiStyle.ASH)
 	col.add_child(hint)
 	_city_panel.visible = false
 
 
 ## Show the city screen. `pages` maps a tab id (CITY_TABS) to an Array of blocks:
 ##   {"heading": String}                 a section title
-##   {"text": String}                    lines of plain text
-##   {"actions": Array}                  numbered buttons, as in show_actions
+##   {"text": String}                    lines of text (icon tokens allowed)
+##   {"actions": Array}                  numbered buttons, as on the unit card
 ##   {"choice": id, "title": String, "options": [[id, label], ...], "selected": id}
-## The open tab stays open when the screen is refreshed.
+## The open tab stays open when the screen is refreshed. A title like
+## "Ashford  ·  click the tile again..." shows the name large and the rest small.
 func show_city_screen(title: String, pages: Dictionary) -> void:
-	_city_title.text = title
+	var at := title.find("  ·  ")
+	_city_title.text = title if at < 0 else title.substr(0, at)
+	_city_hint.text = "" if at < 0 else title.substr(at + 5)
+	_city_hint.visible = at >= 0
 	for tab in CITY_TABS:
 		var page: VBoxContainer = _city_pages[tab[0]]
 		for child in page.get_children():
@@ -428,22 +511,60 @@ func _add_city_block(page: VBoxContainer, block: Dictionary, ids: Array) -> void
 	if block.has("heading"):
 		var h := Label.new()
 		h.text = str(block["heading"])
-		h.add_theme_color_override("font_color", Color("#e8c15a"))
+		h.add_theme_font_override("font", UiStyle.medium_font())
+		h.add_theme_font_size_override("font_size", UiStyle.HEAD)
+		h.add_theme_color_override("font_color", UiStyle.GOLD)
 		page.add_child(h)
 	elif block.has("text"):
-		var t := Label.new()
-		t.text = str(block["text"])
-		t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		t.custom_minimum_size = Vector2(inner, 0)
-		t.add_theme_font_size_override("font_size", SMALL_FONT)
-		t.add_theme_color_override("font_color", Color("#d8cfc0"))
-		page.add_child(t)
+		page.add_child(_make_rich(inner, UiStyle.SMALL, UiStyle.BONE, str(block["text"])))
 	elif block.has("actions"):
 		for a in block["actions"]:
-			page.add_child(_make_action_button(a, ids.size(), inner))
+			page.add_child(_make_action_row(a, ids.size(), inner))
 			ids.append(str(a.get("id", "")))
 	elif block.has("choice"):
 		_add_choice_row(page, str(block.get("title", "")), block.get("options", []), str(block["choice"]), str(block.get("selected", "")))
+
+
+## A numbered list button for the city screen: key, icon and name on the
+## first line, the cost (or why it can't be done) in icons on the second.
+func _make_action_row(a: Dictionary, index: int, width: float) -> Button:
+	var b := Button.new()
+	var enabled := bool(a.get("enabled", true))
+	var detail := str(a.get("detail", ""))
+	var why := str(a.get("why", ""))
+	var second := ""
+	if not enabled and why != "":
+		second = "[color=#%s]%s[/color]" % [UiStyle.WARN.to_html(false), why]
+	elif detail != "":
+		second = detail
+	b.focus_mode = Control.FOCUS_NONE
+	b.disabled = not enabled
+	b.custom_minimum_size = Vector2(width, 54.0 if second != "" else 36.0)
+	b.clip_contents = true
+	var box := VBoxContainer.new()
+	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	box.offset_left = 10
+	box.offset_right = -8
+	box.offset_top = 4
+	box.offset_bottom = -4
+	box.add_theme_constant_override("separation", 0)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var key := ("[color=#%s]%d[/color]   " % [(UiStyle.GOLD if enabled else UiStyle.ASH).to_html(false), index + 1]) if index < 9 else ""
+	var icon_id := str(a.get("icon", ""))
+	var icon := (UiStyle.icon_bb(icon_id, UiStyle.BODY, UiStyle.BONE if enabled else UiStyle.ASH) + " ") if icon_id != "" and UiStyle.has_icon(icon_id) else ""
+	var first := _make_rich(0.0, UiStyle.BODY, UiStyle.BONE if enabled else UiStyle.ASH, key + icon + str(a.get("label", "")), false)
+	first.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(first)
+	if second != "":
+		var s := _make_rich(0.0, UiStyle.SMALL, UiStyle.ASH, "       " + second, false)
+		s.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.add_child(s)
+	b.add_child(box)
+	_tips.attach(b, UnitCard.action_tip(a, index))
+	var id := str(a.get("id", ""))
+	b.pressed.connect(func() -> void: action_pressed.emit(id))
+	return b
 
 
 func hide_city_screen() -> void:
@@ -479,26 +600,40 @@ func open_city_tab(tab_id: String) -> void:
 			_city_tabs.current_tab = i
 
 
-## A short message under the top bar that fades after a few seconds.
+## A short message under the top bar that fades after a few seconds; `text`
+## may hold icon tokens.
 func show_message(text: String) -> void:
-	_message_label.text = text
+	_message_label.text = UiStyle.rich(text, UiStyle.BODY)
 	_message_panel.visible = true
 	_message_panel.modulate.a = 1.0
-	_message_panel.reset_size()
-	var vp := get_viewport().get_visible_rect().size
-	var top := _top_bar.size.y + 12.0
-	_message_panel.position = Vector2((vp.x - _message_panel.size.x) * 0.5, top)
 	if _message_tween != null:
 		_message_tween.kill()
+	_place_message.call_deferred()
 	_message_tween = create_tween()
-	_message_tween.tween_interval(3.0)
+	_message_tween.tween_interval(3.5)
 	_message_tween.tween_property(_message_panel, "modulate:a", 0.0, 0.6)
 	_message_tween.tween_callback(func() -> void: _message_panel.visible = false)
 
 
-## True when `screen_pos` is over a visible HUD panel, so the map ignores it.
+func _place_message() -> void:
+	var vp := get_viewport().get_visible_rect().size
+	_message_label.custom_minimum_size = Vector2(0, 0)
+	var width := minf(float(_message_label.get_content_width()) + 4.0, vp.x - 80.0)
+	_message_label.custom_minimum_size = Vector2(width, 0)
+	_message_panel.reset_size()
+	_message_panel.position = Vector2((vp.x - _message_panel.size.x) * 0.5, _top_bar.size.y + 12.0)
+
+
+## Text of the last message, without markup (for tests).
+func message_text() -> String:
+	return _message_label.get_parsed_text()
+
+
+## True when `screen_pos` is over a visible HUD panel or tooltip, so the map ignores it.
 func covers(screen_pos: Vector2) -> bool:
-	for panel in [_top_bar, _tile_panel, _actions_panel, _city_panel, _options_panel]:
+	if _tips.covers(screen_pos):
+		return true
+	for panel in [_top_bar, _tile_panel, _card, _city_panel, _options_panel]:
 		if panel.visible and panel.get_global_rect().has_point(screen_pos):
 			return true
 	return false
@@ -507,10 +642,37 @@ func covers(screen_pos: Vector2) -> bool:
 func _make_button(text: String, sig: Signal) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = BUTTON_SIZE
+	b.custom_minimum_size = Vector2(0, BUTTON_HEIGHT)
 	b.focus_mode = Control.FOCUS_NONE
 	b.pressed.connect(func() -> void: sig.emit())
 	return b
+
+
+func _make_small_button(text: String) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.focus_mode = Control.FOCUS_NONE
+	b.add_theme_font_size_override("font_size", UiStyle.SMALL)
+	b.custom_minimum_size = Vector2(0, 28)
+	return b
+
+
+## A RichTextLabel that grows to fit its text. Width 0 with wrap off fits one line.
+func _make_rich(width: float, size: int, color: Color, text: String = "", wrap: bool = true) -> RichTextLabel:
+	var r := RichTextLabel.new()
+	r.bbcode_enabled = true
+	r.fit_content = true
+	r.scroll_active = false
+	r.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if wrap else TextServer.AUTOWRAP_OFF
+	r.custom_minimum_size = Vector2(width, 0)
+	r.mouse_filter = Control.MOUSE_FILTER_PASS
+	r.add_theme_font_size_override("normal_font_size", size)
+	r.add_theme_font_size_override("bold_font_size", size)
+	r.add_theme_font_override("bold_font", UiStyle.medium_font())
+	r.add_theme_color_override("default_color", color)
+	if text != "":
+		r.text = UiStyle.rich(text, size)
+	return r
 
 
 ## A labelled row of mutually exclusive toggle buttons; pressing one sends
@@ -521,8 +683,8 @@ func _add_choice_row(parent: Container, title: String, choices: Array, choice_id
 	parent.add_child(row)
 	var label := Label.new()
 	label.text = title
-	label.custom_minimum_size = Vector2(70, 0)
-	label.add_theme_font_size_override("font_size", SMALL_FONT)
+	label.custom_minimum_size = Vector2(76, 0)
+	label.add_theme_font_size_override("font_size", UiStyle.SMALL)
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(label)
 	var group := ButtonGroup.new()
@@ -533,63 +695,67 @@ func _add_choice_row(parent: Container, title: String, choices: Array, choice_id
 		b.toggle_mode = true
 		b.button_group = group
 		b.set_pressed_no_signal(id == selected)
-		b.custom_minimum_size = Vector2(80, 26)
+		b.custom_minimum_size = Vector2(80, 30)
 		b.focus_mode = Control.FOCUS_NONE
-		b.add_theme_font_size_override("font_size", SMALL_FONT)
+		b.add_theme_font_size_override("font_size", UiStyle.SMALL)
 		b.pressed.connect(func() -> void: action_pressed.emit(choice_id + ":" + id))
 		row.add_child(b)
 
 
 func _make_theme() -> Theme:
 	var theme := Theme.new()
-	theme.default_font_size = FONT_SIZE
+	theme.default_font = UiStyle.body_font()
+	theme.default_font_size = UiStyle.BODY
+	theme.set_color("font_color", "Label", UiStyle.BONE)
+	theme.set_color("default_color", "RichTextLabel", UiStyle.BONE)
+	theme.set_font("bold_font", "RichTextLabel", UiStyle.medium_font())
 	var panel := StyleBoxFlat.new()
-	panel.bg_color = Color(0.07, 0.06, 0.08, 0.88)
+	panel.bg_color = Color(0.07, 0.06, 0.08, 0.9)
+	panel.border_color = Color(1, 1, 1, 0.06)
+	panel.set_border_width_all(1)
 	panel.set_corner_radius_all(6)
-	panel.set_content_margin_all(8)
+	panel.set_content_margin_all(10)
 	theme.set_stylebox("panel", "PanelContainer", panel)
 	var pressed := StyleBoxFlat.new()
 	pressed.bg_color = Color("#6b4f1d")
-	pressed.border_color = Color("#e8c15a")
+	pressed.border_color = UiStyle.GOLD
 	pressed.set_border_width_all(2)
 	pressed.set_corner_radius_all(4)
 	pressed.set_content_margin_all(5)
+	pressed.content_margin_left = 10
+	pressed.content_margin_right = 10
 	theme.set_stylebox("pressed", "Button", pressed)
 	for state_name in ["normal", "hover", "disabled"]:
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = {"normal": Color("#2a2530"), "hover": Color("#3d3445"), "disabled": Color("#1b181e")}[state_name]
+		if state_name == "hover":
+			sb.border_color = Color("#8a6a2e")
+			sb.set_border_width_all(1)
 		sb.set_corner_radius_all(4)
 		sb.set_content_margin_all(5)
 		sb.content_margin_left = 10
 		sb.content_margin_right = 10
 		theme.set_stylebox(state_name, "Button", sb)
+	theme.set_color("font_color", "Button", UiStyle.BONE)
+	theme.set_color("font_hover_color", "Button", Color.WHITE)
+	theme.set_color("font_pressed_color", "Button", UiStyle.GOLD)
 	theme.set_color("font_disabled_color", "Button", Color(0.55, 0.52, 0.5))
+	theme.set_color("font_color", "CheckBox", UiStyle.BONE)
 	var tab_sel := StyleBoxFlat.new()
 	tab_sel.bg_color = Color("#3d3445")
-	tab_sel.border_color = Color("#e8c15a")
+	tab_sel.border_color = UiStyle.GOLD
 	tab_sel.border_width_bottom = 2
 	tab_sel.set_content_margin_all(6)
-	tab_sel.content_margin_left = 6
-	tab_sel.content_margin_right = 6
 	theme.set_stylebox("tab_selected", "TabContainer", tab_sel)
 	for state_name in ["tab_unselected", "tab_hovered"]:
 		var ts := StyleBoxFlat.new()
 		ts.bg_color = Color("#2a2530") if state_name == "tab_unselected" else Color("#352e3c")
 		ts.set_content_margin_all(6)
-		ts.content_margin_left = 6
-		ts.content_margin_right = 6
 		theme.set_stylebox(state_name, "TabContainer", ts)
 	var tab_panel := StyleBoxFlat.new()
 	tab_panel.bg_color = Color(0.1, 0.09, 0.11, 0.6)
 	tab_panel.set_content_margin_all(8)
 	theme.set_stylebox("panel", "TabContainer", tab_panel)
-	theme.set_color("font_selected_color", "TabContainer", Color("#e8c15a"))
+	theme.set_color("font_selected_color", "TabContainer", UiStyle.GOLD)
 	theme.set_color("font_unselected_color", "TabContainer", Color("#bdb4a8"))
-	var tip := StyleBoxFlat.new()
-	tip.bg_color = Color(0.04, 0.035, 0.05, 0.96)
-	tip.border_color = Color("#6b4f1d")
-	tip.set_border_width_all(1)
-	tip.set_content_margin_all(6)
-	theme.set_stylebox("panel", "TooltipPanel", tip)
-	theme.set_font_size("font_size", "TooltipLabel", SMALL_FONT)
 	return theme

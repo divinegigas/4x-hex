@@ -24,6 +24,9 @@ const TEST_FILES := [
 	"res://tests/test_battle.gd",
 	"res://tests/test_supply.gd",
 	"res://tests/test_presentation.gd",
+	"res://tests/test_forecast.gd",
+	"res://tests/test_ui_style.gd",
+	"res://tests/test_hud.gd",
 ]
 
 

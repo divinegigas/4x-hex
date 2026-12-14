@@ -98,6 +98,18 @@ Omnibus-Type (Copyright 2020 The Grenze Gotisch Project Authors), under the SIL 
 License 1.1, which allows bundling it in a game that is sold. The font and its licence are in
 `assets/fonts` (`GrenzeGotisch.ttf`, `GrenzeGotisch-OFL.txt`).
 
+The rest of the interface uses [Fira Sans](https://github.com/mozilla/Fira) (Regular and Medium,
+Copyright 2012-2015 The Mozilla Foundation and Telefonica S.A.), also under the SIL Open Font
+License 1.1. The fonts and their licence are in `assets/fonts` (`FiraSans-*.ttf`, `FiraSans-OFL.txt`).
+
+## Interface icons
+
+The interface icons in `assets/ui/gi` come from [game-icons.net](https://game-icons.net), under
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), which allows use in a game that is sold
+as long as the artists are credited. They were recoloured to plain white silhouettes so the game can
+tint them. Icons made by Lorc, Delapouite, Sbed and Skoll, available on https://game-icons.net.
+The health icon is by Zeromancer (CC0 1.0). `tools/ui_icons.json` lists which icon is which file.
+
 ## Music
 
 The background loop `assets/audio/dark_ambient_loop.ogg` is original to this project: it is
