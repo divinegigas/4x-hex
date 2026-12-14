@@ -269,6 +269,10 @@ func _on_end_round() -> void:
 		elif e["kind"] == "cleared":
 			var wood := roundi(float(e.get("gain", {}).get("wood", 0.0)))
 			news.append("Forest cleared into %s%s" % [data.terrain_name(str(e["terrain"])).to_lower(), (", +%d wood" % wood) if wood > 0 else ""])
+		elif e["kind"] == "general_level":
+			var g = state.get_general(int(e["general_id"]))
+			if g != null and g.owner_id == 0:
+				news.append("%s reached level %d and can lead %d units" % [g.general_name, int(e["level"]), state.army_cap(g)])
 		elif e["kind"] == "border":
 			news.append("%s's border grew to %d tiles" % [where, int(e["radius"])])
 	if not news.is_empty():
@@ -299,7 +303,7 @@ func _show_selection(c: Vector2i) -> void:
 	map_view.clear_highlights()
 	if unit != null and unit.owner_id == 0 and not (both and _focus_city):
 		selected_unit_id = unit.id
-		var uname := data.unit_name(unit.type_id)
+		var uname := state.unit_label(unit)
 		var reach: Dictionary = state.reachable(unit)
 		map_view.set_highlights(reach.keys(), REACH_COLOR)
 		var builds := bool(data.unit_type(unit.type_id).get("builds", false))
@@ -311,6 +315,8 @@ func _show_selection(c: Vector2i) -> void:
 			notes.append("%s: right-click a blue tile to move" % uname)
 		else:
 			notes.append("%s: no moves left this round" % uname)
+		if unit.type_id == "army":
+			_army_panel(unit, notes, actions)
 		if data.unit_type(unit.type_id).has("founds_city"):
 			var why := state.can_found_city(unit)
 			actions.append({"id": "found", "label": "Found city here", "detail": "Uses up the settlers", "enabled": why == "", "why": why})
@@ -349,7 +355,7 @@ func _show_selection(c: Vector2i) -> void:
 		hud.hide_actions()
 		var title := city.city_name
 		if both:
-			title += "  ·  click the tile again for the %s" % data.unit_name(unit.type_id).to_lower()
+			title += "  ·  click the tile again for %s" % (state.unit_label(unit) if unit.type_id == "army" else "the " + data.unit_name(unit.type_id).to_lower())
 		hud.show_city_screen(title, pages)
 		map_view.set_highlights(_border_tiles(city), CITY_COLOR)
 		map_view.set_citizen_marks(city.worked, _faction_color(city.owner_id))
@@ -426,7 +432,65 @@ func _unit_tooltip(type_id: String, tier: int) -> String:
 	return " · ".join(parts)
 
 
-## The Military tab: the reserve and combat-unit training.
+## "2 × Infantry (tier 1), 1 × Cavalry (tier 1)"
+func _troop_summary(troops: Array) -> String:
+	var counts := {}
+	var order: Array = []
+	for t in troops:
+		var key := state.troop_label(t)
+		if not counts.has(key):
+			counts[key] = 0
+			order.append(key)
+		counts[key] += 1
+	var parts: PackedStringArray = []
+	for key in order:
+		parts.append("%d × %s" % [counts[key], key])
+	return ", ".join(parts)
+
+
+## One troop of each kind (label) in `troops`, in order.
+func _first_of_each(troops: Array) -> Array:
+	var seen := {}
+	var out: Array = []
+	for t in troops:
+		var key := state.troop_label(t)
+		if not seen.has(key):
+			seen[key] = true
+			out.append(t)
+	return out
+
+
+## "Aldric Vane · level 2 (9 / 20 XP) · leads up to 3"
+func _general_line(g) -> String:
+	var next := state.general_next_xp(g)
+	var xp := ("%d / %d XP" % [floori(g.xp), roundi(next)]) if next >= 0.0 else "max level"
+	return "%s · level %d (%s) · leads up to %d" % [g.general_name, g.level, xp, state.army_cap(g)]
+
+
+## The selected army: its general, units and swaps with a nearby city.
+func _army_panel(army, notes: PackedStringArray, actions: Array) -> void:
+	var g = state.army_general(army)
+	if g != null:
+		notes.append(_general_line(g))
+	notes.append("%d / %d units: %s" % [army.troops.size(), army.troops.size() + state.army_room(army), _troop_summary(army.troops)])
+	var city = state.army_city(army)
+	if city == null:
+		notes.append("Bring the army into or next to one of your cities to add or send back units")
+		return
+	for t in _first_of_each(army.troops):
+		var why := state.can_return_to_reserve(army, t.id)
+		actions.append({"id": "army_back:%d" % t.id, "label": "Send one %s back" % state.troop_label(t),
+			"detail": "to %s's reserve" % city.city_name, "enabled": why == "", "why": why})
+	for t in _first_of_each(city.reserve):
+		var why := state.can_add_to_army(army, t.id)
+		actions.append({"id": "army_add:%d" % t.id, "label": "Add one %s" % state.troop_label(t),
+			"detail": "from %s's reserve" % city.city_name, "enabled": why == "", "why": why, "tooltip": _unit_tooltip(t.type_id, t.tier)})
+	var why := state.can_disband_army(army)
+	actions.append({"id": "army_disband", "label": "Disband the army",
+		"detail": "units go to %s's reserve, %s waits there" % [city.city_name, g.general_name if g != null else "the general"], "enabled": why == "", "why": why})
+
+
+## The Military tab: generals, the reserve and combat-unit training.
 func _military_page(city) -> Array:
 	var page: Array = [{"heading": "Reserve (%d)" % city.reserve.size()}]
 	if city.reserve.is_empty():
@@ -448,6 +512,27 @@ func _military_page(city) -> Array:
 			lines.append("%d × %s · health %d / %d" % [c[0], key, roundi(c[1]), roundi(c[2])])
 		lines.append("They defend %s. Fighting comes in a later build step." % city.city_name)
 		page.append({"text": "\n".join(lines)})
+	page.append({"heading": "Generals"})
+	var waiting: Array = state.generals_in(city)
+	var gen_actions: Array = []
+	if waiting.is_empty():
+		page.append({"text": "No general waits in %s. Every army needs a general to lead it." % city.city_name})
+	else:
+		page.append({"text": "\n".join(waiting.map(func(g) -> String: return _general_line(g)))})
+	for g in waiting:
+		var pick: Array = state.default_army_troops(city, g)
+		var why := state.can_form_army(city, g.id, pick)
+		gen_actions.append({"id": "form_army:%d" % g.id, "label": "Lead out an army with %s" % g.general_name,
+			"detail": "takes %d unit%s from the reserve" % [pick.size(), "" if pick.size() == 1 else "s"],
+			"enabled": why == "", "why": why})
+	var f = state.get_faction(city.owner_id)
+	var hire_why := state.can_hire_general(city)
+	var next_name: String = f.general_pool[0] if f != null and not f.general_pool.is_empty() else ""
+	gen_actions.append({"id": "hire_general", "label": "Hire a general",
+		"detail": _cost_text(state.hire_cost(), 0.0, 0) + ((" · %s waits here" % next_name) if next_name != "" else ""),
+		"enabled": hire_why == "", "why": hire_why})
+	page.append({"actions": gen_actions})
+	page.append({"text": "A general leads up to 2 units at level 1, one more each level, 6 at level 5. Generals gain experience every round. Select an army on the map to add or send back units while it is in or next to one of your cities. %d more general%s can be hired." % [f.general_pool.size() if f != null else 0, "" if f != null and f.general_pool.size() == 1 else "s"]})
 	page.append({"heading": "Train"})
 	page.append({"actions": _train_actions(city, true)})
 	var lines2: PackedStringArray = []
@@ -670,7 +755,8 @@ func _cost_text(cost: Dictionary, people: float, rounds: int) -> String:
 			parts.append("%d %s" % [roundi(float(cost[k])), k])
 	if people > 0.0:
 		parts.append("%d population" % roundi(people))
-	parts.append("%d round%s" % [rounds, "" if rounds == 1 else "s"])
+	if rounds > 0:
+		parts.append("%d round%s" % [rounds, "" if rounds == 1 else "s"])
 	return " · ".join(parts)
 
 
@@ -724,6 +810,36 @@ func _on_action(action_id: String) -> void:
 		var tier := int(action_id.get_slice(":", 2)) if action_id.get_slice_count(":") > 2 else 1
 		if city != null and state.start_training(city, type_id, tier):
 			hud.show_message("%s will be ready in %s in about %d rounds" % [data.unit_name(type_id), city.city_name, state.training_rounds_left(city)])
+	elif action_id == "hire_general":
+		var city = state.city_at(c)
+		var g = state.hire_general(city) if city != null else null
+		if g != null:
+			hud.show_message("%s now waits in %s" % [g.general_name, city.city_name])
+	elif action_id.begins_with("form_army:"):
+		var city = state.city_at(c)
+		var g = state.get_general(int(action_id.get_slice(":", 1)))
+		if city != null and g != null:
+			var army = state.form_army(city, g.id, state.default_army_troops(city, g))
+			if army != null:
+				_focus_city = false
+				hud.show_message("%s leads %d unit%s out of %s" % [g.general_name, army.troops.size(), "" if army.troops.size() == 1 else "s", city.city_name])
+				_refresh_round()
+				map_view.refresh()
+				_select(army.coord, false)
+				return
+	elif action_id.begins_with("army_back:"):
+		if unit != null and state.return_to_reserve(unit, int(action_id.get_slice(":", 1))):
+			hud.show_message("Unit sent back to %s's reserve" % state.army_city(unit).city_name)
+	elif action_id.begins_with("army_add:"):
+		if unit != null and state.add_to_army(unit, int(action_id.get_slice(":", 1))):
+			hud.show_message("Unit joined %s" % state.unit_label(unit))
+	elif action_id == "army_disband":
+		if unit != null:
+			var city = state.army_city(unit)
+			var g = state.army_general(unit)
+			if state.disband_army(unit):
+				hud.show_message("%s disbanded the army in %s" % [g.general_name if g != null else "The general", city.city_name])
+				selected_unit_id = -1
 	elif action_id.begins_with("pace:"):
 		var city = state.city_at(c)
 		if city != null:
@@ -797,9 +913,11 @@ func _describe_tile(c: Vector2i) -> String:
 	var unit = state.unit_at(c)
 	if unit != null:
 		if unit.job != "":
-			lines.append("%s  ·  %s (%d left)" % [data.unit_name(unit.type_id), state.job_label(unit), state.job_rounds_left(unit)])
+			lines.append("%s  ·  %s (%d left)" % [state.unit_label(unit), state.job_label(unit), state.job_rounds_left(unit)])
 		else:
-			lines.append("%s  ·  moves %.1f / %.0f" % [data.unit_name(unit.type_id), unit.moves_left, state.unit_max_moves(unit)])
+			lines.append("%s  ·  moves %.1f / %.0f" % [state.unit_label(unit), unit.moves_left, state.unit_max_moves(unit)])
+			if unit.type_id == "army":
+				lines.append("%d unit%s: %s" % [unit.troops.size(), "" if unit.troops.size() == 1 else "s", _troop_summary(unit.troops)])
 	if tile.savage_spawn:
 		lines.append("Savage lair")
 	if tile.is_ravaged():

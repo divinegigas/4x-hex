@@ -12,6 +12,8 @@ var color_html: String
 var is_player: bool
 ## Faction-wide stock of wood, stone and gold.
 var treasury: Dictionary = {"wood": 0.0, "stone": 0.0, "gold": 0.0}
+## Names of generals that can still be hired (generals.json pool_size).
+var general_pool: Array[String] = []
 
 
 func _init(faction_id: int = 0, display_name: String = "", race: String = "", color: String = "#ffffff", player: bool = false) -> void:

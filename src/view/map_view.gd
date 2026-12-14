@@ -583,6 +583,9 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 	for city in state.cities:
 		if not city.reserve.is_empty() and geometry.centers.has(city.coord):
 			_reserve_tag(canvas, city)
+	for u in state.units:
+		if u.type_id == "army" and geometry.centers.has(u.coord):
+			_army_tag(canvas, u)
 
 	if has_hover and geometry.tops.has(hovered) and not (has_selection and hovered == selected):
 		var hv: PackedVector2Array = geometry.tops[hovered]
@@ -660,6 +663,15 @@ func _draw_reserve(canvas: CanvasItem, city) -> void:
 func _reserve_tag(canvas: CanvasItem, city) -> void:
 	var at: Vector2 = geometry.centers[city.coord] + Vector2(-layout.size * 0.62, -layout.size * 0.32)
 	_draw_count(canvas, at, str(city.reserve.size()), _faction_color(city.owner_id))
+
+
+## How many units an army holds, on a tag above its figure's right shoulder.
+func _army_tag(canvas: CanvasItem, u) -> void:
+	var at: Vector2 = geometry.centers[u.coord]
+	if state.city_at(u.coord) != null:
+		at += Vector2(layout.size * 0.32, layout.size * 0.18)
+	at += Vector2(layout.size * 0.22, -layout.size * 0.55)
+	_draw_count(canvas, at, str(u.troops.size()), _faction_color(u.owner_id))
 
 
 ## A small number on a dark tag, for unit counts beside figures.

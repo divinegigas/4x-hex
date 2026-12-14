@@ -1,5 +1,6 @@
-## A unit on the map (design doc section 10). Build step 4 has the civilian
-## Settlers and Engineers; combat stats, condition and supply join in later steps.
+## A piece on the map (design doc section 10). Build step 4 has the civilian
+## Settlers and Engineers. Build step 5 adds armies: type_id "army", led by a
+## general (general_id) and carrying combat units (troops, Troop objects).
 extends RefCounted
 
 var id: int
@@ -17,6 +18,9 @@ var job: String = ""
 var job_city_id: int = -1
 var job_progress: float = 0.0
 var job_work: float = 0.0
+## Armies: the general leading it and its combat units (Troop).
+var general_id: int = -1
+var troops: Array = []
 
 
 func _init(unit_id: int = 0, unit_type: String = "", owner: int = -1, at: Vector2i = Vector2i.ZERO) -> void:

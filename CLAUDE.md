@@ -221,5 +221,21 @@ Step 5, piece 1 (combat units and the city reserve, Dec 12):
   the free packs), `unit_ranged` (hooded rogue, crossbow), `unit_siege` (mage with a barrel) in
   `kaykit_bake.json` and `view.json` `tile_art.units`.
 
+Step 5, piece 2 (generals and armies, Dec 13):
+- `data/generals.json`: `start_generals` 1 (in the capital), `pool_size` 3 more to hire for `hire_cost`
+  (60 gold), `xp_per_round`, `level_xp` (total XP per level; its length is the max level, 5) and
+  `army_size` (2 at level 1, +1 a level, max 6). Names come from `races.json` `general_names` in order
+  (`GameState.setup_generals`, called by `GameSetup.start`); the rest wait in `Faction.general_pool`.
+- `src/sim/general.gd` (`General`): level, xp, `city_id` (waiting) or `army_id` (leading). All in
+  `GameState.generals`. Every general gains XP at end of round (`_advance_generals`, "general_level" event).
+- An army is a `Unit` with `type_id` "army" (reserved: not in units.json), `general_id` and `troops`
+  (Troop list). `unit_max_moves` = slowest troop (`army_moves`). One unit per tile still holds.
+  `form_army(city, general_id, troop_ids)` spawns it on the city tile or next to it;
+  `add_to_army`, `return_to_reserve` (keeps at least one) and `disband_army` work only when the army
+  is on or next to its own city (`army_city`). `unit_label(u)` names pieces ("X's army").
+- UI: Military tab Generals section (hire, "Lead out an army" with the first units of the reserve up to
+  the cap); selecting an army shows its general and units with send-back/add/disband buttons. Figure
+  `unit_general` (knight with cape and a yellow banner) with a unit-count tag on the map.
+
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

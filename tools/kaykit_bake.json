@@ -708,6 +708,31 @@
       ],
       "grade": "unit_grade",
       "outline": "#100c16cc"
+    },
+    "unit_general": {
+      "grade": "unit_grade",
+      "outline": "#100c16cc",
+      "parts": [
+        {
+          "model": "flag_yellow",
+          "rot": -15,
+          "scale": 2.8,
+          "x": 0.32,
+          "z": -0.15
+        },
+        {
+          "character": "Knight",
+          "anim": "Idle",
+          "rot": -25,
+          "scale": 0.5,
+          "show": [
+            "1H_Sword",
+            "Badge_Shield",
+            "Knight_Helmet",
+            "Knight_Cape"
+          ]
+        }
+      ]
     }
   },
   "unit_grade": {

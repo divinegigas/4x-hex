@@ -1,0 +1,21 @@
+{
+  "_notes": "Generals (design doc section 11, Arlo Dec 12): every army is led by a general, and the general's level caps how many units the army holds: army_size.at_level_1 at level 1, plus per_level for each level after, never more than army_size.max (2 at level 1, 6 at level 5). A faction starts with start_generals generals waiting in its capital; pool_size more can be hired in any of its cities for hire_cost (gold from the treasury). The pool does not grow yet (it grows every spring in build step 8). Every general gains xp_per_round XP each round; level_xp[i] is the total XP needed to reach level i + 1 (level_xp[0] is 0 for level 1), so max level is level_xp.size(). Battle XP, bonus types and lieutenants come in build step 8. All numbers are placeholders.",
+  "start_generals": 1,
+  "pool_size": 3,
+  "hire_cost": {
+    "gold": 60
+  },
+  "xp_per_round": 1,
+  "level_xp": [
+    0,
+    8,
+    20,
+    36,
+    56
+  ],
+  "army_size": {
+    "at_level_1": 2,
+    "per_level": 1,
+    "max": 6
+  }
+}

@@ -63,7 +63,8 @@
       "infantry": "unit_infantry",
       "cavalry": "unit_cavalry",
       "ranged": "unit_ranged",
-      "siege": "unit_siege"
+      "siege": "unit_siege",
+      "army": "unit_general"
     },
     "lairs": [
       "lair_a",
