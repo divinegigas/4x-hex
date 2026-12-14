@@ -10,6 +10,8 @@ signal end_round_pressed
 signal new_map_pressed
 signal map_type_pressed
 signal ravage_pressed
+## Debug (build step 7): spawn an enemy "army", "camp" or "town" near the selected tile.
+signal debug_enemy_pressed(kind: String)
 ## An action button in the actions panel or the city screen; ids are chosen by
 ## the caller. City-screen choice rows send "<choice id>:<option id>".
 signal action_pressed(action_id: String)
@@ -142,7 +144,19 @@ func _ready() -> void:
 	ravage.add_theme_font_size_override("font_size", 11)
 	ravage.custom_minimum_size = Vector2(0, 22)
 	ravage.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	col.add_child(ravage)
+	var debug_row := HBoxContainer.new()
+	debug_row.add_theme_constant_override("separation", 6)
+	debug_row.add_child(ravage)
+	for kind in ["army", "camp", "town"]:
+		var b := Button.new()
+		b.text = "Enemy %s (debug)" % kind
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 11)
+		b.custom_minimum_size = Vector2(0, 22)
+		b.tooltip_text = "Puts a raider %s near this tile so you can try battles (raiders never move)" % kind
+		b.pressed.connect(func() -> void: debug_enemy_pressed.emit(kind))
+		debug_row.add_child(b)
+	col.add_child(debug_row)
 	_tile_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 12)
 	_tile_panel.visible = false
 
