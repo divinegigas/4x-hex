@@ -118,3 +118,22 @@ func test_lairs_have_stable_skeleton_camps() -> void:
 		check_eq(art.lair_sprite(c), name, "same lair, same camp")
 		seen[name] = true
 	check(seen.size() > 1, "lairs vary across the map")
+
+
+func test_shore_pieces_turn_their_beach_to_the_land() -> void:
+	var art := _art()
+	check(art.coasts.size() >= 12, "shore pieces baked")
+	for piece in art.coasts:
+		var m := int(piece["mask"])
+		check_eq(art.coast_sprite(m), str(piece["name"]), "exact water sides pick that piece")
+		check(art.sprites.has(str(piece["name"]) + "@winter"), "winter copy of %s" % piece["name"])
+	check_eq(art.coast_sprite(63), "", "open water stays plain")
+	var land_west: int = 63 & ~(1 << 3) & ~(1 << 4)
+	check(art.coast_sprite(land_west) != "", "land on two sides gets a beach")
+	check(art.terrain_sprite("coast", Vector2i.ZERO, false, "", 0, 0, land_west).begins_with("hex_coast_"), "coast tiles use it")
+	check_eq(art.terrain_sprite("coast", Vector2i.ZERO, false, "", 0, 0, 63), art.terrain_sprite("coast", Vector2i.ZERO, false), "open coast keeps plain water")
+
+
+func test_resource_icons_are_baked() -> void:
+	for key in ["gold", "wood", "stone", "food", "manpower"]:
+		check(ResourceLoader.exists("res://assets/ui/icons/%s.png" % key), "%s icon" % key)

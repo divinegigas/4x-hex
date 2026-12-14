@@ -1167,7 +1167,7 @@ func can_build_road(u: Unit) -> String:
 	if u.job != "":
 		return "Already %s" % job_label(u)
 	if not needs_road(u.owner_id, u.coord):
-		return "There is already a road here"
+		return "Cities and camps carry supply already" if city_at(u.coord) != null or camp_at(u.coord) != null else "There is already a road here"
 	if not is_walkable(u.coord):
 		return "Roads need open ground"
 	var tile := map.get_tile(u.coord)

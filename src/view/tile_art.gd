@@ -13,6 +13,8 @@ var supersample := 1.5
 var sprites := {}
 ## [{"name": String, "mask": int}] river sprites and the hex sides their water reaches.
 var rivers: Array = []
+## Shore pieces: [{"name", "mask"}], mask = the sides that stay water.
+var coasts: Array = []
 ## Atlas rect of a plain white block, for untextured shapes.
 var white := Rect2(2, 2, 8, 8)
 ## data/view.json tile_art.
@@ -41,6 +43,7 @@ func _init(view_config: Dictionary = {}, atlas_path: String = ATLAS_JSON) -> voi
 			"origin": Vector2(float(o[0]), float(o[1])),
 		}
 	rivers = parsed.get("rivers", [])
+	coasts = parsed.get("coasts", [])
 
 
 ## What a map piece is for, which picks its badge colour and icon (view.json
@@ -75,13 +78,15 @@ static func variant_index(c: Vector2i, count: int) -> int:
 
 ## The ground sprite for a tile. `river_strong` / `river_weak` are the masks of
 ## neighbouring river tiles and other water (only used for river terrain).
-func terrain_sprite(terrain: String, c: Vector2i, winter: bool, improvement: String = "", river_strong: int = 0, river_weak: int = 0) -> String:
+func terrain_sprite(terrain: String, c: Vector2i, winter: bool, improvement: String = "", river_strong: int = 0, river_weak: int = 0, coast_water: int = -1) -> String:
 	var name := ""
 	var bases: Dictionary = rules.get("improvement_ground", {})
 	if improvement != "" and bases.has(improvement):
 		name = str(bases[improvement])
 	elif terrain == "river":
 		name = river_sprite(river_strong, river_weak)
+	elif coast_water >= 0 and coast_sprite(coast_water) != "":
+		name = coast_sprite(coast_water)
 	else:
 		var by_terrain: Dictionary = rules.get("terrain", {})
 		var options: Array = by_terrain.get(terrain, [rules.get("fallback", "grass")])
@@ -104,6 +109,23 @@ func river_sprite(strong: int, weak: int) -> String:
 			best_score = score
 			best = str(r["name"])
 	return best if best != "" else str(rules.get("fallback", "grass"))
+
+
+## The shore piece whose water sides match `water` (bit d = Hex.DIRECTIONS[d]
+## is a water neighbour) on at least `coast_min_match` of the 6 sides (view.json
+## tile_art), best match first; "" when none is close (open water stays plain).
+func coast_sprite(water: int) -> String:
+	if water & 63 == 63:
+		return ""
+	var need := int(rules.get("coast_min_match", 5))
+	var best := ""
+	var best_score := -1
+	for piece in coasts:
+		var score := 6 - _bits(int(piece["mask"]) ^ water)
+		if score > best_score or (score == best_score and str(piece["name"]) < best):
+			best_score = score
+			best = str(piece["name"])
+	return best if best_score >= need else ""
 
 
 static func _bits(v: int) -> int:

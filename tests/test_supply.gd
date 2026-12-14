@@ -239,7 +239,7 @@ func test_a_road_needs_its_cost_and_open_ground() -> void:
 	var on_city = state.spawn_unit(0, "engineer", Vector2i(0, 1))
 	state.factions[0].treasury = {"wood": 50.0, "stone": 0.0, "gold": 50.0}
 	on_city.coord = Vector2i.ZERO
-	check_eq(state.can_build_road(on_city), "There is already a road here", "a city counts as road")
+	check_eq(state.can_build_road(on_city), "Cities and camps carry supply already", "a city counts as road")
 
 
 func test_camps_must_go_inside_the_supply_zone() -> void:

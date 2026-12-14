@@ -710,7 +710,15 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 					strong |= 1 << d
 				elif state.data.terrain_water(n.terrain) != "":
 					weak |= 1 << d
-		var ground := art.terrain_sprite(tile.terrain, c, winter, tile.improvement, strong, weak)
+		var coast := -1
+		if tile.terrain == "coast":
+			# Shore pieces turn their beach toward the land around them.
+			coast = 0
+			for d in 6:
+				var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
+				if n == null or state.data.terrain_water(n.terrain) != "":
+					coast |= 1 << d
+		var ground := art.terrain_sprite(tile.terrain, c, winter, tile.improvement, strong, weak, coast)
 		_add_sprite(verts, uvs, cols, ground, center, tint)
 		var top: PackedVector2Array = geometry.tops[c]
 		if _grid_alpha > 0.0:

@@ -81,3 +81,17 @@ func test_card_flip_settings_fit_the_timeline() -> void:
 	check(float(tr.get("flip_tile_time", 0.0)) < float(tr.get("flip_time", 0.0)), "one tile flips faster than the ripple")
 	check(float(tr.get("flip_start", 0.0)) + float(tr.get("flip_time", 0.0)) <= float(tr.get("title_hold", 0.0)) + float(tr.get("title_fade", 0.0)) + 0.01, "the title stays up while tiles flip")
 	check(int(tr.get("flip_max_tiles", 0)) > 500, "a normal screen of tiles flips")
+
+
+func test_tiles_flip_from_left_to_right() -> void:
+	check_eq(str(MapView.load_view_config().get("season_transition", {}).get("flip_direction", "")), "left_to_right", "configured")
+	check_eq(MapView.flip_delay_fraction(Vector2(0, 50), 0.0, 1000.0), 0.0, "left edge flips first")
+	check_eq(MapView.flip_delay_fraction(Vector2(500, -40), 0.0, 1000.0), 0.5, "middle half way")
+	check_eq(MapView.flip_delay_fraction(Vector2(1000, 0), 0.0, 1000.0), 1.0, "right edge last")
+	check(MapView.flip_delay_fraction(Vector2(300, 999), 0.0, 1000.0) == MapView.flip_delay_fraction(Vector2(300, -999), 0.0, 1000.0), "height does not matter")
+
+
+func test_city_banner_settings() -> void:
+	var b: Dictionary = MapView.load_view_config().get("city_banner", {})
+	check(float(b.get("font_px", 0)) > 8.0, "readable text")
+	check(float(b.get("max_scale", 0)) >= 1.0, "keeps its size when zoomed out")
