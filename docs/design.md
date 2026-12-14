@@ -6,6 +6,8 @@
 >
 > 2026-12-11 (evening): adds Arlo's city borders and city screen: cities control land 2 tiles out, borders grow with population at high morale or can be bought with gold, and the city screen has Production, Population, Agriculture and Economics tabs. The live doc does not have any of these Dec 10-11 changes yet.
 >
+> 2026-12-12 (evening): adds Arlo's armies: every army has a general whose level caps its size, lieutenants split off into smaller armies, units wait in city reserves or garrison supply camps, accepted placeholder numbers for units, and the step 5 plan (section 15). The border morale line drops from 120 to 110. These army changes are also in the live doc; the earlier Dec 10-12 changes are still only in this copy.
+>
 > 2026-12-12: adds Arlo's next batch: citizens (one worked tile per person, a Citizens tab), a city production stat that sets how fast units and improvements are made, engineers clearing forests, lumber camps, market and manufacturing districts, a map about 5 times bigger and blue borders. The live doc does not have these yet either.
 
 2026-11-21 · Arlo
@@ -195,7 +197,7 @@ Districts (entertainment, market, manufacturing) need no citizens: they give the
 
 - **Control range:** a new city claims every unowned tile up to 2 tiles out from its centre (19 tiles). Settlers can't found a city on claimed land.
 - **Worked tiles (Arlo, Dec 11):** a city works one claimed tile per whole person, plus its centre for free. The rest of the border is controlled land that yields nothing until a citizen works it. This replaced the Dec 11 placeholder (inner ring plus developed tiles), so a bigger border gives more choice, not more output.
-- **Border growth:** while the city's morale is high (placeholder: 120 or more out of 200), every 2 new people push the border out one more ring. People grown at lower morale, and people lost, don't move it.
+- **Border growth:** while the city's morale is high (placeholder: 110 or more out of 200, lowered from 120 on Dec 12), every 2 new people push the border out one more ring. People grown at lower morale, and people lost, don't move it.
 - **Buying land:** a city can buy its next ring with gold (placeholder: 40 gold, plus 20 for every ring already added). Buying doesn't need high morale.
 - **Limits:** growth never takes tiles that another city or faction already owns. The border stops at 5 tiles (placeholder).
 
@@ -358,9 +360,27 @@ Six unit types at five tiers each, plus Settlers (civilian, no tiers). Battles a
 | Infantry | Line troops | Beats cavalry |
 | Cavalry | Mobile strike | Beats ranged |
 | Ranged | Archers | Beats infantry |
-| Siege | Breaks fortifications | Placement in the triangle still open |
+| Siege | Breaks fortifications | Strong against walls and camps, weak against units |
 
 Tiers 1–5 for every combat type. Suggested for siege: strong against cities, camps and fortifications, weak against all units, so it always needs an escort.
+
+### Armies (Arlo, Dec 12)
+
+Every army is led by a general (section 11). Units outside an army wait in a city's reserve or at a supply camp. All numbers here are placeholders to tune.
+
+- **One army per tile.** An army holds up to 6 units, capped by its general's level, and moves at its slowest unit's speed.
+- **Unit cost:** food, gold and manpower, paid when training starts.
+- **Base stats:** a tier 1 unit has 100 health and 10 damage. Each tier above adds 50%, so tier 2 is 150 / 15 and tier 3 is 225 / 22.5.
+- **Siege:** strong against walls and camps, weak against units, so it needs an escort.
+- **Art for now:** army units use the free KayKit Adventurers hero figures as placeholders (knight, rogue and mage are already baked). Paid unit packs can replace them later.
+
+### Where trained units go (Arlo, Dec 12)
+
+A unit trained in a city has three uses:
+
+1. **Reserve:** it stays in the city and defends it.
+2. **Reinforcement:** it leaves to join a general's army, if the army has room under its general's cap.
+3. **Garrison:** it moves to a supply camp and is stationed there.
 
 ### Damage formula
 
@@ -393,6 +413,14 @@ The winner chooses what to do with a defeated army's commander:
 ## 11. Commanders and officers
 
 Every army is led by a commander whose bonus grows with level. Officers chain beneath them, and the bonuses stack, so one army can become legendary but also one starved supply line from disaster.
+
+### Generals and lieutenants (Arlo, Dec 12)
+
+In play, a commander is called a general and an officer a lieutenant. Every army has a general, and no army exists without one.
+
+- **Army size grows with experience.** A general's level caps how many units the army holds. Placeholder: 2 units at level 1, one more per level, 6 at level 5.
+- **Lieutenants come with levels.** A general who levels up far enough gains a lieutenant (level 5, as in the officer chain below).
+- **Lieutenants split off.** A lieutenant can take some of the army and lead it as a smaller army of its own, with a cap set by the lieutenant's level.
 
 ### Commanders
 
@@ -486,10 +514,10 @@ Build in playable layers, committing to git after each one works, and keep all t
 2. One city: resources, food balance, storage cap
 3. Pace, rations, stamina and morale for cities
 4. City expansion: Settlers found cities; Engineers build adjoining districts, farms and mines over several rounds
-5. Combat units, combat engineers, military camps and movement
+5. Combat units and armies led by generals, city reserves, reinforcements, combat engineers, military camps and movement
 6. Supply network: radius, camps, roads overlay, connectivity check, starvation
 7. Auto-resolved combat with the battle preview
-8. Commanders, officers and XP
+8. Lieutenants and splitting armies, general bonuses, the general pool and battle XP
 9. Savages and lair spawning
 10. Mercenaries and the bounty purse
 11. City states (mini-AI)
@@ -497,6 +525,18 @@ Build in playable layers, committing to git after each one works, and keep all t
 13. Tech tree depth and victory conditions
 14. Art, audio and polish
 15. Additional races, then Grey Aliens
+
+### Step 5 plan: armies led by generals
+
+Step 5 puts armies on the map: units trained in cities, generals who lead them, and camps to station them in. Fighting waits for step 7, so armies move and gather but can't attack yet. Each piece below is one pull request with its own tests, and every number goes in data files as a placeholder.
+
+1. **Combat units and the city reserve.** Infantry, cavalry, ranged and siege at tier 1, with tiers 2 to 5 in the data but locked until military tech. Tier 1 is 100 health and 10 damage, plus 50% per tier. Training costs food, gold and manpower, and finished units wait in the city's reserve, listed on a new Military tab. Placeholder art: the baked KayKit knight, rogue and mage.
+2. **Generals and armies.** Each faction starts with one general, and cities can hire more from a small pool for gold. In a city, a general forms an army from reserve units up to their cap (2 at level 1, one more per level, 6 at level 5). The army is one piece on the map, one per tile, moving at its slowest unit's speed. Units can go back to the reserve when the army is in a city. Generals gain a little XP each round and level up.
+3. **Reinforcements.** A city sends reserve units to a named army. They travel as a detachment with no general that can't fight, and join the army when they reach its tile, if it has room under the cap.
+4. **Combat engineers and military camps.** Combat engineers train like other units and build a camp on a tile over several rounds, and repair damaged ones. Units can be stationed at a camp as its garrison. Camp stores and supply lines come in step 6.
+5. **Army orders and display.** Movement range and path preview for armies, an army panel (general, level, units, cap), Tab cycling through armies, and armies blocked from entering enemy armies and cities until step 7.
+
+**What stays in step 8:** lieutenants gained at level 5 and splitting off to lead smaller armies, the officer chain's stacked bonuses, each general's bonus type, the pool growing every spring, and XP from battles (doubled in winter). Ransom, execute and interrogate come with combat in step 7 or 8.
 
 ### Biggest risks
 
@@ -522,9 +562,9 @@ Tick these off as they are decided.
 - [ ] Should several Engineers jobs for one city share its production, or each get all of it (current placeholder)?
 - [ ] Starting resources and storage caps
 - [x] How far does a city's control reach? **2 tiles; grows a ring per 2 new people at high morale, or bought with gold (Arlo, Dec 11).**
-- [ ] Border numbers: what counts as high morale (placeholder 120), the gold price per ring, and the widest a border can grow (placeholder 5)
+- [ ] Border numbers: what counts as high morale (placeholder 110, was 120), the gold price per ring, and the widest a border can grow (placeholder 5)
 - [x] Which claimed tiles does a city work? **One per citizen, the centre free, with a Citizens tab to move them (Arlo, Dec 11).**
-- [ ] With normal rations, morale tops out around 115, under the 120 border-growth line, so borders only grow on their own with extra rations or an entertainment district. Lower the line, or keep it?
+- [x] With normal rations, morale tops out around 115, under the 120 border-growth line, so borders only grow on their own with extra rations or an entertainment district. Lower the line, or keep it? **Lowered to 110 (Dec 12).**
 
 **Stamina and morale**
 
@@ -543,8 +583,13 @@ Tick these off as they are decided.
 
 **Combat and commanders**
 
-- [ ] Siege unit's place in the rock-paper-scissors
-- [ ] Base stats per tier
+- [x] Siege unit's place in the rock-paper-scissors **Strong against walls and camps, weak against units (Dec 12).**
+- [x] Base stats per tier **Tier 1 is 100 health and 10 damage, plus 50% per tier (placeholder, Dec 12).**
+- [x] Does an army need a general? **Yes, every army has one, and its level caps the army at up to 6 units (Arlo, Dec 12).**
+- [ ] Unit cost per type and tier in food, gold and manpower, and move points per type
+- [ ] How many generals a faction starts with, the hiring cost, and how big the pool is
+- [ ] Units per level: placeholder is 2 at level 1, one more per level, 6 at level 5
+- [ ] Can a reinforcement detachment be attacked or caught on the way, and how many units can a camp garrison hold?
 - [ ] Commander bonus list and growth per level
 - [ ] Commander pool size and spring growth
 - [ ] Does executing a commander raise bounties against you?

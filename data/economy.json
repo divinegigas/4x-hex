@@ -22,7 +22,7 @@
   "city_min_lair_distance": 4,
   "city_min_distance": 4,
   "borders": {
-    "high_morale": 120.0,
+    "high_morale": 110.0,
     "population_per_ring": 2.0,
     "max_radius": 5,
     "buy_gold_base": 40.0,
