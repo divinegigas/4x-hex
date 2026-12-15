@@ -21,7 +21,8 @@ tests/       Headless tests for src/sim (and pure view math).
 docs/        Design doc snapshot.
 assets/      Baked art (assets/tiles: KayKit sprite sheet + index). Generated, don't edit by hand.
 tools/       Offline tools: bake_tiles.gd and its settings; kaykit_source/ holds the KayKit models
-             (has .gdignore, so the game never imports or ships them).
+             (has .gdignore, so the game never imports or ships them); make_shores.py writes
+             the shore tiles into shore_source/ (also .gdignore).
 ```
 
 ## Conventions
@@ -187,8 +188,14 @@ which hex sides each river piece's water reaches). Re-bake after changing the ba
 `hex_size` / `iso_y_scale` (needs a display; on a server use Xvfb):
 `xvfb-run -a godot --path . --rendering-driver opengl3 --script res://tools/bake_tiles.gd`, then
 `godot --headless --import`. The atlas imports with mipmaps (`.import` file) for zoomed-out views.
-The same run bakes shore pieces (KayKit coast tiles in 6 rotations, with the sides that stay
-water) and the top-bar resource icons into `assets/ui/icons` (`-- --icons` bakes only those).
+The same run bakes the shore tiles and the top-bar resource icons into `assets/ui/icons`
+(`-- --icons` bakes only those). Shore tiles: one for each of the 63 patterns of land and water
+sides, made in Blender by `tools/make_shores.py` (settings in `kaykit_bake.json` `shores`: beach
+bands, colours, heights). Sand rises from the water to meet the land, and the beach band is
+narrower than a tile so neighbouring shore tiles join without seams. Coast and lake tiles use
+them (`view.json` `tile_art.shore_terrains`). After changing the shore settings run
+`python tools/make_shores.py` with the `bpy` package (`pip install bpy`; Blender's own Python
+also works: `blender -b -P tools/make_shores.py`), then re-bake and re-import.
 - `src/view/tile_art.gd` (pure, tested in `tests/test_tile_art.gd`) picks sprites: terrain variant
   by coordinate hash, improvement ground swaps (fields and districts on plain ground, lumber camp
   on felled trees), river piece by neighbouring rivers and water, building colour nearest the

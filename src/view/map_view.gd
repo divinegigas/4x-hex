@@ -80,6 +80,8 @@ var _wall_color := Color("#1d1820")
 var _wall_mix := 0.65
 var _grid_alpha := 0.1
 var _ravaged_darken := 0.45
+## Water terrains that take shore tiles (view.json tile_art.shore_terrains).
+var _shore_terrains: Array = ["coast"]
 ## coord -> owner id of the city there (rebuilt on refresh).
 var _city_owner := {}
 ## Camp tiles -> owner (roads run into camps as they do into cities).
@@ -194,6 +196,7 @@ func _init() -> void:
 	_wall_mix = float(cfg.get("wall_mix", _wall_mix))
 	_grid_alpha = float(cfg.get("grid_alpha", _grid_alpha))
 	_ravaged_darken = float(cfg.get("ravaged_darken", _ravaged_darken))
+	_shore_terrains = cfg.get("tile_art", {}).get("shore_terrains", _shore_terrains)
 	art = TileArt.new(cfg)
 	for err in art.errors:
 		push_error(err)
@@ -711,14 +714,20 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 				elif state.data.terrain_water(n.terrain) != "":
 					weak |= 1 << d
 		var coast := -1
-		if tile.terrain == "coast":
-			# Shore pieces turn their beach toward the land around them.
+		if _shore_terrains.has(tile.terrain):
+			# Shore tiles: the one whose land sides match the land around it.
 			coast = 0
 			for d in 6:
 				var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
 				if n == null or state.data.terrain_water(n.terrain) != "":
 					coast |= 1 << d
 		var ground := art.terrain_sprite(tile.terrain, c, winter, tile.improvement, strong, weak, coast)
+		if art.is_shore(ground):
+			# Shore tiles hold land and water, with the water's shade baked in,
+			# so they take the "shore" tint instead of the water terrain's.
+			tint = _world_tint * season_tint * _cfg_color_in(tint_group, "shore", Color.WHITE)
+			if tile.is_ravaged():
+				tint = tint.darkened(_ravaged_darken)
 		_add_sprite(verts, uvs, cols, ground, center, tint)
 		var top: PackedVector2Array = geometry.tops[c]
 		if _grid_alpha > 0.0:

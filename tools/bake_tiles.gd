@@ -11,9 +11,12 @@
 ## baked atlas ships with the game. Characters (KayKit Skeletons and Adventurers,
 ## CC0) are in tools/kaykit_source/characters: rigged .glb files, posed by
 ## playing one frame of an animation, keeping their own textures.
+## Shore tiles come from tools/shore_source (made by tools/make_shores.py in
+## Blender); they carry vertex colours instead of the palette texture.
 extends SceneTree
 
 const SOURCE_DIR := "res://tools/kaykit_source/"
+const SHORE_DIR := "res://tools/shore_source/"
 const CONFIG_PATH := "res://tools/kaykit_bake.json"
 const VIEW_PATH := "res://data/view.json"
 const OUT_PNG := "res://assets/tiles/kaykit_atlas.png"
@@ -36,16 +39,24 @@ uniform sampler2D albedo_tex : source_color, filter_linear_mipmap;
 uniform vec4 snow_color : source_color = vec4(0.85, 0.87, 0.91, 1.0);
 uniform vec4 ice_color : source_color = vec4(0.6, 0.72, 0.8, 1.0);
 uniform float threshold = 0.6;
+// Shore tiles: colour from the vertex colours, ice multiplied by ice_tint.
+uniform bool use_vertex_color = false;
+uniform vec4 ice_tint : source_color = vec4(1.0);
 varying float up;
 void vertex() {
-	up = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz).y;
+	// Shore slopes are squashed by base_y_scale like the KayKit tiles; their
+	// normals go through the normal matrix so the gentle beach still reads as
+	// facing up and takes snow (the KayKit models keep their original look).
+	vec3 n = use_vertex_color ? MODEL_NORMAL_MATRIX * NORMAL : (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+	up = normalize(n).y;
 }
 void fragment() {
-	vec3 c = texture(albedo_tex, UV).rgb;
+	vec3 c = use_vertex_color ? COLOR.rgb : texture(albedo_tex, UV).rgb;
 	float s = smoothstep(threshold, threshold + 0.2, up);
 	// Water (blue in the palette) freezes to ice; everything else takes snow.
 	float wet = step(c.r + 0.15, c.b);
-	ALBEDO = mix(c, mix(snow_color.rgb, ice_color.rgb, wet), s);
+	vec3 ice = use_vertex_color ? ice_color.rgb * ice_tint.rgb : ice_color.rgb;
+	ALBEDO = mix(c, mix(snow_color.rgb, ice, wet), s);
 	ROUGHNESS = mix(0.6, 0.85, s);
 }
 """
@@ -74,7 +85,9 @@ func _run() -> void:
 	px_per_unit = hex_size / KAYKIT_HEX_RADIUS * float(cfg.get("supersample", 1.5))
 	_work_dir = ProjectSettings.globalize_path("user://kaykit_bake/")
 	DirAccess.make_dir_recursive_absolute(_work_dir)
-	for dir in [SOURCE_DIR, SOURCE_DIR + "characters/"]:
+	for dir in [SOURCE_DIR, SOURCE_DIR + "characters/", SHORE_DIR]:
+		if not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(dir)):
+			continue
 		for f in DirAccess.get_files_at(dir):
 			DirAccess.copy_absolute(ProjectSettings.globalize_path(dir + f), _work_dir + f)
 	var pal := Image.load_from_file(ProjectSettings.globalize_path(SOURCE_DIR + "hexagons_medieval.png"))
@@ -133,6 +146,21 @@ func _run() -> void:
 			var name := "%s_r%d" % [piece, k]
 			sprites[name] = shot
 			sprites[name + "@winter"] = await _shoot(parts, 60.0 * k, str(coast_cfg.get("winter", "snow")), true)
+			coasts.append({"name": name, "mask": mask})
+	# Smooth shore tiles (tools/make_shores.py): one per water mask, so the mask
+	# is known from the name; no rotations (the lighting is fixed).
+	var shore_cfg: Dictionary = cfg.get("shores", {})
+	if not shore_cfg.is_empty():
+		for mask in 63:
+			var model := "hex_shore_%02d" % mask
+			if not FileAccess.file_exists(_work_dir + model + ".glb") and not FileAccess.file_exists(_work_dir + model + ".gltf"):
+				push_error("Missing %s: run tools/make_shores.py first" % model)
+				quit(1)
+				return
+			var parts := [{"model": model, "vertex_colors": true}]
+			var name := "shore_%02d" % mask
+			sprites[name] = await _shoot(parts, 0.0, "", true)
+			sprites[name + "@winter"] = await _shoot(parts, 0.0, "snow", true)
 			coasts.append({"name": name, "mask": mask})
 	var buildings: Dictionary = cfg["buildings"]
 	var default_scale := float(cfg.get("building_scale", 0.6))
@@ -357,19 +385,22 @@ func _pose(n: Node3D, part: Dictionary) -> void:
 
 ## Every KayKit model uses the same palette texture. Godot's glTF loader wants
 ## it as an imported resource, so the bake sets the material itself.
-func _set_plain(node: Node) -> void:
+func _set_plain(node: Node, vertex_colors: bool = false) -> void:
 	if node is MeshInstance3D:
 		var mat := StandardMaterial3D.new()
-		mat.albedo_texture = albedo
+		if vertex_colors:
+			mat.vertex_color_use_as_albedo = true
+		else:
+			mat.albedo_texture = albedo
 		mat.roughness = 0.6
 		mat.metallic = 0.0
 		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		(node as MeshInstance3D).material_override = mat
 	for child in node.get_children():
-		_set_plain(child)
+		_set_plain(child, vertex_colors)
 
 
-func _set_winter(node: Node) -> void:
+func _set_winter(node: Node, vertex_colors: bool = false) -> void:
 	if node is MeshInstance3D:
 		var mat := ShaderMaterial.new()
 		var sh := Shader.new()
@@ -380,9 +411,12 @@ func _set_winter(node: Node) -> void:
 		mat.set_shader_parameter("snow_color", Color.html(str(w.get("snow_color", "#ffffff"))))
 		mat.set_shader_parameter("ice_color", Color.html(str(w.get("ice_color", "#a0c0d0"))))
 		mat.set_shader_parameter("threshold", float(cfg["winter"].get("threshold", 0.6)))
+		mat.set_shader_parameter("use_vertex_color", vertex_colors)
+		if vertex_colors:
+			mat.set_shader_parameter("ice_tint", Color.html(str(cfg.get("shores", {}).get("ice_tint", "#ffffff"))))
 		(node as MeshInstance3D).material_override = mat
 	for child in node.get_children():
-		_set_winter(child)
+		_set_winter(child, vertex_colors)
 
 
 ## Render one sprite. Returns {image (cropped), origin (tile centre in the
@@ -406,9 +440,9 @@ func _shoot(parts: Array, rot_deg: float, winter: String, is_tile: bool) -> Dict
 		if is_character or bool(part.get("own_texture", false)):
 			pass  # characters and models with their own texture keep it
 		elif winter != "":
-			_set_winter(n)
+			_set_winter(n, bool(part.get("vertex_colors", false)))
 		else:
-			_set_plain(n)
+			_set_plain(n, bool(part.get("vertex_colors", false)))
 		stage.add_child(n)
 		if is_character:
 			_pose(n, part)
@@ -546,7 +580,7 @@ func _write_atlas(sprites: Dictionary, rivers: Array, coasts: Array) -> void:
 	atlas.fill(Color(0, 0, 0, 0))
 	atlas.fill_rect(Rect2i(PAD, PAD, WHITE_SIZE, WHITE_SIZE), Color.WHITE)
 	var out := {
-		"_notes": "Generated by tools/bake_tiles.gd from tools/kaykit_bake.json; do not edit by hand. rect = [x, y, w, h] in atlas pixels; origin = tile centre (top face) inside the rect; supersample = atlas pixels per world pixel. rivers: river sprites and the hex sides (bit d = Hex.DIRECTIONS[d]) their water reaches. coasts: shore pieces and the sides that stay water (the others are beach). white = a plain white block for untextured shapes.",
+		"_notes": "Generated by tools/bake_tiles.gd from tools/kaykit_bake.json; do not edit by hand. rect = [x, y, w, h] in atlas pixels; origin = tile centre (top face) inside the rect; supersample = atlas pixels per world pixel. rivers: river sprites and the hex sides (bit d = Hex.DIRECTIONS[d]) their water reaches. coasts: shore tiles and the sides that stay water (the others are land). white = a plain white block for untextured shapes.",
 		"supersample": float(cfg.get("supersample", 1.5)),
 		"white": [PAD, PAD, WHITE_SIZE, WHITE_SIZE],
 		"sprites": {},

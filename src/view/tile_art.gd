@@ -13,8 +13,10 @@ var supersample := 1.5
 var sprites := {}
 ## [{"name": String, "mask": int}] river sprites and the hex sides their water reaches.
 var rivers: Array = []
-## Shore pieces: [{"name", "mask"}], mask = the sides that stay water.
+## Shore tiles: [{"name", "mask"}], mask = the sides that stay water.
 var coasts: Array = []
+## Names of the shore sprites, for is_shore.
+var _shore_names := {}
 ## Atlas rect of a plain white block, for untextured shapes.
 var white := Rect2(2, 2, 8, 8)
 ## data/view.json tile_art.
@@ -44,6 +46,9 @@ func _init(view_config: Dictionary = {}, atlas_path: String = ATLAS_JSON) -> voi
 		}
 	rivers = parsed.get("rivers", [])
 	coasts = parsed.get("coasts", [])
+	for piece in coasts:
+		_shore_names[str(piece["name"])] = true
+		_shore_names[str(piece["name"]) + "@winter"] = true
 
 
 ## What a map piece is for, which picks its badge colour and icon (view.json
@@ -109,6 +114,11 @@ func river_sprite(strong: int, weak: int) -> String:
 			best_score = score
 			best = str(r["name"])
 	return best if best != "" else str(rules.get("fallback", "grass"))
+
+
+## True for a shore sprite (land and water in one tile), summer or winter.
+func is_shore(sprite_name: String) -> bool:
+	return _shore_names.has(sprite_name)
 
 
 ## The shore piece whose water sides match `water` (bit d = Hex.DIRECTIONS[d]
