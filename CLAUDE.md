@@ -96,9 +96,11 @@ CI (`.github/workflows/tests.yml`) runs the same tests on every push.
 6. [x] Supply network: radius, camps, roads overlay, connectivity check, starvation
    (src/sim/supply.gd + data/supply.json, tests/test_supply.gd; built Dec 13 with placeholder numbers. Not yet: pillaging roads and raiding camps (step 7), carts on roads, starving stops stamina recovery, tech-raised radii)
 7. [x] Auto-resolved combat with the battle preview
-   (src/sim/battle.gd + data/battle.json, tests/test_battle.gd; built Dec 13 with placeholder numbers. Not yet: ransom/execute/interrogate and unit XP (step 8), real enemies (steps 9 and 12))
-8. [ ] Lieutenants and splitting armies, general bonuses, the general pool and battle XP
-   ("general" = commander and "lieutenant" = officer in the design doc; every army has a general whose level caps it at up to 6 units)
+   (src/sim/battle.gd + data/battle.json, tests/test_battle.gd; built Dec 13 with placeholder numbers. Not yet: ransom/execute/interrogate, real enemies (steps 9 and 12))
+8. [x] Lieutenants and splitting armies, general bonuses, the general pool and battle XP
+   ("general" = commander and "lieutenant" = officer in the design doc; every army has a general whose level caps it at up to 6 units.
+   Built Dec 15 with placeholder numbers, tests/test_commanders.gd. Not yet: ransom/execute/interrogate of captured
+   generals, skills that hide morale or stamina from previews, units rising a tier (waits for military tech, step 13))
 9. [ ] Savages and lair spawning
 10. [ ] Mercenaries and the bounty purse
 11. [ ] City states (mini-AI)
@@ -365,7 +367,7 @@ Step 7 (auto-resolved combat, Dec 13):
   pieces on their own give up without a fight (kind "piece").
 - `simulate(state, eng, rng)`: `exchanges` rounds of simultaneous hits on health copies. A hit is the
   design doc formula: damage x type (x`counter_multiplier` vs what it counters, `vs_units` otherwise,
-  `vs_structures` vs walls) x morale/100 x stamina x general (1.0 until step 8) x season (attacker
+  `vs_structures` vs walls) x morale/100 x stamina x general (step 8 chain bonuses) x season (attacker
   winter x0.8) / defender fort x luck +-`rng_spread`. Each fighter strikes the type it counters, else the
   weakest. Attacking siege batters camp walls while they stand. A side breaks when its health share falls
   under `break_share`. `preview` runs `preview_samples` trials on its own seeded dice (never the game's)
@@ -383,6 +385,26 @@ Step 7 (auto-resolved combat, Dec 13):
   expected losses, hit math) with Attack / Call it off; the result goes to the message line and the army
   panel ("This turn: ..."); Pillage the road button; tile info names enemy owners and city defenders;
   debug buttons "Enemy army/camp/town (debug)" in the tile panel.
+
+Step 8 (generals' bonuses and lieutenants, Dec 15; numbers in data/generals.json):
+- `General` has `bonus_id` (picked from the name by `pick_bonus`, no dice), `lieutenant_id`, `superior_id`
+  and `earned_lieutenant`. A general and their lieutenants form a chain (`general_chain`, each has at most
+  one lieutenant); the whole chain shares `city_id` / `army_id` (`_place_chain`). `generals_in(city)` lists
+  chain heads only.
+- `gain_general_xp` levels up and, the first time a general reaches `lieutenant_level`, adds a new level 1
+  lieutenant named by `next_general_name` (Faction.general_names_used counts names handed out). XP per
+  round and from battles (`battle_xp` fight / win) is x the season's `xp_gain` (`xp_multiplier`).
+- Battle: `general_mult(army, troop_type, role, target_kind)` = `commander_multiplier` x (1 + the chain's
+  bonuses that apply: unit type, assault vs city/camp as attacker, defence as defender). Morale bonuses
+  scale `_battle_morale`. `_battle_xp` gives XP to both chains and surviving units.
+- `split_army` (the head's lieutenant leads troops to `split_tile`, capped by their own level), `join_army`
+  (troops must fit the cap; the joining general fills `open_lieutenant_place` or goes home),
+  `appoint_lieutenant` (a general waiting in the army's city fills the open place).
+- The hiring pool grows by seasons.json `commander_pool_growth` per round (spring) up to `pool_max`.
+- Units: `Troop.xp`, units.json `combat.veterancy`; `gain_troop_xp` raises the tier only up to
+  `unlocked_tier`, so for now the card says "ready once military tech allows it".
+- UI: army card names lieutenants; the level tooltip lists the chain and summed bonuses; Split army,
+  Join <army>, Appoint <general> actions; news lines for lieutenants and new pool names; debug "+ Level".
 
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

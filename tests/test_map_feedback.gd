@@ -104,7 +104,7 @@ func test_river_mouth_sides() -> void:
 	check_eq(int(sides["river"]), 0, "the river comes in from the east (direction 0)")
 	check_eq(int(sides["water"]) & (1 << 3), 1 << 3, "the coast to the west is water")
 	check_eq(int(sides["water"]) & 1, 0, "the river side is not water")
-	var bake := JSON.parse_string(FileAccess.get_file_as_string("res://tools/kaykit_bake.json"))
+	var bake: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://tools/kaykit_bake.json"))
 	check_eq(float(MapView.load_view_config()["river_mouth"]["bank_height"]), float(bake["shores"]["estuary"]["bank_height"]), "view and bake agree on the bank height")
 	view.free()
 

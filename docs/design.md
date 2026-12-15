@@ -561,6 +561,8 @@ Step 5 puts armies on the map: units trained in cities, generals who lead them, 
 
 **What stays in step 8:** lieutenants gained at level 5 and splitting off to lead smaller armies, the officer chain's stacked bonuses, each general's bonus type, the pool growing every spring, and XP from battles (doubled in winter). Ransom, execute and interrogate come with combat in step 7 or 8.
 
+**Step 8 (built Dec 15, placeholders).** Each general has one bonus that grows by level: a unit type (+4% hits a level), city assault, defence (+4% a level) or morale (6% smaller battle morale losses a level). Reaching level 5 brings a level 1 lieutenant once; a lieutenant who reaches 5 gains their own, and the chain's bonuses add up. A lieutenant can split off with up to their own cap of the army's units to a tile next to it. Two armies side by side can join if the units fit; the joining general becomes a lieutenant if the chain has room, or goes home. A general waiting in a nearby city can be appointed to an empty place. Battles give generals 3 XP and 3 more for a win, and units 2 and 2, all doubled in winter. The hiring pool gains one name each spring turn, up to 6. Units save XP toward the next tier but can't rise until military tech unlocks it. Not yet: ransom, execute and interrogate.
+
 ### Biggest risks
 
 - **Rival AI:** the hardest part by far. Start dumb-but-functional and improve over time.

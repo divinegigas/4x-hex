@@ -1,11 +1,16 @@
 {
-  "_notes": "Generals (design doc section 11, Arlo Dec 12): every army is led by a general, and the general's level caps how many units the army holds: army_size.at_level_1 at level 1, plus per_level for each level after, never more than army_size.max (2 at level 1, 6 at level 5). A faction starts with start_generals generals waiting in its capital; pool_size more can be hired in any of its cities for hire_cost (gold from the treasury). The pool does not grow yet (it grows every spring in build step 8). Every general gains xp_per_round XP each round; level_xp[i] is the total XP needed to reach level i + 1 (level_xp[0] is 0 for level 1), so max level is level_xp.size(). Battle XP, bonus types and lieutenants come in build step 8. All numbers are placeholders.",
+  "_notes": "Generals (design doc section 11, Arlo Dec 12): every army is led by a general, and the general's level caps how many units the army holds: army_size.at_level_1 at level 1, plus per_level for each level after, never more than army_size.max (2 at level 1, 6 at level 5). A faction starts with start_generals generals waiting in its capital; pool_size more can be hired in any of its cities for hire_cost (gold from the treasury). The pool grows by seasons.json commander_pool_growth each round (spring), up to pool_max names waiting. XP: every general gains xp_per_round XP each round; generals and lieutenants of both armies in a battle gain battle_xp.fight, and the winners battle_xp.win on top. All XP is multiplied by the season's xp_gain (x2 in winter). level_xp[i] is the total XP needed to reach level i + 1 (level_xp[0] is 0 for level 1), so max level is level_xp.size(). Lieutenants (build step 8): a general or lieutenant who reaches lieutenant_level gains a lieutenant of their own (a new level 1 general), once. The army's general and lieutenants form a chain, not a tree: each has at most one lieutenant. A chain member at lieutenant_level or higher with no lieutenant has an open place, which a general waiting in a nearby city can fill (appoint). A lieutenant can split off with some of the army's units to lead a smaller army on a tile next to it; their cap is set by their own level, and their own lieutenants go with them. Two of your armies next to each other can join: the units must fit under the cap, and the joining general fills an open place in the chain or else goes home to the nearest city. Bonuses: each general has one bonus type from bonus_types, picked from their name; it is per_level x level (level 5 = +20% at 0.04). The bonuses of everyone in the chain add up: unit types (infantry, cavalry, ranged, siege) hit harder, assault hits harder when attacking a city or camp, defence hits harder when the army is attacked, morale makes battle morale losses smaller and gains bigger. All numbers are placeholders.",
   "start_generals": 1,
   "pool_size": 3,
+  "pool_max": 6,
   "hire_cost": {
     "gold": 60
   },
   "xp_per_round": 1,
+  "battle_xp": {
+    "fight": 3,
+    "win": 3
+  },
   "level_xp": [
     0,
     8,
@@ -17,5 +22,44 @@
     "at_level_1": 2,
     "per_level": 1,
     "max": 6
+  },
+  "lieutenant_level": 5,
+  "bonus_types": {
+    "_why": "One per general, picked from their name. per_level x level is added to the hits it applies to.",
+    "infantry": {
+      "name": "Infantry",
+      "per_level": 0.04,
+      "applies": "unit"
+    },
+    "cavalry": {
+      "name": "Cavalry",
+      "per_level": 0.04,
+      "applies": "unit"
+    },
+    "ranged": {
+      "name": "Archers",
+      "per_level": 0.04,
+      "applies": "unit"
+    },
+    "siege": {
+      "name": "Siege",
+      "per_level": 0.04,
+      "applies": "unit"
+    },
+    "assault": {
+      "name": "City assault",
+      "per_level": 0.04,
+      "applies": "assault"
+    },
+    "defence": {
+      "name": "Defence",
+      "per_level": 0.04,
+      "applies": "defence"
+    },
+    "morale": {
+      "name": "Morale",
+      "per_level": 0.06,
+      "applies": "morale"
+    }
   }
 }

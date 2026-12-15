@@ -26,13 +26,14 @@ static func _fighter(troop, morale: float, stamina: float, season: float, fort: 
 	return {"troop": troop, "morale": morale, "stamina": stamina, "season": season, "fort": fort, "general": general}
 
 
-static func _army_fighters(state, u, role: String) -> Array:
+## An army's fighters. Each unit's general multiplier comes from the army's
+## chain of general and lieutenants (GameState.general_mult, build step 8).
+static func _army_fighters(state, u, role: String, kind: String) -> Array:
 	var out: Array = []
 	var mult := season_mult(state, role)
 	var stamina := float(value(state, "army_stamina", 1.0))
-	var gen := float(value(state, "commander_multiplier", 1.0))
 	for t in u.troops:
-		out.append(_fighter(t, u.morale, stamina, mult, "", gen))
+		out.append(_fighter(t, u.morale, stamina, mult, "", state.general_mult(u, t.type_id, role, kind)))
 	return out
 
 
@@ -64,12 +65,11 @@ static func engagement(state, attacker, target: Vector2i) -> Dictionary:
 	var defender_owner: int = (city.owner_id if city != null else (camp.owner_id if camp != null else unit.owner_id))
 	var def_fighters: Array = []
 	var dseason := season_mult(state, "defender")
-	var gen := float(value(state, "commander_multiplier", 1.0))
 	if unit != null and unit.owner_id == defender_owner and (unit.type_id == "army" or unit.type_id == "detachment"):
 		var fort := "city" if city != null else ("camp" if camp != null else "")
 		for t in unit.troops:
 			def_fighters.append(_fighter(t, unit.morale, float(value(state, "army_stamina", 1.0)), dseason, fort,
-				gen if unit.type_id == "army" else 1.0))
+				state.general_mult(unit, t.type_id, "defender", kind) if unit.type_id == "army" else 1.0))
 	if city != null:
 		for t in city.reserve:
 			def_fighters.append(_fighter(t, city.morale, city.stamina / 100.0, dseason, "city", 1.0))
@@ -84,7 +84,7 @@ static func engagement(state, attacker, target: Vector2i) -> Dictionary:
 		"city": city,
 		"camp": camp,
 		"defender_owner": defender_owner,
-		"attacker": {"owner_id": attacker.owner_id, "fighters": _army_fighters(state, attacker, "attacker")},
+		"attacker": {"owner_id": attacker.owner_id, "fighters": _army_fighters(state, attacker, "attacker", kind)},
 		"defender": {"owner_id": defender_owner, "fighters": def_fighters},
 	}
 

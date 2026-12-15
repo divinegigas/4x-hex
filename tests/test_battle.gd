@@ -61,7 +61,8 @@ func test_hit_follows_the_formula() -> void:
 	var state := _state()
 	var u := _army(state, 0, Vector2i(3, 0), ["infantry"])
 	var f: Dictionary = Battle.engagement(state, u, Vector2i(6, 0))["attacker"]["fighters"][0]
-	var base := state.troop_damage("infantry", 1) * Battle.season_mult(state, "attacker")
+	var base := state.troop_damage("infantry", 1) * Battle.season_mult(state, "attacker") \
+		* state.general_mult(u, "infantry", "attacker", "city")
 	check_eq(Battle.hit_before_luck(state, f, "cavalry", 1.0), base * 2.0, "x2 against the type it counters")
 	check_eq(Battle.hit_before_luck(state, f, "ranged", 1.0), base, "x1 otherwise")
 	u.morale = 50.0

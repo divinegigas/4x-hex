@@ -28,6 +28,8 @@ func _initialize() -> void:
 		["engineer", _engineer],
 		["army", _army],
 		["army_tip_health", _tip_health],
+		["army_lieutenant", _lieutenant],
+		["army_tip_general", _tip_general],
 		["top_tip_food", _tip_food],
 		["nested_tip", _tip_nested],
 		["battle", _battle],
@@ -123,6 +125,27 @@ func _tip_health() -> void:
 	var c := _find(main.hud._card, func(n: Control) -> bool: return n.has_meta("tip") and str(n.get_meta("tip")).begins_with("[b]Health"))
 	if c != null:
 		_open_tip_on(c)
+
+
+## Build step 8: the general reaches level 5 and gains a lieutenant; the card
+## then offers to split the army.
+func _lieutenant() -> void:
+	main.hud._tips.close_all()
+	var s = main.state
+	var g = s.army_general(army)
+	for _i in 4:
+		s.debug_level_up(g)
+	main.map_view.refresh()
+	main._select(army.coord, false)
+	print("chain: ", s.general_chain(g).map(func(m) -> String: return m.general_name))
+
+
+func _tip_general() -> void:
+	var c := _find(main.hud._card, func(n: Control) -> bool: return n.has_meta("tip") and str(n.get_meta("tip")).contains("Lieutenants"))
+	if c != null:
+		_open_tip_on(c)
+	else:
+		print("no general tooltip found")
 
 
 func _tip_food() -> void:
