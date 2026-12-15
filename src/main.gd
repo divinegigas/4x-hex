@@ -786,7 +786,7 @@ func _unit_card(unit) -> Dictionary:
 			card["level"] = g.level
 			card["level_tip"] = _general_tip(g)
 			var chain: Array = state.general_chain(g)
-			var led := g.general_name
+			var led: String = g.general_name
 			if chain.size() == 2:
 				led += " and lieutenant %s" % chain[1].general_name
 			elif chain.size() > 2:

@@ -288,3 +288,8 @@ func test_morale_bonus_softens_a_loss() -> void:
 	a.morale = 100.0
 	state._battle_morale(a, false, 0)
 	check_eq(a.morale, 100.0 - loss * (1.0 - state.general_bonus(g)), "a smaller drop")
+
+
+func test_the_main_script_compiles() -> void:
+	var script: GDScript = load("res://src/main.gd")
+	check(script != null and script.can_instantiate(), "src/main.gd parses (its army buttons live there)")
