@@ -332,7 +332,23 @@
       "land": "#5a4030",
       "water": "#16244a"
     },
-    "ice_tint": "#7d93a8"
+    "ice_tint": "#7d93a8",
+    "estuary": {
+      "_why": "River mouths (Dec 15): hex_shore_NN_rD = shore tile NN with a river entering through land side D. bank_height: top of the moss banks at the river side, in KayKit units above the water tile (0.45 puts it level with a river tile, elevation 0.6, beside a coast tile at 0.15; data/view.json river_mouth.bank_height must match). water_drop: river water sits this far below its banks (KayKit river pieces: 0.1). half_width / bank_width: channel half width and bank slope width at the river side (KayKit river pieces: 0.462 and 0.05); open_half_width / open_bank_width: the same where it opens into the water (wider, softer). reach: how far out toward the tile's water the channel runs (from the centre); straight: how far it runs straight in from the side before turning toward the water (share of the side's distance). blend_start: where along the channel the river water starts turning into the sea's shallows. bank_step: lip of the bank above the water. river_edge / river_middle: KayKit river water near the banks and in mid-stream, times the river terrain tint, so the channel matches the river tile it comes from. bank_color: colour name for the channel banks.",
+      "bank_height": 0.45,
+      "water_drop": 0.1,
+      "half_width": 0.462,
+      "bank_width": 0.05,
+      "open_half_width": 0.62,
+      "open_bank_width": 0.16,
+      "reach": 0.72,
+      "straight": 0.45,
+      "blend_start": 0.45,
+      "bank_step": 0.05,
+      "river_edge": "#2393c9",
+      "river_middle": "#1f71ac",
+      "bank_color": "moss"
+    }
   },
   "building_colors": [
     "blue",

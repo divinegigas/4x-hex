@@ -88,10 +88,24 @@ func test_river_mouths_drop_to_the_water() -> void:
 	check_eq(view.river_mouth(Vector2i(3, 0)), "", "the next one up is not")
 	check_eq(view.river_mouth(Vector2i(5, 0)), "", "land is not")
 	check_eq(view.draw_elevation(Vector2i(2, 0)), data.terrain_elevation("coast"), "the mouth sits at the water")
-	var behind := view.draw_elevation(Vector2i(3, 0))
-	check(behind < data.terrain_elevation("river") and behind > data.terrain_elevation("coast"), "the river steps down (%.2f)" % behind)
+	var bank := float(MapView.load_view_config()["river_mouth"]["bank_height"])
+	check_eq(view.draw_elevation(Vector2i(3, 0)), data.terrain_elevation("coast") + bank, "the river behind meets the estuary's banks")
+	check(absf(view.draw_elevation(Vector2i(3, 0)) - data.terrain_elevation("river")) < 0.2, "so it barely steps from the river above it")
 	check_eq(view.draw_elevation(Vector2i(4, 0)), data.terrain_elevation("river"), "farther up is unchanged")
 	check_eq(view.draw_elevation(Vector2i(6, 0)), data.terrain_elevation("grassland"))
+	view.free()
+
+
+func test_river_mouth_sides() -> void:
+	var view := _view()
+	view.state = _river_state()
+	# One row: the river runs east-west; north and south of it is off the map.
+	var sides := view.mouth_sides(Vector2i(2, 0))
+	check_eq(int(sides["river"]), 0, "the river comes in from the east (direction 0)")
+	check_eq(int(sides["water"]) & (1 << 3), 1 << 3, "the coast to the west is water")
+	check_eq(int(sides["water"]) & 1, 0, "the river side is not water")
+	var bake := JSON.parse_string(FileAccess.get_file_as_string("res://tools/kaykit_bake.json"))
+	check_eq(float(MapView.load_view_config()["river_mouth"]["bank_height"]), float(bake["shores"]["estuary"]["bank_height"]), "view and bake agree on the bank height")
 	view.free()
 
 

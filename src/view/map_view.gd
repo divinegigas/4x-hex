@@ -815,10 +815,12 @@ func _on_terrain_changed(c: Vector2i) -> void:
 
 
 ## River mouths: a river tile next to the sea or a lake is drawn as a shore
-## tile at that water's height (an estuary: sand banks with the channel open to
-## the river and the water), and the river tile behind it sits part way down
-## (view.json river_mouth.upstream_drop), so the river steps down to the sea
-## instead of ending in a wall. Returns the shore terrain it opens into, or "".
+## tile at that water's height, with the river coming in through a channel cut
+## in the beach (an estuary tile, tools/make_shores.py). The channel's banks
+## sit `river_mouth.bank_height` above the water, so the river tile behind is
+## drawn at that height and joins it without a step (Dec 15; before, the river
+## tile stepped down halfway to a beach that met it with open water). Returns
+## the shore terrain the mouth opens into, or "".
 func river_mouth(c: Vector2i) -> String:
 	var tile = state.map.get_tile(c)
 	if tile == null or tile.terrain != "river":
@@ -832,7 +834,42 @@ func river_mouth(c: Vector2i) -> String:
 	return best
 
 
-## The height a tile is drawn at (terrain elevation, with river mouths lowered).
+## A river mouth's sides: {"water": mask of sides that are water (the map edge,
+## water terrains and other mouths), "river": the side its river comes in from
+## (a river tile that is not a mouth itself; -1 if none), "rivers": all such
+## sides}. Extra river sides (a fork right at the mouth) are drawn as land.
+func mouth_sides(c: Vector2i) -> Dictionary:
+	var water := 0
+	var rivers: Array[int] = []
+	for d in 6:
+		var nc: Vector2i = c + Hex.DIRECTIONS[d]
+		var n = state.map.get_tile(nc)
+		if n == null:
+			water |= 1 << d
+		elif n.terrain == "river":
+			if river_mouth(nc) != "":
+				water |= 1 << d
+			else:
+				rivers.append(d)
+		elif state.data.terrain_water(n.terrain) != "":
+			water |= 1 << d
+	var river := -1
+	if not rivers.is_empty():
+		# Prefer the river side facing most directly away from the water.
+		var best := -1.0
+		for d in rivers:
+			var score := 0.0
+			for w in 6:
+				if water & (1 << w):
+					score += float(mini(absi(d - w), 6 - absi(d - w)))
+			if score > best:
+				best = score
+				river = d
+	return {"water": water, "river": river, "rivers": rivers}
+
+
+## The height a tile is drawn at (terrain elevation; a river mouth at its
+## water, and the river tile feeding a mouth at the estuary's bank height).
 func draw_elevation(c: Vector2i) -> float:
 	var tile = state.map.get_tile(c)
 	var e := state.data.terrain_elevation(tile.terrain)
@@ -841,12 +878,16 @@ func draw_elevation(c: Vector2i) -> float:
 	var mouth := river_mouth(c)
 	if mouth != "":
 		return state.data.terrain_elevation(mouth)
-	var drop := float(_cfg.get("river_mouth", {}).get("upstream_drop", 0.5))
+	var bank := float(_cfg.get("river_mouth", {}).get("bank_height", 0.45))
+	var feeds := false
+	var low := INF
 	for d in 6:
-		var m := river_mouth(c + Hex.DIRECTIONS[d])
+		var nc: Vector2i = c + Hex.DIRECTIONS[d]
+		var m := river_mouth(nc)
 		if m != "":
-			e = minf(e, lerpf(e, state.data.terrain_elevation(m), drop))
-	return e
+			feeds = true
+			low = minf(low, state.data.terrain_elevation(m) + bank)
+	return low if feeds else e
 
 
 # --- Terrain mesh ---
@@ -884,18 +925,22 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 		var coast := -1
 		var terrain: String = tile.terrain
 		var mouth := river_mouth(c)
+		var estuary := ""
 		if mouth != "":
 			terrain = mouth
 			strong = 0
 			weak = 0
-		if _shore_terrains.has(terrain):
+			var sides := mouth_sides(c)
+			if int(sides["river"]) >= 0:
+				estuary = art.estuary_sprite(int(sides["water"]), int(sides["river"]), winter)
+		if estuary == "" and _shore_terrains.has(terrain):
 			# Shore tiles: the one whose land sides match the land around it.
 			coast = 0
 			for d in 6:
 				var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
 				if n == null or state.data.terrain_water(n.terrain) != "":
 					coast |= 1 << d
-		var ground := art.terrain_sprite(terrain, c, winter, tile.improvement, strong, weak, coast)
+		var ground := estuary if estuary != "" else art.terrain_sprite(terrain, c, winter, tile.improvement, strong, weak, coast)
 		if art.is_shore(ground):
 			# Shore tiles hold land and water, with the water's shade baked in,
 			# so they take the "shore" tint instead of the water terrain's.

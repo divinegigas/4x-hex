@@ -15,6 +15,8 @@ var sprites := {}
 var rivers: Array = []
 ## Shore tiles: [{"name", "mask"}], mask = the sides that stay water.
 var coasts: Array = []
+## River-mouth shore tiles: "<mask>_<river side>" -> sprite name.
+var estuaries := {}
 ## Names of the shore sprites, for is_shore.
 var _shore_names := {}
 ## Atlas rect of a plain white block, for untextured shapes.
@@ -47,6 +49,10 @@ func _init(view_config: Dictionary = {}, atlas_path: String = ATLAS_JSON) -> voi
 	rivers = parsed.get("rivers", [])
 	coasts = parsed.get("coasts", [])
 	for piece in coasts:
+		_shore_names[str(piece["name"])] = true
+		_shore_names[str(piece["name"]) + "@winter"] = true
+	for piece in parsed.get("estuaries", []):
+		estuaries["%d_%d" % [int(piece["mask"]), int(piece["river"])]] = str(piece["name"])
 		_shore_names[str(piece["name"])] = true
 		_shore_names[str(piece["name"]) + "@winter"] = true
 
@@ -114,6 +120,15 @@ func river_sprite(strong: int, weak: int) -> String:
 			best_score = score
 			best = str(r["name"])
 	return best if best != "" else str(rules.get("fallback", "grass"))
+
+
+## The river-mouth shore tile for a tile whose water sides are `water` with a
+## river coming in through side `river` (a land side), or "" when none is baked.
+func estuary_sprite(water: int, river: int, winter: bool = false) -> String:
+	var name: String = estuaries.get("%d_%d" % [water & 63, river], "")
+	if name != "" and winter and sprites.has(name + "@winter"):
+		return name + "@winter"
+	return name
 
 
 ## True for a shore sprite (land and water in one tile), summer or winter.
