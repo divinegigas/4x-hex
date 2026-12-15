@@ -3,9 +3,12 @@ shader_type canvas_item;
 // (Dec 15). Ordinary tiles draw the atlas as usual. A waterfall quad carries
 // UVs from 2 up: x 2-3 across the fall, y from 2 down the fall in stripe units
 // (from 50 when frozen, which stops it). A foam pool carries UVs around (6, 6),
-// 1 at its rim. Neither samples the atlas: their colour is the vertex colour.
+// 1 at its rim. A mist cloud carries UVs with x 9-11 and y 9-11 plus twice a
+// whole-number seed. None of these samples the atlas: their colour is the
+// vertex colour.
 
 uniform float fall_speed = 1.4;
+uniform float mist_speed = 0.25;
 
 varying vec4 vcol;
 
@@ -17,8 +20,31 @@ float hash(float n) {
 	return fract(sin(n * 12.9898) * 43758.5453);
 }
 
+float noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = hash(i.x + i.y * 57.0);
+	float b = hash(i.x + 1.0 + i.y * 57.0);
+	float c = hash(i.x + (i.y + 1.0) * 57.0);
+	float d = hash(i.x + 1.0 + (i.y + 1.0) * 57.0);
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
 void fragment() {
-	if (UV.x > 4.5) {
+	if (UV.x > 8.5) {
+		// Mist: soft round haze with slow puffs drifting up through it.
+		float k = (UV.y - 9.0) * 0.5;
+		float seed = floor(k);
+		vec2 p = vec2(UV.x - 10.0, fract(k) * 2.0 - 1.0);
+		float r = length(p * vec2(1.0, 1.15));
+		float shape = 1.0 - smoothstep(0.3, 1.0, r);
+		float t = TIME * mist_speed;
+		vec2 q = p * 2.2 + vec2(seed * 3.7, seed * 1.3);
+		float n = noise(q + vec2(t * 0.6, t * 2.0)) * 0.65 + noise(q * 2.1 + vec2(-t, t * 3.0)) * 0.35;
+		float a = shape * (0.55 + 0.45 * n);
+		COLOR = vec4(vcol.rgb, vcol.a * a);
+	} else if (UV.x > 4.5) {
 		// Foam: a soft pool with ripples running outward.
 		vec2 p = UV - vec2(6.0);
 		float r = length(p);
@@ -40,6 +66,6 @@ void fragment() {
 		float thread = 0.6 + 0.4 * smoothstep(0.0, 0.5, within) * smoothstep(1.0, 0.5, within);
 		float edge = smoothstep(0.0, 0.18, p.x) * smoothstep(0.0, 0.18, 1.0 - p.x);
 		float shade = 0.78 + 0.35 * streak * thread;
-		COLOR = vec4(vcol.rgb * shade, vcol.a * mix(0.4, 0.95, edge));
+		COLOR = vec4(vcol.rgb * shade, vcol.a * mix(0.0, 0.95, edge));
 	}
 }

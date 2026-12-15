@@ -362,7 +362,9 @@ Presentation (Dec 13, after step 5):
   Drops toward the viewer get a waterfall quad on the upper tile's wall; drops away from it
   (hidden behind the tile) get white water running to that edge, and sideways drops pour onto
   the lower tile (`_rapids`); a river's first tile gets a fall down a hill or mountain behind it,
-  and foam marks where they land. `src/view/terrain.gdshader` (the bands' material) animates
+  and foam marks where they land. Mist (Dec 15, Arlo: hide the sharp edges): a soft drifting
+  cloud (`_add_mist`, UVs 9-11, `river_falls.mist_*`) over the foot of each fall and over the
+  edge where a river drops out of sight; none in winter. `src/view/terrain.gdshader` (the bands' material) animates
   the water: fall quads carry UVs from 2 up, foam from 5 to 7; the atlas is drawn as before.
 - Music: `src/audio/music.gd` loops `data/audio.json` `music.track` with a fade-in; Options has a
   volume slider and mute (M). The track is original, made by `tools/make_music.py` (rerun to remake).

@@ -310,3 +310,29 @@ func test_no_single_tile_lakes() -> void:
 				lone += 1
 		check(lakes > 0, "seed %d still has lakes" % seed)
 		check_eq(lone, 0, "seed %d has no lake on its own" % seed)
+
+
+func _mist_vertices(view: MapView, season: String) -> int:
+	var coords: Array[Vector2i] = []
+	for c in view.geometry.order:
+		coords.append(c)
+	var mesh := view._build_band_mesh(coords, season)
+	var count := 0
+	for s in mesh.get_surface_count():
+		var uvs: PackedVector2Array = mesh.surface_get_arrays(s)[Mesh.ARRAY_TEX_UV]
+		for uv in uvs:
+			if uv.x > 8.5:
+				count += 1
+	return count
+
+
+func test_mist_over_the_falls_but_not_in_winter() -> void:
+	var view := _view()
+	view.state = _falls_state()
+	view._plan_rivers()
+	view.geometry.build(view.state.map.tiles.keys(), view.draw_elevation)
+	var clouds := _mist_vertices(view, "spring")
+	check(clouds > 0, "mist hangs over the waterfalls")
+	check_eq(clouds % 6, 0, "each cloud is a whole quad")
+	check_eq(_mist_vertices(view, "winter"), 0, "the falls freeze in winter, so no mist")
+	view.free()

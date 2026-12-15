@@ -1098,6 +1098,7 @@ func _terrain_material() -> ShaderMaterial:
 		_terrain_mat = ShaderMaterial.new()
 		_terrain_mat.shader = preload("res://src/view/terrain.gdshader")
 		_terrain_mat.set_shader_parameter("fall_speed", float(_cfg.get("river_falls", {}).get("speed", 1.4)))
+		_terrain_mat.set_shader_parameter("mist_speed", float(_cfg.get("river_falls", {}).get("mist_speed", 0.25)))
 	return _terrain_mat
 
 
@@ -1166,6 +1167,35 @@ func _add_river_falls(verts: PackedVector2Array, uvs: PackedVector2Array, cols: 
 				verts.append(q[j])
 				uvs.append(w[j])
 				cols.append(foam)
+	# Mist (Arlo, Dec 15: hide the sharp edges): a soft drifting cloud over
+	# where each fall lands, rising up its foot, and over the edge where a
+	# river drops out of sight behind its tile.
+	var mist := tint * Color(str(cfg.get("mist_color", "#dde8ef")))
+	mist.a *= float(cfg.get("mist_alpha", 0.5))
+	if mist.a <= 0.0:
+		return
+	var mw := layout.size * float(cfg.get("mist_width", 0.42))
+	var mh := layout.size * float(cfg.get("mist_height", 0.5)) * layout.y_scale
+	for side in _foam.get(c, []):
+		var mid := _side_mid(top, int(side)).lerp(center, 0.12)
+		_add_mist(verts, uvs, cols, mid - Vector2(0, mh * 0.7), mw, mh, mist)
+	for rp in _rapids.get(c, []):
+		if bool(rp[1]):
+			var edge := _side_mid(top, int(rp[0]))
+			_add_mist(verts, uvs, cols, edge - Vector2(0, mh * 0.3), mw * 0.85, mh * 0.8, mist)
+
+
+## One mist cloud: a quad around `at` (half sizes w, h) whose UVs run 9-11
+## each way; terrain.gdshader turns it into soft, drifting haze.
+func _add_mist(verts: PackedVector2Array, uvs: PackedVector2Array, cols: PackedColorArray, at: Vector2, w: float, h: float, color: Color) -> void:
+	var p := [at + Vector2(-w, -h), at + Vector2(w, -h), at + Vector2(w, h), at + Vector2(-w, h)]
+	# The low corner of the UVs carries a per-cloud offset so clouds differ.
+	var o := floorf(fmod(absf(at.x * 0.137 + at.y * 0.291), 40.0))
+	var u := [Vector2(9, 9 + o * 2.0), Vector2(11, 9 + o * 2.0), Vector2(11, 11 + o * 2.0), Vector2(9, 11 + o * 2.0)]
+	for i in [0, 1, 2, 0, 2, 3]:
+		verts.append(p[i])
+		uvs.append(u[i])
+		cols.append(color)
 
 
 ## The middle of a tile's side facing Hex.DIRECTIONS[d] on its top face.
