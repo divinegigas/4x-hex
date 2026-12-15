@@ -353,6 +353,14 @@ Presentation (Dec 13, after step 5):
 - River mouths (Dec 14): `MapView.river_mouth` / `draw_elevation` (view only): a river tile next to a
   shore terrain is drawn as a shore tile at that water's height, and the river tile behind it is
   lowered `river_mouth.upstream_drop` of the way, so rivers step down into an estuary.
+  Dec 15: the mouth is an estuary shore tile (`tools/make_shores.py`, `TileArt.estuary_sprite`)
+  with the river's channel cut through the beach; the tile behind sits at `bank_height`.
+- River waterfalls (Dec 15, Arlo): `MapView._plan_rivers` (view only) lifts river tiles among
+  hills or mountains (`view.json river_falls`) and, walking upstream from the mouths, never lets
+  a river drop, so it steps down out of the highland. Drops toward the viewer get a waterfall
+  quad on the upper tile's wall, a river's first tile gets one down a hill or mountain behind it,
+  and foam marks where they land. `src/view/terrain.gdshader` (the bands' material) animates
+  the water: fall quads carry UVs from 2 up, foam from 5 to 7; the atlas is drawn as before.
 - Music: `src/audio/music.gd` loops `data/audio.json` `music.track` with a fade-in; Options has a
   volume slider and mute (M). The track is original, made by `tools/make_music.py` (rerun to remake).
   Settings are saved in `user://settings.cfg` by `main.gd`.

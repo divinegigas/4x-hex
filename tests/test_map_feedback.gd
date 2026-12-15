@@ -124,6 +124,85 @@ func test_every_river_mouth_has_a_tile() -> void:
 	check_eq(count, 186, "every coast shape with a river coming in from a land side")
 
 
+## A river running down the screen (direction 5) from a spring under two
+## mountains, through a mountain pass (x 1 and 3, rows 1-2), out onto the
+## grassland and into the coast at row 7.
+func _falls_state() -> GameState:
+	var data := GameData.new()
+	var map := HexMap.new(6, 9, 1)
+	for y in 9:
+		for x in 6:
+			var terrain := "grassland"
+			if y == 8:
+				terrain = "ocean"
+			elif y == 7:
+				terrain = "coast"
+			elif x == 2 and y >= 1:
+				terrain = "river"
+			elif y == 0 and (x == 2 or x == 3):
+				terrain = "mountains"
+			elif (x == 1 or x == 3) and y <= 2:
+				terrain = "mountains"
+			map.add_tile(Tile.new(Vector2i(x, y), terrain))
+	return GameState.new(data, map)
+
+
+func test_rivers_step_down_out_of_the_mountains() -> void:
+	var view := _view()
+	view.state = _falls_state()
+	view._plan_rivers()
+	var cfg: Dictionary = MapView.load_view_config()["river_falls"]
+	var data := view.state.data
+	var bank := float(MapView.load_view_config()["river_mouth"]["bank_height"])
+	check_eq(view.draw_elevation(Vector2i(2, 2)), float(cfg["mountain_level"]), "a river in a mountain pass runs high")
+	check_eq(view.draw_elevation(Vector2i(2, 1)), float(cfg["mountain_level"]))
+	check_eq(view.draw_elevation(Vector2i(2, 4)), data.terrain_elevation("river"), "out on the grassland it runs at the usual height")
+	check_eq(view.draw_elevation(Vector2i(2, 6)), data.terrain_elevation("coast"), "the mouth still sits at the water")
+	check_eq(view.draw_elevation(Vector2i(2, 5)), data.terrain_elevation("coast") + bank, "and the tile behind it at the estuary's banks")
+	var falls := view.river_falls_at(Vector2i(2, 2))
+	check_eq(falls.size(), 1, "a waterfall where the river leaves the pass")
+	if falls.size() == 1:
+		check_eq(int(falls[0][0]), 5, "down the wall facing the river below")
+		var drop := float(cfg["mountain_level"]) - data.terrain_elevation("river")
+		check(absf(float(falls[0][1]) - drop * view.geometry.height_unit) < 0.01, "as tall as the step")
+	check(view.river_foam_at(Vector2i(2, 3)).has(2), "foam where it lands")
+	check(view.river_falls_at(Vector2i(2, 4)).is_empty(), "no waterfall on the flat")
+	check(view.river_falls_at(Vector2i(2, 5)).is_empty(), "none into the river mouth")
+	view.free()
+
+
+func test_a_river_starts_with_a_waterfall_off_the_mountain() -> void:
+	var view := _view()
+	view.state = _falls_state()
+	view._plan_rivers()
+	var spring := view.river_falls_at(Vector2i(3, 0))
+	spring.append_array(view.river_falls_at(Vector2i(2, 0)))
+	check_eq(spring.size(), 1, "one waterfall down a mountain behind the river's first tile")
+	if spring.size() == 1:
+		check([4, 5].has(int(spring[0][0])), "on a wall facing the viewer")
+	check(not view.river_foam_at(Vector2i(2, 1)).is_empty(), "with foam on the river below it")
+	view.free()
+
+
+func test_falls_on_a_real_map() -> void:
+	var data := GameData.new()
+	var view := _view()
+	view.state = GameSetup.start(data, MapGenerator.generate(data, 3))
+	view._plan_rivers()
+	var cfg: Dictionary = MapView.load_view_config()["river_falls"]
+	var falls := 0
+	for c in view.state.map.tiles.keys():
+		for f in view.river_falls_at(c):
+			falls += 1
+			check(float(f[1]) >= float(cfg["min_drop"]) * view.geometry.height_unit - 0.01, "every waterfall is a real drop")
+			check([4, 5].has(int(f[0])), "and faces the viewer")
+		var tile = view.state.map.get_tile(c)
+		if tile.terrain == "river" and view.river_mouth(c) == "" and view._feeds_mouth(c):
+			check_eq(view.draw_elevation(c), view._river_base_elevation(c), "rivers still meet their mouths without a step")
+	check(falls > 0, "the generated map has waterfalls (%d)" % falls)
+	view.free()
+
+
 func test_swamp_sits_level_with_the_land() -> void:
 	var data := GameData.new()
 	check_eq(data.terrain_elevation("swamp"), data.terrain_elevation("grassland"))
