@@ -341,9 +341,135 @@
     "yellow"
   ],
   "buildings": {
-    "city": {
-      "model": "building_castle_{color}",
-      "scale": 0.45
+    "city_1": {
+      "_why": "Hamlet: a new city (population below city_tiers[1] in data/view.json).",
+      "parts": [
+        {
+          "model": "building_home_A_{color}",
+          "x": -0.28,
+          "z": 0.08,
+          "scale": 0.42,
+          "rot": 15
+        },
+        {
+          "model": "building_home_B_{color}",
+          "x": 0.26,
+          "z": -0.12,
+          "scale": 0.42,
+          "rot": -20
+        },
+        {
+          "model": "building_well_{color}",
+          "x": 0.12,
+          "z": 0.38,
+          "scale": 0.4
+        }
+      ]
+    },
+    "city_2": {
+      "_why": "Town: townhall with houses.",
+      "parts": [
+        {
+          "model": "building_townhall_{color}",
+          "x": 0.0,
+          "z": -0.12,
+          "scale": 0.5
+        },
+        {
+          "model": "building_home_A_{color}",
+          "x": -0.5,
+          "z": 0.22,
+          "scale": 0.36,
+          "rot": 30
+        },
+        {
+          "model": "building_home_B_{color}",
+          "x": 0.48,
+          "z": 0.26,
+          "scale": 0.36,
+          "rot": -25
+        },
+        {
+          "model": "building_well_{color}",
+          "x": 0.0,
+          "z": 0.45,
+          "scale": 0.32
+        }
+      ]
+    },
+    "city_3": {
+      "_why": "City: the castle with houses and a church.",
+      "parts": [
+        {
+          "model": "building_castle_{color}",
+          "x": 0.05,
+          "z": -0.08,
+          "scale": 0.5
+        },
+        {
+          "model": "building_church_{color}",
+          "x": -0.52,
+          "z": 0.2,
+          "scale": 0.36,
+          "rot": 20
+        },
+        {
+          "model": "building_home_A_{color}",
+          "x": 0.52,
+          "z": 0.28,
+          "scale": 0.34,
+          "rot": -30
+        },
+        {
+          "model": "building_home_B_{color}",
+          "x": 0.0,
+          "z": 0.58,
+          "scale": 0.32
+        }
+      ]
+    },
+    "city_4": {
+      "_why": "Great city: a bigger castle, towers, church, windmill and houses.",
+      "parts": [
+        {
+          "model": "building_castle_{color}",
+          "x": 0.0,
+          "z": -0.1,
+          "scale": 0.62
+        },
+        {
+          "model": "building_tower_A_{color}",
+          "x": -0.62,
+          "z": -0.05,
+          "scale": 0.4
+        },
+        {
+          "model": "building_tower_A_{color}",
+          "x": 0.62,
+          "z": -0.05,
+          "scale": 0.4
+        },
+        {
+          "model": "building_church_{color}",
+          "x": -0.42,
+          "z": 0.48,
+          "scale": 0.34,
+          "rot": 25
+        },
+        {
+          "model": "building_windmill_{color}",
+          "x": 0.45,
+          "z": 0.5,
+          "scale": 0.34,
+          "rot": -20
+        },
+        {
+          "model": "building_home_A_{color}",
+          "x": 0.02,
+          "z": 0.66,
+          "scale": 0.3
+        }
+      ]
     },
     "mine": {
       "model": "building_mine_{color}",

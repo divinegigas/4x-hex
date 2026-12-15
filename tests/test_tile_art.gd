@@ -53,16 +53,17 @@ func test_every_improvement_and_city_has_a_building() -> void:
 	var art := _art()
 	var data := GameData.new()
 	var banner := Color("#c9a04a")
-	check(art.building_sprite("city", banner) != "", "city sprite")
+	for tier in ["city_1", "city_2", "city_3", "city_4"]:
+		check(art.building_sprite(tier, banner) != "", "%s sprite" % tier)
 	for id in data.improvements:
 		check(art.building_sprite(id, banner) != "", "building sprite for %s" % id)
 
 
 func test_buildings_take_the_closest_banner_colour() -> void:
 	var art := _art()
-	check_eq(art.building_sprite("city", Color("#c9a04a")), "city_yellow", "gold banner")
-	check_eq(art.building_sprite("city", Color("#2f6cff")), "city_blue", "blue banner")
-	check_eq(art.building_sprite("city", Color("#c0302a")), "city_red", "red banner")
+	check_eq(art.building_sprite("city_1", Color("#c9a04a")), "city_1_yellow", "gold banner")
+	check_eq(art.building_sprite("city_2", Color("#2f6cff")), "city_2_blue", "blue banner")
+	check_eq(art.building_sprite("city_4", Color("#c0302a")), "city_4_red", "red banner")
 	check_eq(art.building_sprite("farm", Color("#c0302a")), "farm", "fields have no colour")
 
 

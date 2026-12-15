@@ -78,6 +78,10 @@ by Kay Lousberg ([www.kaylousberg.com](https://www.kaylousberg.com)), released u
 in `tools/kaykit_source` (with the pack's licence) and are baked into the dark-lit sprite sheet in
 `assets/tiles` by `tools/bake_tiles.gd` (see CLAUDE.md).
 
+The four city sizes (hamlet, town hall, castle, walled city) use buildings from the source version
+of the same KayKit Medieval Hexagon Pack (also CC0), copied into `tools/kaykit_source` from the
+`kaykit-hex-extra` branch. The dune and marsh tiles are made by `tools/make_terrain_tiles.py`.
+
 Unit figures and the skeleton camps on savage lairs come from
 [KayKit Character Pack: Adventurers](https://kaylousberg.itch.io/kaykit-adventurers) and
 [KayKit Character Pack: Skeletons](https://kaylousberg.itch.io/kaykit-skeletons) (free versions 1.0),

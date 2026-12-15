@@ -68,7 +68,11 @@ The world is a hex tile map. Each tile has four seasonal states, each with its o
 - **Ravaged tiles:** pillaged or ravaged land loses yield for a period (length to be decided).
 - **Season-only features:** resources or sites that only appear in one season.
 
-**Map size (Dec 12):** about 5 times the earlier area (placeholder 90 × 62 tiles). Rivers scale with the map.
+**Map size (Dec 12):** about 5 times the earlier area (placeholder 90 × 62 tiles). Rivers scale with the map. Tripled on Dec 12 (156 × 107), then 1.5 times that area on Dec 14 (191 × 131).
+
+**Continents map (Arlo, Dec 14):** 3 to 5 large land masses in one big ocean with some islands; lakes on the big land; sand-dune deserts on the west coasts, the way weather patterns would leave them. Rivers open into the sea and lakes through sandy estuaries. Swamps sit level with the land around them. Desert (placeholder): slow to cross, no food, a little gold, no snow in winter.
+
+**Calendar (Arlo, Dec 14):** month 1 is the first month of spring, counting through to 12.
 
 **Clearing land (Arlo, Dec 11):** Engineers can clear a forest. It becomes plains and gives a one-time load of wood (placeholders: 3 rounds, 5 gold, +20 wood). Clearing uses the Engineers' own labour, so it takes the same rounds whatever the city's production.
 

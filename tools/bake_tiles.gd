@@ -171,9 +171,7 @@ func _run() -> void:
 		var b: Dictionary = buildings[name]
 		var colors: Array = ["neutral"] if bool(b.get("colorless", false)) else cfg["building_colors"]
 		for color in colors:
-			var model := str(b["model"]).replace("{color}", str(color))
-			var parts := [{"model": model, "scale": float(b.get("scale", default_scale))}]
-			parts.append_array(b.get("props", []))
+			var parts := _building_parts(b, str(color), default_scale)
 			var key: String = name if color == "neutral" else "%s_%s" % [name, color]
 			sprites[key] = await _shoot(parts, 0.0, "", false)
 
@@ -237,9 +235,7 @@ func _preview(names: PackedStringArray) -> void:
 				for color in cfg["building_colors"] + ["neutral"]:
 					var key: String = b if color == "neutral" else "%s_%s" % [b, color]
 					if key == name:
-						var model := str(entry["model"]).replace("{color}", str(color))
-						parts = [{"model": model, "scale": float(entry.get("scale", cfg.get("building_scale", 0.6)))}]
-						parts.append_array(entry.get("props", []))
+						parts = _building_parts(entry, str(color), float(cfg.get("building_scale", 0.6)))
 		if parts.is_empty():
 			push_error("No tile, character or building named " + name)
 			continue
@@ -251,6 +247,21 @@ func _preview(names: PackedStringArray) -> void:
 		var out := _work_dir + "preview_" + name + ".png"
 		shot["image"].save_png(out)
 		print("wrote ", out, " ", shot["image"].get_size())
+
+
+## A building's parts in one colour: its "model" (at "scale") and "props", or
+## for a group of buildings (the city tiers) a "parts" list; "{color}" in a
+## model name becomes the colour.
+func _building_parts(b: Dictionary, color: String, default_scale: float) -> Array:
+	var parts: Array = []
+	if b.has("model"):
+		parts.append({"model": str(b["model"]).replace("{color}", color), "scale": float(b.get("scale", default_scale))})
+	for key in ["parts", "props"]:
+		for p in b.get(key, []):
+			var part: Dictionary = (p as Dictionary).duplicate()
+			part["model"] = str(part["model"]).replace("{color}", color)
+			parts.append(part)
+	return parts
 
 
 func _load_json(path: String) -> Dictionary:

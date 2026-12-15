@@ -445,6 +445,8 @@ func _select_next_unit(armies_only := false) -> void:
 func _on_end_round() -> void:
 	state.end_round()
 	_refresh_round()
+	if not state.last_round_events.any(func(e) -> bool: return e["kind"] == "season"):
+		season_fx.show_turn("Turn %d" % state.round_number)
 	var news: PackedStringArray = []
 	for e in state.last_round_events:
 		if e["kind"] == "season":

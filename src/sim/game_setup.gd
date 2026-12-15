@@ -49,18 +49,28 @@ static func place_starting_units(state: GameState, owner_id: int, capital: Vecto
 					break
 
 
-## The site-terrain tile nearest `near` that keeps clear of savage lairs.
-## Falls back to ignoring lairs, then returns null if no site terrain exists.
+## The site-terrain tile nearest `near` that keeps clear of savage lairs and
+## of dry land: no more than economy.json city_site_max_desert desert tiles
+## within city_claim_radius (Dec 14, so a capital doesn't start in the dunes).
+## Falls back to allowing the desert, then to ignoring lairs, then returns null
+## if no site terrain exists.
 static func find_city_site(data, map, near: Vector2i) -> Variant:
 	var site_terrains: Array = data.economy.get("city_site_terrains", [])
 	var min_lair := int(data.econ("city_min_lair_distance", 4))
+	var max_desert := int(data.econ("city_site_max_desert", 3))
+	var reach := int(data.econ("city_claim_radius", 2))
 	var lairs: Array[Vector2i] = map.lair_coords()
-	for respect_lairs in [true, false]:
+	for pass_rules in [[true, true], [true, false], [false, false]]:
+		var respect_lairs: bool = pass_rules[0]
+		var avoid_desert: bool = pass_rules[1]
 		var best: Variant = null
 		var best_dist := 1 << 30
 		for c in map.tiles:
 			var tile = map.tiles[c]
 			if not site_terrains.has(tile.terrain) or tile.savage_spawn:
+				continue
+			var d := Hex.distance(c, near)
+			if d >= best_dist:
 				continue
 			if respect_lairs:
 				var too_close := false
@@ -70,10 +80,16 @@ static func find_city_site(data, map, near: Vector2i) -> Variant:
 						break
 				if too_close:
 					continue
-			var d := Hex.distance(c, near)
-			if d < best_dist:
-				best_dist = d
-				best = c
+			if avoid_desert:
+				var dry := 0
+				for n in Hex.within(c, reach):
+					var t = map.get_tile(n)
+					if t != null and t.terrain == "desert":
+						dry += 1
+				if dry > max_desert:
+					continue
+			best_dist = d
+			best = c
 		if best != null:
 			return best
 	return null

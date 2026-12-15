@@ -29,12 +29,20 @@ var _title_font: Font
 var _tween: Tween
 var _textures := {}
 var _blur_amount := 0.0
+## End-of-turn cue (Dec 14): a light dim and "Turn N" high on the screen.
+var _turn_cfg := {}
+var turn_enabled := true
+var _turn_dim: ColorRect
+var _turn_label: Label
+var _turn_tween: Tween
 
 
 func setup(view_cfg: Dictionary) -> void:
 	_fx_cfg = view_cfg.get("season_fx", {})
 	_tr_cfg = view_cfg.get("season_transition", {})
 	transition_enabled = bool(_tr_cfg.get("enabled", true))
+	_turn_cfg = view_cfg.get("turn_transition", {})
+	turn_enabled = bool(_turn_cfg.get("enabled", true))
 
 
 func _ready() -> void:
@@ -79,6 +87,13 @@ func _ready() -> void:
 	_title.label_settings.outline_size = maxi(3, px / 12)
 	_title.label_settings.shadow_color = Color(0, 0, 0, 0.0)
 	_subtitle = _make_label(px / 3)
+	_turn_dim = ColorRect.new()
+	_turn_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_turn_dim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_turn_dim.color = Color(0, 0, 0, 0)
+	add_child(_turn_dim)
+	_turn_label = _make_label(int(_turn_cfg.get("title_px", 30)), _title_font)
+	_turn_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 
@@ -130,6 +145,8 @@ func _layout() -> void:
 	var size := _screen()
 	(_rays.material as ShaderMaterial).set_shader_parameter("aspect", size.x / maxf(size.y, 1.0))
 	_subtitle.offset_top = int(_tr_cfg.get("title_px", 54)) * 1.25
+	if _turn_label != null:
+		_turn_label.offset_top = size.y * float(_turn_cfg.get("y", 0.2))
 	if _season != "":
 		_configure(_ambient, _season, false)
 
@@ -179,6 +196,36 @@ func show_season(id: String, animate: bool, title: String = "", subtitle: String
 	_tween.tween_callback(func() -> void: _blur.visible = false).set_delay(out_at + blur_out)
 	for l in _title_labels():
 		_tween.tween_property(l, "modulate:a", 0.0, title_fade).set_delay(title_hold)
+
+
+## The end-of-turn cue: the screen dims a little and `title` ("Turn 5") shows
+## high on the screen, then both fade. Much lighter than the season change, and
+## skipped while one is on screen. Settings: view.json turn_transition.
+func show_turn(title: String) -> void:
+	if not turn_enabled or is_transitioning():
+		return
+	if _turn_tween != null and _turn_tween.is_valid():
+		_turn_tween.kill()
+	var fade_in := float(_turn_cfg.get("fade_in", 0.18))
+	var hold := float(_turn_cfg.get("hold", 0.55))
+	var fade_out := float(_turn_cfg.get("fade_out", 0.55))
+	var darken := float(_turn_cfg.get("darken", 0.16))
+	_turn_label.text = title
+	_layout()
+	var top := _turn_label.offset_top
+	_turn_label.offset_top = top + 8.0
+	_turn_tween = create_tween()
+	_turn_tween.set_parallel(true)
+	_turn_tween.tween_property(_turn_dim, "color:a", darken, fade_in).set_trans(Tween.TRANS_SINE)
+	_turn_tween.tween_property(_turn_dim, "color:a", 0.0, fade_out).set_delay(fade_in + hold * 0.5).set_trans(Tween.TRANS_SINE)
+	_turn_tween.tween_property(_turn_label, "modulate:a", 1.0, fade_in)
+	_turn_tween.tween_property(_turn_label, "offset_top", top, fade_in + hold).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_turn_tween.tween_property(_turn_label, "modulate:a", 0.0, fade_out).set_delay(fade_in + hold)
+
+
+## True while the end-of-turn cue is on screen.
+func is_showing_turn() -> bool:
+	return _turn_label != null and _turn_label.modulate.a > 0.01
 
 
 func _title_labels() -> Array[Label]:
