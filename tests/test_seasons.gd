@@ -42,6 +42,17 @@ func test_rounds_cycle_seasons_and_years() -> void:
 	check_eq(state.month_of_season(), 2)
 
 
+func test_months_count_1_to_12_from_the_start_of_spring() -> void:
+	var state := _calendar_state()
+	var months: Array[int] = []
+	for i in 13:
+		months.append(state.month_of_year())
+		if i == 0:
+			check_eq(state.season(), "spring")
+		state.end_round()
+	check_eq(months, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 1] as Array[int])
+
+
 func test_season_changed_signal() -> void:
 	var state := _calendar_state()
 	var got: Array[String] = []

@@ -84,6 +84,12 @@ var _ravaged_darken := 0.45
 var _shore_terrains: Array = ["coast"]
 ## coord -> owner id of the city there (rebuilt on refresh).
 var _city_owner := {}
+## coord -> the city model tier drawn there (1 = smallest; view.json city_tiers).
+var _city_tier := {}
+var _tiers_known := false
+var _ripple: RippleLayer
+## Ripples waiting for the season change to finish (coords).
+var _ripple_queue: Array[Vector2i] = []
 ## Camp tiles -> owner (roads run into camps as they do into cities).
 var _camp_owner := {}
 ## Whose supply zone, lines and cut-off camps the overlay shows (-1: none).
@@ -175,6 +181,48 @@ class FlipLayer extends Node2D:
 				view._draw_glyphs(self, one)
 
 
+## The ripple through the tiles around a city when it is founded or grows into
+## a bigger model (Arlo, Dec 14): copies of the tiles near the city rise and
+## settle in a wave running outward. Settings: view.json city_ripple.
+class RippleLayer extends Node2D:
+	var view
+	## Each ripple: {"t": seconds, "tiles": [[coord, centre, ring, mesh], ...]}
+	## with the tiles back to front.
+	var ripples: Array = []
+	var amplitude := 5.0
+	var speed := 6.0
+	var tile_time := 0.45
+	var radius := 3
+	var brighten := 0.12
+
+	func busy() -> bool:
+		return not ripples.is_empty()
+
+	func duration() -> float:
+		return float(radius) / maxf(speed, 0.01) + tile_time
+
+	func step(delta: float) -> void:
+		for r in ripples:
+			r["t"] = float(r["t"]) + delta
+		ripples = ripples.filter(func(r) -> bool: return float(r["t"]) < duration())
+		visible = not ripples.is_empty()
+		queue_redraw()
+
+	func _draw() -> void:
+		for r in ripples:
+			var t := float(r["t"])
+			for e in r["tiles"]:
+				var ring := int(e[2])
+				var ph := (t - float(ring) / maxf(speed, 0.01)) / tile_time
+				if ph <= 0.0 or ph >= 1.0 or e[3] == null:
+					continue
+				# Smaller lift farther out, so the wave dies away at the edge.
+				var falloff := 1.0 - float(ring) / float(radius + 1)
+				var up := sin(ph * PI) * amplitude * falloff
+				var shade := 1.0 + brighten * sin(ph * PI) * falloff
+				draw_mesh(e[3], view.atlas, Transform2D(0.0, Vector2(0.0, -up)), Color(shade, shade, shade))
+
+
 ## Everything above the terrain.
 class Overlay extends Node2D:
 	var view
@@ -239,14 +287,12 @@ func bind(game_state: GameState) -> void:
 	_wave_order.clear()
 	_wave_flipped.clear()
 	_flip_time = 0.0
-	geometry.build(state.map.tiles.keys(), func(c: Vector2i) -> float:
-		return state.data.terrain_elevation(state.map.get_tile(c).terrain)
-	)
+	geometry.build(state.map.tiles.keys(), draw_elevation)
 	for b in _bands:
 		remove_child(b)
 		b.queue_free()
 	_bands.clear()
-	for n in [_overlay, _borders, _fog, _flip]:
+	for n in [_overlay, _borders, _fog, _flip, _ripple]:
 		if n != null:
 			remove_child(n)
 			n.queue_free()
@@ -273,6 +319,20 @@ func bind(game_state: GameState) -> void:
 	_flip.visible = false
 	add_child(_flip)
 	_flip_bands.clear()
+	_ripple = RippleLayer.new()
+	_ripple.view = self
+	_ripple.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_ripple.visible = false
+	var rc: Dictionary = _cfg.get("city_ripple", {})
+	_ripple.radius = int(rc.get("radius", 3))
+	_ripple.amplitude = layout.size * float(rc.get("amplitude", 0.12))
+	_ripple.speed = float(rc.get("speed", 6.0))
+	_ripple.tile_time = float(rc.get("tile_time", 0.45))
+	_ripple.brighten = float(rc.get("brighten", 0.12))
+	add_child(_ripple)
+	_city_tier.clear()
+	_tiers_known = false
+	_ripple_queue.clear()
 	_fog = _make_fog()
 	add_child(_fog)
 	_borders = BorderLayer.new()
@@ -319,8 +379,14 @@ func refresh() -> void:
 	if state == null:
 		return
 	_city_owner.clear()
+	var grew: Array[Vector2i] = []
 	for city in state.cities:
 		_city_owner[city.coord] = city.owner_id
+		var tier := city_tier(city.population)
+		if _tiers_known and tier > int(_city_tier.get(city.coord, 0)):
+			grew.append(city.coord)
+		_city_tier[city.coord] = tier
+	_tiers_known = true
 	_camp_owner.clear()
 	for camp in state.camps:
 		_camp_owner[camp.coord] = camp.owner_id
@@ -342,6 +408,8 @@ func refresh() -> void:
 		_borders.mesh = _build_border_mesh()
 		_borders.queue_redraw()
 	_overlay.queue_redraw()
+	for c in grew:
+		ripple(c)
 
 
 ## The season band `i` is drawn in: the old one until the sweep reaches it.
@@ -510,6 +578,7 @@ var _wave_visible := 0
 
 
 func _process(delta: float) -> void:
+	_step_ripple(delta)
 	var z := get_viewport().get_canvas_transform().get_scale().x
 	if absf(z - _last_zoom) > 0.002:
 		_last_zoom = z
@@ -548,7 +617,7 @@ func _band_signature(band: TerrainBand, season: String) -> int:
 	var parts := PackedStringArray([season])
 	for c in band.coords:
 		var t = state.map.tiles[c]
-		parts.append("%s%d%s%d%d%d%d" % [t.terrain, t.owner_id, t.improvement, int(t.ravaged_seasons > 0), int(_city_owner.get(c, -1)), t.road_owner, int(_camp_owner.get(c, -1))])
+		parts.append("%s%d%s%d%d%d%d" % [t.terrain, t.owner_id, t.improvement, int(t.ravaged_seasons > 0), int(_city_owner.get(c, -1)) * 8 + int(_city_tier.get(c, 0)), t.road_owner, int(_camp_owner.get(c, -1))])
 	return "".join(parts).hash()
 
 
@@ -676,9 +745,108 @@ func hold_season_change() -> bool:
 		_wave_old = _drawn_season
 	return true
 
+# --- City tiers and the ripple ---
+
+## The model tier for a city of `population`: 1 + how many of view.json
+## city_tiers.population thresholds (after the first) it has reached.
+func city_tier(population: float) -> int:
+	var steps: Array = _cfg.get("city_tiers", {}).get("population", [0, 8, 15, 25])
+	var tier := 1
+	for i in range(1, steps.size()):
+		if population >= float(steps[i]):
+			tier = i + 1
+	return tier
+
+
+## The building kind drawn for a city of `tier` (city_1 .. city_4), or the old
+## single "city" sprite when the atlas has no tier models.
+func city_sprite_kind(tier: int) -> String:
+	var names: Array = _cfg.get("city_tiers", {}).get("sprites", ["city_1", "city_2", "city_3", "city_4"])
+	if names.is_empty():
+		return "city"
+	var name := str(names[clampi(tier - 1, 0, names.size() - 1)])
+	return name if art.building_sprite(name, Color.WHITE) != "" else "city"
+
+
+## Start a ripple through the tiles around `c` (view.json city_ripple). Waits
+## while the season change is on screen. Off with city_ripple.enabled false.
+func ripple(c: Vector2i) -> void:
+	if _ripple == null or not bool(_cfg.get("city_ripple", {}).get("enabled", true)):
+		return
+	if not geometry.centers.has(c):
+		return
+	_ripple_queue.append(c)
+
+
+func _step_ripple(delta: float) -> void:
+	if _ripple == null:
+		return
+	var season_busy := _wave_old != "" or (_flip != null and _flip.visible)
+	if not season_busy:
+		for c in _ripple_queue:
+			_start_ripple(c)
+		_ripple_queue.clear()
+	if _ripple.busy():
+		_ripple.step(delta)
+
+
+func _start_ripple(c: Vector2i) -> void:
+	var near := {}
+	for n in Hex.within(c, _ripple.radius):
+		if geometry.centers.has(n):
+			near[n] = true
+	var tiles: Array = []
+	for n in geometry.order:
+		if near.has(n):
+			var one: Array[Vector2i] = [n]
+			tiles.append([n, geometry.centers[n], Hex.distance(n, c), _build_band_mesh(one, state.season())])
+	_ripple.ripples.append({"t": 0.0, "tiles": tiles})
+	_ripple.visible = true
+
+
+## True while a city ripple is running or waiting (tests and tools).
+func ripple_active() -> bool:
+	return _ripple != null and (_ripple.busy() or not _ripple_queue.is_empty())
+
+
 func _on_terrain_changed(c: Vector2i) -> void:
-	geometry.rebuild_tile(c, state.data.terrain_elevation(state.map.get_tile(c).terrain))
+	geometry.rebuild_tile(c, draw_elevation(c))
 	refresh()
+
+
+## River mouths: a river tile next to the sea or a lake is drawn as a shore
+## tile at that water's height (an estuary: sand banks with the channel open to
+## the river and the water), and the river tile behind it sits part way down
+## (view.json river_mouth.upstream_drop), so the river steps down to the sea
+## instead of ending in a wall. Returns the shore terrain it opens into, or "".
+func river_mouth(c: Vector2i) -> String:
+	var tile = state.map.get_tile(c)
+	if tile == null or tile.terrain != "river":
+		return ""
+	var best := ""
+	for d in 6:
+		var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
+		if n != null and _shore_terrains.has(n.terrain):
+			if best == "" or state.data.terrain_elevation(n.terrain) < state.data.terrain_elevation(best):
+				best = n.terrain
+	return best
+
+
+## The height a tile is drawn at (terrain elevation, with river mouths lowered).
+func draw_elevation(c: Vector2i) -> float:
+	var tile = state.map.get_tile(c)
+	var e := state.data.terrain_elevation(tile.terrain)
+	if tile.terrain != "river":
+		return e
+	var mouth := river_mouth(c)
+	if mouth != "":
+		return state.data.terrain_elevation(mouth)
+	var drop := float(_cfg.get("river_mouth", {}).get("upstream_drop", 0.5))
+	for d in 6:
+		var m := river_mouth(c + Hex.DIRECTIONS[d])
+		if m != "":
+			e = minf(e, lerpf(e, state.data.terrain_elevation(m), drop))
+	return e
 
 
 # --- Terrain mesh ---
@@ -714,14 +882,20 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 				elif state.data.terrain_water(n.terrain) != "":
 					weak |= 1 << d
 		var coast := -1
-		if _shore_terrains.has(tile.terrain):
+		var terrain: String = tile.terrain
+		var mouth := river_mouth(c)
+		if mouth != "":
+			terrain = mouth
+			strong = 0
+			weak = 0
+		if _shore_terrains.has(terrain):
 			# Shore tiles: the one whose land sides match the land around it.
 			coast = 0
 			for d in 6:
 				var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
 				if n == null or state.data.terrain_water(n.terrain) != "":
 					coast |= 1 << d
-		var ground := art.terrain_sprite(tile.terrain, c, winter, tile.improvement, strong, weak, coast)
+		var ground := art.terrain_sprite(terrain, c, winter, tile.improvement, strong, weak, coast)
 		if art.is_shore(ground):
 			# Shore tiles hold land and water, with the water's shade baked in,
 			# so they take the "shore" tint instead of the water terrain's.
@@ -742,7 +916,7 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 		var kind := ""
 		var owner: int = tile.owner_id
 		if _city_owner.has(c):
-			kind = "city"
+			kind = city_sprite_kind(int(_city_tier.get(c, 1)))
 			owner = int(_city_owner[c])
 		elif tile.improvement != "":
 			kind = tile.improvement

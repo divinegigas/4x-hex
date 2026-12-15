@@ -445,6 +445,8 @@ func _select_next_unit(armies_only := false) -> void:
 func _on_end_round() -> void:
 	state.end_round()
 	_refresh_round()
+	if not state.last_round_events.any(func(e) -> bool: return e["kind"] == "season"):
+		season_fx.show_turn("Turn %d" % state.round_number)
 	var news: PackedStringArray = []
 	for e in state.last_round_events:
 		if e["kind"] == "season":
@@ -540,7 +542,7 @@ func _on_end_round() -> void:
 				else:
 					news.append("%s found the road's way blocked and stopped" % rname)
 		elif e["kind"] == "border":
-			news.append("%s's border grew to %d tiles" % [where, int(e["radius"])])
+			news.append("%s's border took in another tile" % where)
 	if not news.is_empty():
 		hud.show_message(" · ".join(news))
 
@@ -1150,9 +1152,8 @@ func _military_page(city) -> Array:
 
 func _buy_border_action(city) -> Dictionary:
 	var why := state.can_buy_border(city)
-	var free := state.free_tiles_in_next_ring(city)
-	return {"id": "buy_border", "label": "Buy the next ring of land",
-		"detail": "{gold %d} · claims %d free tile%s" % [roundi(state.border_buy_cost(city)), free, "" if free == 1 else "s"],
+	return {"id": "buy_border", "label": "Buy one more tile of land",
+		"detail": "{gold %d} · claims the next free tile by the border" % roundi(state.border_buy_cost(city)),
 		"enabled": why == "", "why": why}
 
 
@@ -1263,13 +1264,13 @@ func _city_pages(city) -> Dictionary:
 	population.append({"text": "\n".join(lines)})
 	population.append({"heading": "Borders"})
 	var high := data.border_value("high_morale", 120.0)
-	var per_ring := data.border_value("population_per_ring", 2.0)
+	var per_hex := data.border_value("population_per_hex", 1.0)
 	var blines: PackedStringArray = []
 	blines.append("Control range %d tiles · %d tiles claimed, %d worked" % [city.border_radius, r["tiles_claimed"], r["tiles_worked"]])
-	if city.border_radius >= state.border_max_radius():
-		blines.append("The border is at its widest.")
+	if state.free_border_tiles(city) == 0:
+		blines.append("The border can't grow: no free land within %d tiles." % state.border_max_radius())
 	else:
-		blines.append("Next ring: %.1f of %d new people" % [city.border_progress, roundi(per_ring)])
+		blines.append("Next tile: %.1f of %s new people" % [city.border_progress, UiStyle.num(per_hex)])
 		if state.border_morale_ok(city):
 			blines.append("Morale is high, so new people push the border out.")
 		else:
@@ -1530,7 +1531,7 @@ func _on_action(action_id: String) -> void:
 	elif action_id == "buy_border":
 		var city = state.city_at(c)
 		if city != null and state.buy_border(city):
-			hud.show_message("%s's border now reaches %d tiles" % [city.city_name, city.border_radius])
+			hud.show_message("%s's border took in another tile" % city.city_name)
 	elif action_id.begins_with("build:"):
 		var imp_id := action_id.trim_prefix("build:")
 		if unit != null and state.start_building(unit, imp_id):
@@ -1696,8 +1697,8 @@ func _refresh_round() -> void:
 			"gold": player.treasury["gold"], "wood": player.treasury["wood"],
 			"stone": player.treasury["stone"], "food": food, "manpower": manpower,
 		}, Forecast.turn_changes(state, player.id))
-	hud.show_round("Year %d  ·  %s, month %d  ·  Turn %d" % [
-		state.year(), data.season_name(state.season()), state.month_of_season(), state.round_number])
+	hud.show_round("Year %d  ·  Month %d, %s  ·  Turn %d" % [
+		state.year(), state.month_of_year(), data.season_name(state.season()), state.round_number])
 
 
 func _describe_tile(c: Vector2i) -> String:

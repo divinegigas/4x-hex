@@ -284,11 +284,11 @@ func _validate() -> void:
 		if not economy.has(key):
 			errors.append("economy.json: missing '%s'" % key)
 	var borders: Dictionary = economy.get("borders", {})
-	for key in ["high_morale", "population_per_ring", "max_radius", "buy_gold_base", "buy_gold_per_ring"]:
+	for key in ["high_morale", "population_per_hex", "max_radius", "buy_gold_base", "buy_gold_per_hex"]:
 		if not borders.has(key):
 			errors.append("economy.json: borders is missing '%s'" % key)
-	if float(borders.get("population_per_ring", 1.0)) <= 0.0:
-		errors.append("economy.json: borders.population_per_ring must be above 0")
+	if float(borders.get("population_per_hex", 1.0)) <= 0.0:
+		errors.append("economy.json: borders.population_per_hex must be above 0")
 	if int(borders.get("max_radius", 0)) < int(economy.get("city_claim_radius", 0)):
 		errors.append("economy.json: borders.max_radius is below city_claim_radius")
 	var prod: Dictionary = economy.get("production", {})
@@ -312,7 +312,7 @@ func _validate() -> void:
 	for sec_name in ["stamina", "morale", "rebellion"]:
 		if not condition.has(sec_name):
 			errors.append("condition.json: missing '%s' section" % sec_name)
-	for id in ["ocean", "coast", "lake", "river", "grassland", "plains", "forest", "hills", "mountains", "swamp"]:
+	for id in ["ocean", "coast", "lake", "river", "grassland", "plains", "desert", "forest", "hills", "mountains", "swamp"]:
 		if not terrains.has(id):
 			errors.append("terrain.json: map generator needs terrain '%s'" % id)
 	var types: Dictionary = map_types.get("types", {})

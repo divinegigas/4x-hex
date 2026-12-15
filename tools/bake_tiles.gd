@@ -11,12 +11,15 @@
 ## baked atlas ships with the game. Characters (KayKit Skeletons and Adventurers,
 ## CC0) are in tools/kaykit_source/characters: rigged .glb files, posed by
 ## playing one frame of an animation, keeping their own textures.
+## Desert dune and swamp tiles come from tools/terrain_source (made by
+## tools/make_terrain_tiles.py in Blender).
 ## Shore tiles come from tools/shore_source (made by tools/make_shores.py in
 ## Blender); they carry vertex colours instead of the palette texture.
 extends SceneTree
 
 const SOURCE_DIR := "res://tools/kaykit_source/"
 const SHORE_DIR := "res://tools/shore_source/"
+const TERRAIN_DIR := "res://tools/terrain_source/"
 const CONFIG_PATH := "res://tools/kaykit_bake.json"
 const VIEW_PATH := "res://data/view.json"
 const OUT_PNG := "res://assets/tiles/kaykit_atlas.png"
@@ -85,7 +88,7 @@ func _run() -> void:
 	px_per_unit = hex_size / KAYKIT_HEX_RADIUS * float(cfg.get("supersample", 1.5))
 	_work_dir = ProjectSettings.globalize_path("user://kaykit_bake/")
 	DirAccess.make_dir_recursive_absolute(_work_dir)
-	for dir in [SOURCE_DIR, SOURCE_DIR + "characters/", SHORE_DIR]:
+	for dir in [SOURCE_DIR, SOURCE_DIR + "characters/", SHORE_DIR, TERRAIN_DIR]:
 		if not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path(dir)):
 			continue
 		for f in DirAccess.get_files_at(dir):
@@ -168,9 +171,7 @@ func _run() -> void:
 		var b: Dictionary = buildings[name]
 		var colors: Array = ["neutral"] if bool(b.get("colorless", false)) else cfg["building_colors"]
 		for color in colors:
-			var model := str(b["model"]).replace("{color}", str(color))
-			var parts := [{"model": model, "scale": float(b.get("scale", default_scale))}]
-			parts.append_array(b.get("props", []))
+			var parts := _building_parts(b, str(color), default_scale)
 			var key: String = name if color == "neutral" else "%s_%s" % [name, color]
 			sprites[key] = await _shoot(parts, 0.0, "", false)
 
@@ -212,14 +213,21 @@ func _bake_icons() -> void:
 		out.save_png(ProjectSettings.globalize_path(ICON_DIR + name + ".png"))
 
 
-## Bake only the named characters or buildings (building names with colour,
-## e.g. mine_blue) into separate PNGs, for tuning poses and props.
+## Bake only the named tiles (name@winter for the winter look), characters or
+## buildings (building names with colour, e.g. mine_blue) into separate PNGs, for tuning poses and props.
 func _preview(names: PackedStringArray) -> void:
 	var characters: Dictionary = cfg.get("characters", {})
 	var buildings: Dictionary = cfg.get("buildings", {})
 	for name in names:
 		var parts: Array = []
-		if characters.has(name):
+		var winter := ""
+		var tiles: Dictionary = cfg["tiles"]
+		var base := name.trim_suffix("@winter")
+		if tiles.has(base):
+			parts = tiles[base]["parts"]
+			if base != name:
+				winter = str(tiles[base].get("winter", "snow"))
+		elif characters.has(name):
 			parts = characters[name]["parts"]
 		else:
 			for b in buildings:
@@ -227,13 +235,11 @@ func _preview(names: PackedStringArray) -> void:
 				for color in cfg["building_colors"] + ["neutral"]:
 					var key: String = b if color == "neutral" else "%s_%s" % [b, color]
 					if key == name:
-						var model := str(entry["model"]).replace("{color}", str(color))
-						parts = [{"model": model, "scale": float(entry.get("scale", cfg.get("building_scale", 0.6)))}]
-						parts.append_array(entry.get("props", []))
+						parts = _building_parts(entry, str(color), float(cfg.get("building_scale", 0.6)))
 		if parts.is_empty():
-			push_error("No character or building named " + name)
+			push_error("No tile, character or building named " + name)
 			continue
-		var shot := await _shoot(parts, 0.0, "", false)
+		var shot := await _shoot(parts, 0.0, winter, tiles.has(base))
 		if characters.has(name):
 			_finish_character(shot, characters[name])
 		else:
@@ -241,6 +247,21 @@ func _preview(names: PackedStringArray) -> void:
 		var out := _work_dir + "preview_" + name + ".png"
 		shot["image"].save_png(out)
 		print("wrote ", out, " ", shot["image"].get_size())
+
+
+## A building's parts in one colour: its "model" (at "scale") and "props", or
+## for a group of buildings (the city tiers) a "parts" list; "{color}" in a
+## model name becomes the colour.
+func _building_parts(b: Dictionary, color: String, default_scale: float) -> Array:
+	var parts: Array = []
+	if b.has("model"):
+		parts.append({"model": str(b["model"]).replace("{color}", color), "scale": float(b.get("scale", default_scale))})
+	for key in ["parts", "props"]:
+		for p in b.get(key, []):
+			var part: Dictionary = (p as Dictionary).duplicate()
+			part["model"] = str(part["model"]).replace("{color}", color)
+			parts.append(part)
+	return parts
 
 
 func _load_json(path: String) -> Dictionary:

@@ -68,7 +68,11 @@ The world is a hex tile map. Each tile has four seasonal states, each with its o
 - **Ravaged tiles:** pillaged or ravaged land loses yield for a period (length to be decided).
 - **Season-only features:** resources or sites that only appear in one season.
 
-**Map size (Dec 12):** about 5 times the earlier area (placeholder 90 × 62 tiles). Rivers scale with the map.
+**Map size (Dec 12):** about 5 times the earlier area (placeholder 90 × 62 tiles). Rivers scale with the map. Tripled on Dec 12 (156 × 107), then 1.5 times that area on Dec 14 (191 × 131).
+
+**Continents map (Arlo, Dec 14):** 3 to 5 large land masses in one big ocean with some islands; lakes on the big land; sand-dune deserts on the west coasts, the way weather patterns would leave them. Rivers open into the sea and lakes through sandy estuaries. Swamps sit level with the land around them. Desert (placeholder): slow to cross, no food, a little gold, no snow in winter.
+
+**Calendar (Arlo, Dec 14):** month 1 is the first month of spring, counting through to 12.
 
 **Clearing land (Arlo, Dec 11):** Engineers can clear a forest. It becomes plains and gives a one-time load of wood (placeholders: 3 rounds, 5 gold, +20 wood). Clearing uses the Engineers' own labour, so it takes the same rounds whatever the city's production.
 
@@ -197,8 +201,8 @@ Districts (entertainment, market, manufacturing) need no citizens: they give the
 
 - **Control range:** a new city claims every unowned tile up to 2 tiles out from its centre (19 tiles). Settlers can't found a city on claimed land.
 - **Worked tiles (Arlo, Dec 11):** a city works one claimed tile per whole person, plus its centre for free. The rest of the border is controlled land that yields nothing until a citizen works it. This replaced the Dec 11 placeholder (inner ring plus developed tiles), so a bigger border gives more choice, not more output.
-- **Border growth:** while the city's morale is high (placeholder: 110 or more out of 200, lowered from 120 on Dec 12), every 2 new people push the border out one more ring. People grown at lower morale, and people lost, don't move it.
-- **Buying land:** a city can buy its next ring with gold (placeholder: 40 gold, plus 20 for every ring already added). Buying doesn't need high morale.
+- **Border growth (one tile at a time since Dec 14):** while the city's morale is high (placeholder: 110 or more out of 200, lowered from 120 on Dec 12), every new person (placeholder, was 2 people a ring) adds one tile to the border: the free tile next to it nearest the centre, then the one the city's focus likes best. People grown at lower morale, and people lost, don't move it.
+- **Buying land:** a city can buy its next tile with gold (placeholder: 15 gold, plus 3 for every tile already added). Buying doesn't need high morale.
 - **Limits:** growth never takes tiles that another city or faction already owns. The border stops at 5 tiles (placeholder).
 
 ### City screen (Arlo, Dec 11)
@@ -209,7 +213,7 @@ Selecting your city opens a screen with tabs, so it isn't one overwhelming panel
 |---|---|
 | Production | The production stat and what it's made of; what's being made now (training, and Engineers' builds for this city), with what can be made listed under it; work pace |
 | Citizens | How many citizens there are, which tiles they work and what each gives; the city's focus; move a citizen by clicking a tile or a button |
-| Population | Population, stamina, morale and why it moves, manpower, rebellion risk; the border, growth toward the next ring and buying land |
+| Population | Population, stamina, morale and why it moves, manpower, rebellion risk; the border, growth toward the next tile and buying land |
 | Agriculture | Food stored, grown, eaten and spoiled, farms and the season's farm output; rations |
 | Economics | Gold, wood and stone per round, and the city's districts with what each gives; to be built out later (taxes, trade) |
 

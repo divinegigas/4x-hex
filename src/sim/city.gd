@@ -22,11 +22,14 @@ var rations: String = "normal"
 var rebels: float = 0.0
 ## True when last round's food ran out (doc section 7: "when food hits zero").
 var starving: bool = false
-## Control range: the city claims free tiles up to this many tiles out from
-## its centre. Starts at economy.json city_claim_radius and grows (see
-## GameState.grow_border / buy_border).
+## Control range: how far out from its centre the city's border reaches.
+## Starts at economy.json city_claim_radius (every tile that far is claimed);
+## after that the border grows one tile at a time (GameState.grow_border /
+## buy_border) and this is the farthest claimed tile.
 var border_radius: int = 0
-## People grown while morale was high, toward the next ring of border.
+## Tiles the border has taken since founding (grown or bought); prices the next.
+var border_tiles_added: int = 0
+## People grown while morale was high, toward the next tile of border.
 var border_progress: float = 0.0
 ## The unit type being trained ("" when idle) and the production put into it
 ## so far; it appears once that reaches the type's train_work.

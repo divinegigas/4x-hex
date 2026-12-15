@@ -48,7 +48,8 @@ func test_salt_water_share_matches_setup() -> void:
 	for c in map.tiles:
 		if data.terrain_water(map.get_tile(c).terrain) == "":
 			land += 1
-	check(land > map.tile_count() / 2, "mostly land (%d)" % land)
+	# Continents (Dec 14): about half the map is one big ocean.
+	check(land > map.tile_count() * 0.35, "plenty of land (%d)" % land)
 
 
 func test_land_never_touches_ocean() -> void:
@@ -176,3 +177,109 @@ func test_unknown_map_type_falls_back_to_default() -> void:
 	var a := MapGenerator.generate(data, 31, {"map_type": "no_such_type"})
 	var b := MapGenerator.generate(data, 31, {"map_type": str(data.map_types["default"])})
 	check_eq(_terrain_signature(a), _terrain_signature(b))
+
+
+## Land masses (land tiles joined through land, rivers included), biggest first.
+func _land_masses(map) -> Array:
+	var seen := {}
+	var sizes: Array = []
+	for c in map.tiles:
+		if seen.has(c) or _is_water_body(map.get_tile(c).terrain):
+			continue
+		var n := 0
+		var queue: Array[Vector2i] = [c]
+		seen[c] = true
+		while not queue.is_empty():
+			var at: Vector2i = queue.pop_back()
+			n += 1
+			for nb in map.neighbors_of(at):
+				if not seen.has(nb) and not _is_water_body(map.get_tile(nb).terrain):
+					seen[nb] = true
+					queue.append(nb)
+		sizes.append(n)
+	sizes.sort()
+	sizes.reverse()
+	return sizes
+
+
+func _is_water_body(t: String) -> bool:
+	return t == "ocean" or t == "coast" or t == "lake"
+
+
+func test_continents_make_three_to_five_big_land_masses_and_islands() -> void:
+	for map_seed in [3, 7, 42, 99]:
+		var map := MapGenerator.generate(data, map_seed)
+		var sizes := _land_masses(map)
+		var land := 0
+		for s in sizes:
+			land += int(s)
+		var big := 0
+		var small := 0
+		for s in sizes:
+			if int(s) >= land * 0.08:
+				big += 1
+			elif int(s) <= land * 0.01:
+				small += 1
+		check(big >= 3 and big <= 5, "seed %d: %d big land masses %s" % [map_seed, big, sizes.slice(0, 6)])
+		check(small >= 3, "seed %d: %d islands" % [map_seed, small])
+
+
+func test_continents_share_one_ocean() -> void:
+	for map_seed in [3, 42]:
+		var map := MapGenerator.generate(data, map_seed)
+		var salt: Array[Vector2i] = []
+		for c in map.tiles:
+			if data.terrain_water(map.get_tile(c).terrain) == "salt":
+				salt.append(c)
+		var seen := {salt[0]: true}
+		var queue: Array[Vector2i] = [salt[0]]
+		while not queue.is_empty():
+			var at: Vector2i = queue.pop_back()
+			for nb in map.neighbors_of(at):
+				if not seen.has(nb) and data.terrain_water(map.get_tile(nb).terrain) == "salt":
+					seen[nb] = true
+					queue.append(nb)
+		check_eq(seen.size(), salt.size(), "seed %d: all salt water is one sea" % map_seed)
+
+
+func test_continents_have_lakes_on_the_big_land() -> void:
+	for map_seed in [3, 42]:
+		var map := MapGenerator.generate(data, map_seed)
+		var lakes := 0
+		for c in map.tiles:
+			if map.get_tile(c).terrain == "lake":
+				lakes += 1
+		check(lakes > map.tile_count() * 0.005, "seed %d: %d lake tiles" % [map_seed, lakes])
+
+
+func test_continents_put_deserts_on_west_coasts() -> void:
+	var gen: Dictionary = data.generation_params("continents")
+	var reach := int(gen["desert_reach"])
+	for map_seed in [3, 42, 99]:
+		var map := MapGenerator.generate(data, map_seed)
+		var assigned := {}
+		for c in map.tiles:
+			assigned[c] = map.get_tile(c).terrain
+		var deserts := 0
+		var west := 0
+		for c in map.tiles:
+			if assigned[c] != "desert":
+				continue
+			deserts += 1
+			var wd := MapGenerator.west_coast_distance(c, assigned, map.tiles, reach + 1)
+			var ed := _east_coast_distance(c, assigned, map.tiles, 60)
+			if wd <= reach and wd < ed:
+				west += 1
+		check(deserts > 0, "seed %d has desert" % map_seed)
+		check(west >= deserts * 0.9, "seed %d: %d of %d desert tiles near a west coast" % [map_seed, west, deserts])
+
+
+func _east_coast_distance(c: Vector2i, assigned: Dictionary, on_map: Dictionary, cap: int) -> int:
+	var at := c
+	for i in range(1, cap + 1):
+		at = at + Hex.DIRECTIONS[0]
+		if not on_map.has(at):
+			return cap
+		if data.terrain_water(str(assigned[at])) == "salt":
+			return i
+	return cap

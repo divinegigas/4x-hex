@@ -39,8 +39,8 @@ what is being made and what you can start; **Citizens** shows which tiles your p
 and manpower) and lists the city's reserve, the trained units waiting there to defend it;
 **Population** shows people, morale and the border; **Agriculture** shows food and rations;
 **Economics** shows income and districts. A city controls land 2 tiles out (outlined in
-blue). Keep morale at 110 or more and every 2 new people push the border out a ring, or buy
-the next ring with gold on the Population tab.
+blue). Keep morale at 110 or more and every new person adds a tile to the border, or buy
+the next tile with gold on the Population tab.
 
 Armies: the Military tab also lists the generals waiting in the city. Hire more for gold, or
 have one lead units out of the reserve as an army (2 units at level 1, one more per level, 6 at
@@ -77,6 +77,10 @@ by Kay Lousberg ([www.kaylousberg.com](https://www.kaylousberg.com)), released u
 [CC0 1.0](http://creativecommons.org/publicdomain/zero/1.0/). Thank you, Kay. The models used are
 in `tools/kaykit_source` (with the pack's licence) and are baked into the dark-lit sprite sheet in
 `assets/tiles` by `tools/bake_tiles.gd` (see CLAUDE.md).
+
+The four city sizes (hamlet, town hall, castle, walled city) use buildings from the source version
+of the same KayKit Medieval Hexagon Pack (also CC0), copied into `tools/kaykit_source` from the
+`kaykit-hex-extra` branch. The dune and marsh tiles are made by `tools/make_terrain_tiles.py`.
 
 Unit figures and the skeleton camps on savage lairs come from
 [KayKit Character Pack: Adventurers](https://kaylousberg.itch.io/kaykit-adventurers) and

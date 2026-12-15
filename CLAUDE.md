@@ -113,6 +113,12 @@ every lake and river drains to the sea. Terrain `water` tag: "salt", "fresh" or 
 Map types (continents, islands, great lakes, river lands, highlands) are presets in
 `data/map_types.json`; `setup.json` `map_type` picks one. A new type is usually just JSON;
 one needing a different algorithm can add a `script` key and branch in the generator.
+Continents (Dec 14, `script` "continents", `MapGenerator._continents`): 3-5 land masses as noisy
+ellipses kept apart by straits in one ocean, small islands, salt water shut in by land turned to
+lakes plus inland lakes, height rising inland (mountains in the interiors), and sand-dune
+`desert` on west coasts (nearer the sea to the west than the east, inside `desert_band`).
+Starting cities avoid sites with more than `economy.json` `city_site_max_desert` desert tiles
+around them. The map is 191 x 131 (1.5 times the area of 156 x 107).
 
 Step 2 notes: until farms/mines exist (step 4) every tile a city claims yields its raw
 terrain stats. Food and manpower live in the city; wood, stone and gold in the faction
@@ -140,10 +146,13 @@ per city in `Economy.improvement_effects`. Training and building advance in
 Military camps wait for combat engineers (step 5). Settlers don't eat yet.
 
 Borders and city screen (Dec 11, on top of step 4): a city claims free tiles out to
-`city_claim_radius` (2); which of them yield is now set by citizens (below). `City.border_radius` grows a ring for every `borders.population_per_ring`
+`city_claim_radius` (2); which of them yield is now set by citizens (below). The border then grows one tile (Dec 14) for every `borders.population_per_hex`
 people grown while morale >= `borders.high_morale` (`GameState._advance_border`, after the economy
-resolves), or when bought (`can_buy_border` / `buy_border`, gold price rises per ring). Growth never
-takes owned tiles and stops at `borders.max_radius`; a grown ring is a `"border"` round event. The
+resolves), or when bought (`can_buy_border` / `buy_border`, gold price rises per tile added,
+`City.border_tiles_added`). The tile is `next_border_tile`: free land next to the border, nearest
+the centre, then best `tile_score`. Growth never takes owned tiles or goes past
+`borders.max_radius`; `City.border_radius` is the farthest claimed tile; each tile is a `"border"`
+round event. The
 city screen (`Hud.show_city_screen`) is a tabbed panel on the right: main.gd builds each tab as
 blocks (heading, text, numbered actions, choice rows) in `_city_pages`. Choice rows send
 `"pace:<id>"` / `"rations:<id>"` through `action_pressed`; Q/E switch tabs, 1-9 press the open tab's
@@ -196,6 +205,13 @@ narrower than a tile so neighbouring shore tiles join without seams. Coast and l
 them (`view.json` `tile_art.shore_terrains`). After changing the shore settings run
 `python tools/make_shores.py` with the `bpy` package (`pip install bpy`; Blender's own Python
 also works: `blender -b -P tools/make_shores.py`), then re-bake and re-import.
+Desert dune and swamp tiles (Dec 14) come the same way from `tools/make_terrain_tiles.py`
+(`kaykit_bake.json` `terrain_tiles`) into `tools/terrain_source`, named `hex_*` so the bake squashes
+them like the KayKit tiles; their rim sits at the grass height so they join flat land. Deserts
+bake no winter sprite (no snow on the dunes); swamp pools freeze. City models (Dec 14) are four
+tiers composed from Medieval Hexagon buildings (`buildings.city_1..city_4` in `kaykit_bake.json`,
+a `parts` list with `{color}`; the extra models were copied from the `kaykit-hex-extra` branch
+into `tools/kaykit_source`), picked by population (`view.json` `city_tiers`).
 - `src/view/tile_art.gd` (pure, tested in `tests/test_tile_art.gd`) picks sprites: terrain variant
   by coordinate hash, improvement ground swaps (fields and districts on plain ground, lumber camp
   on felled trees), river piece by neighbouring rivers and water, building colour nearest the
@@ -327,6 +343,14 @@ Presentation (Dec 13, after step 5):
   falls back to the band sweep (`band_season(i)`). Each season has a light
   effect (`view.json` `season_fx`: petals, sun rays via `sun_rays.gdshader`, leaves, snow) as
   CPUParticles2D with procedural textures. Both can be switched off in Options.
+- End of turn (Dec 14): `SeasonFx.show_turn("Turn n")` dims the screen a little and shows the turn
+  high up (`view.json` `turn_transition`); skipped on a season change, which has its own.
+- City ripple (Dec 14): `MapView.refresh` notes each city's model tier (`city_tier`); a new city or
+  a bigger tier queues `ripple(c)`, and `RippleLayer` lifts single-tile copies within
+  `city_ripple.radius` in a wave running outward (after any season change has finished).
+- River mouths (Dec 14): `MapView.river_mouth` / `draw_elevation` (view only): a river tile next to a
+  shore terrain is drawn as a shore tile at that water's height, and the river tile behind it is
+  lowered `river_mouth.upstream_drop` of the way, so rivers step down into an estuary.
 - Music: `src/audio/music.gd` loops `data/audio.json` `music.track` with a fade-in; Options has a
   volume slider and mute (M). The track is original, made by `tools/make_music.py` (rerun to remake).
   Settings are saved in `user://settings.cfg` by `main.gd`.
