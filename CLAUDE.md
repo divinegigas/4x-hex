@@ -53,6 +53,23 @@ tools/       Offline tools: bake_tiles.gd and its settings; kaykit_source/ holds
   press the numbered actions (on the open city tab when the city screen is up), Q/E switch city tabs. HUD buttons take no keyboard focus so keys reach the game.
   Touch still works for the Android port (tap selects, tap a blue tile moves, drag pans,
   pinch zooms); mouse events the engine makes up from touches are ignored.
+- **UI style** (`src/ui/ui_style.gd`). Type scale SMALL 14 / BODY 16 / HEAD 20 / TITLE 28, Fira Sans
+  with tabular figures; Grenze Gotisch only for titles. Every resource, cost and stat is icon +
+  number in that resource's one colour (`UiStyle.COLORS`). Write UI text with icon tokens:
+  `{gold 12}` becomes icon + number (`UiStyle.rich` for RichTextLabels, `UiStyle.plain` for Labels),
+  `{turns}` alone is just the icon. Game terms link to `data/glossary.json` with
+  `[url=term:supply]supply[/url]` (`UiStyle.term`); add a glossary entry for any new term.
+- **Tooltips** (`src/ui/tooltips.gd`): `attach(control, text_or_callable)`. Links inside a tooltip
+  open a second tooltip (nested), so explain a term once in the glossary instead of repeating it.
+  Top-bar tooltips break next turn's change down by source (`src/sim/forecast.gd`, pure sim, tested).
+- **Unit card** (`src/ui/unit_card.gd`) replaces the text actions panel for units, armies and the
+  battle preview: `main._unit_card` builds a card dictionary, actions become icon buttons
+  (`main._dress` picks icons and short labels). Buttons keep the 1-9 keys.
+- **Checking layout:** `tools/ui_smoke.gd` opens the game, steps through city, units, army, tooltips,
+  battle and message, and saves screenshots (command under Commands). Look at them after UI changes.
+- **Android later:** the HUD is sized for 1280x720 and stays usable at wide phone shapes, but 14px
+  text is small on a phone. The port should add a UI scale setting (theme default font size and
+  `content_scale_factor`) rather than changing the sizes here.
 
 ## Commands
 
@@ -60,6 +77,8 @@ tools/       Offline tools: bake_tiles.gd and its settings; kaykit_source/ holds
 godot --headless --import                              # first run / after adding files
 godot --headless --script res://tests/run_tests.gd     # run tests (exit 1 on failure)
 godot --path .                                         # run the game
+xvfb-run -a godot --rendering-driver opengl3 --resolution 1280x720 \
+  -s res://tools/ui_smoke.gd -- /tmp/shots                # UI screenshots for a layout check
 ```
 
 New test files go in `TEST_FILES` in `tests/run_tests.gd`; test methods start with `test_`.

@@ -1,0 +1,170 @@
+## Drives the real game through the HUD's main views and saves screenshots,
+## to check the layout by eye. Needs a display (not --headless), e.g.:
+##   xvfb-run -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 \
+##       --resolution 1280x720 -s res://tools/ui_smoke.gd -- /tmp/shots
+## Prints "SMOKE OK" at the end; any script error shows in the log.
+extends SceneTree
+
+const UiStyle = preload("res://src/ui/ui_style.gd")
+
+var main: Node
+var out_dir := "/tmp/ui_shots"
+var frame := 0
+var step := 0
+var army = null
+var steps: Array = []
+
+
+func _initialize() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() > 0:
+		out_dir = args[0]
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	main = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+	steps = [
+		["city", _city],
+		["settler", _settler],
+		["engineer", _engineer],
+		["army", _army],
+		["army_tip_health", _tip_health],
+		["top_tip_food", _tip_food],
+		["nested_tip", _tip_nested],
+		["battle", _battle],
+		["message", _message],
+		["city_military", _city_military],
+	]
+
+
+func _process(_delta: float) -> bool:
+	frame += 1
+	if frame < 20 or frame % 12 != 0:
+		return false
+	if step > 0:
+		_shot(steps[step - 1][0])
+	if step >= steps.size():
+		print("SMOKE OK")
+		return true
+	(steps[step][1] as Callable).call()
+	step += 1
+	return false
+
+
+func _shot(name: String) -> void:
+	var img := root.get_texture().get_image()
+	img.save_png("%s/%02d_%s.png" % [out_dir, step, name])
+
+
+func _unit_of(type_id: String):
+	for u in main.state.units:
+		if u.owner_id == 0 and u.type_id == type_id:
+			return u
+	return null
+
+
+func _city() -> void:
+	var c = main.state.cities[0]
+	main._select(c.coord, false)
+	if not main.hud.city_screen_open():
+		main._select(c.coord, true)
+	main.hud.open_city_tab("production")
+
+
+func _settler() -> void:
+	main.hud.hide_city_screen()
+	var u = _unit_of("settler")
+	if u == null:
+		u = main.state.spawn_unit(0, "settler", main.state.cities[0].coord + Vector2i(1, 0))
+	main._select(u.coord, false)
+
+
+func _engineer() -> void:
+	var u = _unit_of("engineer")
+	if u == null:
+		u = main.state.spawn_unit(0, "engineer", main.state.cities[0].coord + Vector2i(0, 1))
+	main._select(u.coord, false)
+
+
+func _army() -> void:
+	var s = main.state
+	var city = s.cities[0]
+	for t in ["infantry", "cavalry", "ranged"]:
+		city.reserve.append(s.make_troop(0, t))
+	var g = s.generals_in(city)[0]
+	army = s.form_army(city, g.id, s.default_army_troops(city, g))
+	army.troops[0].health *= 0.55
+	army.moves_left = 1.0
+	main.map_view.refresh()
+	main._select(army.coord, false)
+	if main.hud.city_screen_open():
+		main._select(army.coord, true)
+	main.hud.show_resources({"gold": 120, "wood": 40, "stone": 12, "food": 30, "manpower": 4},
+		main.Forecast.turn_changes(s, 0))
+	print("card shown: ", main.hud.card_shown())
+	print(UiStyle.plain(main.hud.resource_tip("gold")))
+	print(UiStyle.plain(main.hud.resource_tip("food")))
+
+
+func _open_tip_on(control: Control) -> void:
+	main.hud._tips._open_for_control(control)
+
+
+func _find(node: Node, pred: Callable) -> Control:
+	if node is Control and pred.call(node):
+		return node
+	for c in node.get_children():
+		var f := _find(c, pred)
+		if f != null:
+			return f
+	return null
+
+
+func _tip_health() -> void:
+	var c := _find(main.hud._card, func(n: Control) -> bool: return n.has_meta("tip") and str(n.get_meta("tip")).begins_with("[b]Health"))
+	if c != null:
+		_open_tip_on(c)
+
+
+func _tip_food() -> void:
+	main.hud._tips.close_all()
+	var row: Node = main.hud._top_bar.get_child(0)
+	_open_tip_on(row.get_child(4))  # season label, gold, wood, stone, food
+
+
+func _tip_nested() -> void:
+	main.hud._tips._open_term("supply", 1, Vector2(700, 200))
+
+
+func _battle() -> void:
+	main.hud._tips.close_all()
+	var s = main.state
+	var enemy = s.debug_spawn_enemy_army(army.coord, 3)
+	if enemy == null:
+		print("no room for an enemy army")
+		return
+	var targets: Array = s.attack_targets(army)
+	if targets.is_empty():
+		# Put the raiders right next to the army.
+		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(-1, 1)]:
+			var c: Vector2i = army.coord + d
+			if s.unit_at(c) == null and s.city_at(c) == null and s.map.get_tile(c) != null and s.map.get_tile(c).stats(s.data, s.season())["passable"]:
+				enemy.coord = c
+				break
+		targets = s.attack_targets(army)
+	main.map_view.refresh()
+	if not targets.is_empty():
+		main._show_battle_preview(army, targets[0])
+	else:
+		print("no attack target")
+
+
+func _message() -> void:
+	main.hud.show_message("Road started: {wood 2}  {gold 1}  {turns 1}")
+
+
+func _city_military() -> void:
+	var c = main.state.cities[0]
+	main._select(c.coord, false)
+	if not main.hud.city_screen_open():
+		main._select(c.coord, true)
+	main.hud.open_city_tab("military")

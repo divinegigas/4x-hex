@@ -1,0 +1,162 @@
+## What the end of this turn will change for one faction (UI research changes 3
+## and 4): the per-turn change of each top-bar resource and where it comes
+## from, as lines that add up to the total. Pure: reads the state, changes
+## nothing. Follows GameState._resolve_end_of_round: city economy first
+## (Economy.project), then building and repairs, then supply (Supply.resolve),
+## then road work that starts at the next turn's begin.
+##
+## Result: resource -> {"total": float, "lines": [{"label", "amount", "note"}]}
+## for "gold", "wood", "stone", "food" (all your cities' stores) and "manpower".
+## Known gaps (small and rare): reinforcements that join an army this turn eat
+## from the next turn on here, and a cut-off camp running dry part way may make
+## an army starve a turn earlier than shown.
+extends RefCounted
+
+const Supply = preload("res://src/sim/supply.gd")
+
+const KEYS := ["gold", "wood", "stone", "food", "manpower"]
+
+
+static func turn_changes(state, owner_id: int) -> Dictionary:
+	var out := {}
+	for k in KEYS:
+		out[k] = {"total": 0.0, "lines": []}
+	var data = state.data
+	var city_food := {}
+	var mine: Array = []
+	for city in state.cities:
+		if city.owner_id == owner_id:
+			mine.append(city)
+	for city in mine:
+		var r: Dictionary = state.project_city(city)
+		var prod: Dictionary = r["production"]
+		var base: Dictionary = r["base_production"]
+		var upkeep: Dictionary = r["upkeep"]
+		var mult := float(r["output_multiplier"])
+		for k in ["gold", "wood", "stone"]:
+			var amount := float(prod[k])
+			if absf(amount) < 0.0001:
+				continue
+			var note := "{%s %s} made × %s pace and morale" % [k, _n(float(base[k])), _n(mult, 2)]
+			if float(upkeep.get(k, 0.0)) > 0.0:
+				note += ", minus {%s %s} upkeep" % [k, _n(float(upkeep[k]))]
+			_add(out, k, city.city_name, amount, note)
+		var net_food := float(r["food_after"]) - float(r["food_before"])
+		var food_note := "grows {food %s}, people eat {food %s}" % [_n(float(prod["food"])), _n(float(r["food_eaten"]))]
+		if float(r["food_wasted"]) > 0.0:
+			food_note += "; {food %s} over the store cap spoils" % _n(float(r["food_wasted"]))
+		if bool(r["starving"]):
+			food_note += "; the store runs out: starving"
+		_add(out, "food", city.city_name, net_food, food_note)
+		city_food[city.id] = float(r["food_after"])
+		var mp := float(r["manpower_produced"])
+		if mp > 0.0001:
+			_add(out, "manpower", city.city_name, mp, "population %s × pace, morale and stamina" % _n(city.population))
+
+	# Building and repairs (GameState._advance_building).
+	for u in state.units:
+		if u.owner_id != owner_id or u.job == "":
+			continue
+		if u.job == "clear" and u.job_progress + 1.0 >= u.job_work - 0.0001:
+			var gain: Dictionary = state.clearing_for(u.coord).get("gain", {})
+			for k in gain:
+				if out.has(k) and k != "food":
+					_add(out, k, "Land cleared", float(gain[k]), "engineers finish clearing this turn")
+		elif u.job == "repair":
+			var camp = state.camp_near(u.owner_id, u.coord)
+			if camp != null and camp.health < camp.max_health:
+				var cost: Dictionary = state.camp_value("repair_cost", {})
+				if state._treasury_missing(u.owner_id, cost) == "":
+					for k in cost:
+						if out.has(k) and k != "food":
+							_add(out, k, "Repairing %s" % camp.camp_name, -float(cost[k]), "each turn until it is whole")
+
+	# Supply: armies and garrisons eat, connected camps refill (Supply.resolve).
+	var faction = state.get_faction(owner_id)
+	if faction != null and not faction.forages:
+		var net := Supply.network(state, owner_id)
+		var camp_food := {}
+		for camp in state.camps:
+			camp_food[camp.id] = camp.food
+		var eaten := {}  # city id -> food armies and garrisons take from it
+		for u in state.units:
+			if u.owner_id != owner_id or u.type_id != "army":
+				continue
+			var need := Supply.upkeep(state, u.troops.size())
+			var src := Supply.source_at(state, owner_id, u.coord, net)
+			_take(src, need, city_food, camp_food, eaten)
+		for camp in state.camps:
+			if camp.owner_id != owner_id or camp.garrison.is_empty():
+				continue
+			var need := Supply.upkeep(state, camp.garrison.size())
+			var src := Supply.source_at(state, owner_id, camp.coord, net)
+			if str(src["kind"]) == "store" or str(src["kind"]) == "none":
+				src = {"kind": "store", "camp_id": camp.id}
+			var got := _take(src, need, city_food, camp_food, eaten)
+			if got < need - 0.0001 and str(src["kind"]) != "store":
+				_take({"kind": "store", "camp_id": camp.id}, need - got, city_food, camp_food, eaten)
+		var refills := {}
+		var cap := Supply.camp_storage(state)
+		var ids: Array = net["connected"].keys()
+		ids.sort()
+		for id in ids:
+			var camp = state.get_camp(int(id))
+			if camp == null or float(camp_food[camp.id]) >= cap:
+				continue
+			var cid := int(net["connected"][id]["city_id"])
+			if not city_food.has(cid):
+				continue
+			var got := minf(cap - float(camp_food[camp.id]), maxf(float(city_food[cid]), 0.0))
+			city_food[cid] = float(city_food[cid]) - got
+			camp_food[camp.id] = float(camp_food[camp.id]) + got
+			refills[cid] = float(refills.get(cid, 0.0)) + got
+		for city in mine:
+			if float(eaten.get(city.id, 0.0)) > 0.0001:
+				_add(out, "food", "Armies and garrisons", -float(eaten[city.id]), "fed from %s (1 food per unit)" % city.city_name)
+			if float(refills.get(city.id, 0.0)) > 0.0001:
+				_add(out, "food", "Camp stores refilled", -float(refills[city.id]), "sent from %s along the roads" % city.city_name)
+
+	# Road work: engineers laying a road start their next tile when the turn begins.
+	for u in state.units:
+		if u.owner_id != owner_id or not u.laying_road:
+			continue
+		var free_now: bool = u.job == "" or (u.job == "road" and u.job_progress + 1.0 >= u.job_work - 0.0001)
+		if not free_now:
+			continue
+		var cost: Dictionary = state.road_cost()
+		for k in cost:
+			if out.has(k) and k != "food":
+				_add(out, k, "Road work", -float(cost[k]), "%s start the next tile" % state.unit_label(u))
+	return out
+
+
+## Take up to `amount` from a supply source in the scratch stores. Returns what it got.
+static func _take(src: Dictionary, amount: float, city_food: Dictionary, camp_food: Dictionary, eaten: Dictionary) -> float:
+	var kind := str(src.get("kind", "none"))
+	if amount <= 0.0:
+		return 0.0
+	if kind == "city" or kind == "camp":
+		var cid := int(src["city_id"])
+		if not city_food.has(cid):
+			return 0.0
+		var got := minf(amount, maxf(float(city_food[cid]), 0.0))
+		city_food[cid] = float(city_food[cid]) - got
+		eaten[cid] = float(eaten.get(cid, 0.0)) + got
+		return got
+	if kind == "store":
+		var id := int(src["camp_id"])
+		var got := minf(amount, maxf(float(camp_food.get(id, 0.0)), 0.0))
+		camp_food[id] = float(camp_food.get(id, 0.0)) - got
+		return got
+	return 0.0
+
+
+static func _add(out: Dictionary, key: String, label: String, amount: float, note: String) -> void:
+	out[key]["lines"].append({"label": label, "amount": amount, "note": note})
+	out[key]["total"] = float(out[key]["total"]) + amount
+
+
+static func _n(v: float, places: int = 1) -> String:
+	if absf(v - roundf(v)) < 0.005:
+		return str(roundi(v))
+	return ("%." + str(places) + "f") % v
