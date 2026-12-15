@@ -348,6 +348,12 @@
       "river_edge": "#0086ac",
       "river_middle": "#006794",
       "bank_color": "moss"
+    },
+    "lake": {
+      "_why": "Inland lake shores (make_shores.py --lake, Dec 15): land_height is the beach top at the land edge, water_height the lake surface, bank_height the river banks at a lake's river mouth. A lake is drawn land_height below the lowest land around it (data/view.json lakes.below_land must match land_height; river_mouth.lake_bank_height must match bank_height).",
+      "land_height": 0.45,
+      "water_height": -0.15,
+      "bank_height": 0.15
     }
   },
   "building_colors": [

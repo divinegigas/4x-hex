@@ -366,6 +366,12 @@ Presentation (Dec 13, after step 5):
   cloud (`_add_mist`, UVs 9-11, `river_falls.mist_*`) over the foot of each fall and over the
   edge where a river drops out of sight; none in winter. `src/view/terrain.gdshader` (the bands' material) animates
   the water: fall quads carry UVs from 2 up, foam from 5 to 7; the atlas is drawn as before.
+- Inland lakes (Dec 15, Arlo: lakes sat low, then the river "magically raises"): `MapView._plan_lakes`
+  (view only) draws each lake body at one level, `lakes.below_land` under its lowest land
+  neighbour, so lakes in grassland sit just under the grass and hill or mountain lakes sit high.
+  Lake shores use their own low beach tiles (`make_shores.py --lake`, `lake_NN` sprites,
+  `TileArt.coast_sprite(..., true)`), so the shore doesn't drop a layer. A lake's outlet river is
+  capped at the lake's bank height all the way to the sea, so water only runs downhill from lakes.
 - Music: `src/audio/music.gd` loops `data/audio.json` `music.track` with a fade-in; Options has a
   volume slider and mute (M). The track is original, made by `tools/make_music.py` (rerun to remake).
   Settings are saved in `user://settings.cfg` by `main.gd`.

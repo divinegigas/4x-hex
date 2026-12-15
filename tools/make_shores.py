@@ -21,6 +21,10 @@ behind it joins without a seam, and the channel runs down through the beach,
 widening and turning from river water to the sea's colours as it opens into
 the water. Settings in tools/kaykit_bake.json "shores" "estuary".
 
+Inland lakes: with --lake the same tiles are made as hex_lake_NN(_rD) with the
+low beach and banks of "shores" "lake", so a lake sits just below the land
+around it (Arlo, Dec 15: lakes higher than the sea, rivers only run downhill).
+
 Colours come from the KayKit Medieval Hexagon palette (CC0, Kay Lousberg; the
 coast, grass and water cells its own coast tiles use, with the moss grass from
 tools/kaykit_bake.json palette_overrides) and are stored as vertex colours.
@@ -247,7 +251,7 @@ class Estuary:
         return max(self.water, height(d, self.bank_cfg) - float(self.cfg["water_drop"]))
 
 
-def build(mask, cfg, cols, wall_cols, river=-1):
+def build(mask, cfg, cols, wall_cols, river=-1, prefix="hex_shore"):
     normals = side_normals()
     land = [d for d in range(6) if not mask & (1 << d) and d != river]
     est = Estuary(mask, river, cfg, cols, normals) if river >= 0 else None
@@ -320,7 +324,7 @@ def build(mask, cfg, cols, wall_cols, river=-1):
     bm.normal_update()
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
 
-    name = "hex_shore_%02d" % mask + ("_r%d" % river if river >= 0 else "")
+    name = prefix + "_%02d" % mask + ("_r%d" % river if river >= 0 else "")
     me = bpy.data.meshes.new(name)
     bm.to_mesh(me)
     bm.free()
@@ -336,6 +340,16 @@ def build(mask, cfg, cols, wall_cols, river=-1):
 def main():
     cfg_all = json.load(open(CONFIG))
     cfg = cfg_all["shores"]
+    prefix = "hex_shore"
+    if "--lake" in sys.argv:
+        # Inland lakes (Dec 15): the same tiles with a low beach, so a lake sits
+        # just below the land around it instead of down at sea level.
+        lake = cfg["lake"]
+        cfg = dict(cfg)
+        cfg["land_height"] = float(lake["land_height"])
+        cfg["water_height"] = float(lake["water_height"])
+        cfg["estuary"] = dict(cfg["estuary"], bank_height=float(lake["bank_height"]))
+        prefix = "hex_lake"
     cols = {k: hex_color(v) for k, v in cfg["colors"].items()}
     wall_cols = {k: hex_color(v) for k, v in cfg["wall_colors"].items()}
     os.makedirs(OUT_DIR, exist_ok=True)
@@ -351,7 +365,7 @@ def main():
         jobs = [(int(a.split("r")[0]), int(a.split("r")[1])) for a in only_est[0].split(",")]
     for mask, river in jobs:
         bpy.ops.wm.read_factory_settings(use_empty=True)
-        ob = build(mask, cfg, cols, wall_cols, river)
+        ob = build(mask, cfg, cols, wall_cols, river, prefix)
         bpy.ops.object.select_all(action="DESELECT")
         ob.select_set(True)
         bpy.context.view_layer.objects.active = ob

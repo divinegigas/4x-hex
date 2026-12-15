@@ -207,7 +207,10 @@ func test_falls_on_a_real_map() -> void:
 			check([4, 5].has(int(f[0])), "and faces the viewer")
 		var tile = view.state.map.get_tile(c)
 		if tile.terrain == "river" and view.river_mouth(c) == "" and view._feeds_mouth(c):
-			check_eq(view.draw_elevation(c), view._river_base_elevation(c), "rivers still meet their mouths without a step")
+			# At its base height, or lower on the way down from a lake.
+			check(view.draw_elevation(c) <= view._river_base_elevation(c) + 0.001, "rivers never rise into their mouths")
+		if tile.terrain == "lake":
+			check(view.draw_elevation(c) > data.terrain_elevation("ocean"), "inland lakes sit above the sea")
 	check(falls > 0, "the generated map has waterfalls (%d)" % falls)
 	view.free()
 
@@ -336,3 +339,60 @@ func test_mist_over_the_falls_but_not_in_winter() -> void:
 	check_eq(clouds % 6, 0, "each cloud is a whole quad")
 	check_eq(_mist_vertices(view, "winter"), 0, "the falls freeze in winter, so no mist")
 	view.free()
+
+
+## A lake up in the hills with a river running from it down to the sea.
+func _hill_lake_state() -> GameState:
+	var data := GameData.new()
+	var map := HexMap.new(7, 10, 1)
+	for y in 10:
+		for x in 7:
+			var terrain := "grassland"
+			if y == 9:
+				terrain = "ocean"
+			elif y == 8:
+				terrain = "coast"
+			elif y == 1 and (x == 2 or x == 3):
+				terrain = "lake"
+			elif x == 2 and y >= 2:
+				terrain = "river"
+			elif y <= 3:
+				terrain = "hills"
+			map.add_tile(Tile.new(Vector2i(x, y), terrain))
+	return GameState.new(data, map)
+
+
+func test_a_hill_lake_sits_high_and_its_river_runs_down() -> void:
+	var view := _view()
+	view.state = _hill_lake_state()
+	view._plan_rivers()
+	var data := view.state.data
+	var cfg: Dictionary = MapView.load_view_config()
+	var below := float(cfg["lakes"]["below_land"])
+	var lake := view.draw_elevation(Vector2i(2, 1))
+	check_eq(lake, data.terrain_elevation("hills") - below, "the lake sits just under the hills around it")
+	check_eq(view.draw_elevation(Vector2i(3, 1)), lake, "the whole lake at one height")
+	check(lake > data.terrain_elevation("ocean") + 1.0, "well above the sea")
+	check_eq(view.river_mouth(Vector2i(2, 2)), "lake", "the river leaves the lake through a river mouth")
+	check_eq(view.mouth_water_level(Vector2i(2, 2)), lake, "at the lake's level")
+	var bake: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://tools/kaykit_bake.json"))
+	check_eq(below, float(bake["shores"]["lake"]["land_height"]), "view and bake agree on the lake beach")
+	check_eq(view.mouth_bank(Vector2i(2, 2)), float(bake["shores"]["lake"]["bank_height"]), "and on the lake mouth's banks")
+	var top := lake + view.mouth_bank(Vector2i(2, 2))
+	for y in range(3, 8):
+		var h := view.draw_elevation(Vector2i(2, y))
+		check(h <= top + 0.001, "the river never climbs on its way to the sea (row %d)" % y)
+		top = h
+	check(view.draw_elevation(Vector2i(2, 7)) < lake + view.mouth_bank(Vector2i(2, 2)), "and ends lower than it started")
+	view.free()
+
+
+func test_lake_shores_have_their_own_low_tiles() -> void:
+	var art := TileArt.new(MapView.load_view_config())
+	var sea := art.coast_sprite(7)
+	var lake := art.coast_sprite(7, true)
+	check(sea != "" and lake != "", "both kinds of shore are baked")
+	check(lake != sea, "lakes use the low-beach tiles")
+	check(art.is_shore(lake), "and they count as shore tiles")
+	check(art.estuary_sprite(7, 4, false, true) != art.estuary_sprite(7, 4), "lake river mouths too")
+	check(art.estuary_sprite(7, 4, true, true).ends_with("@winter"), "with a winter version")
