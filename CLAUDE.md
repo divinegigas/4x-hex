@@ -355,10 +355,13 @@ Presentation (Dec 13, after step 5):
   lowered `river_mouth.upstream_drop` of the way, so rivers step down into an estuary.
   Dec 15: the mouth is an estuary shore tile (`tools/make_shores.py`, `TileArt.estuary_sprite`)
   with the river's channel cut through the beach; the tile behind sits at `bank_height`.
-- River waterfalls (Dec 15, Arlo): `MapView._plan_rivers` (view only) lifts river tiles among
-  hills or mountains (`view.json river_falls`) and, walking upstream from the mouths, never lets
-  a river drop, so it steps down out of the highland. Drops toward the viewer get a waterfall
-  quad on the upper tile's wall, a river's first tile gets one down a hill or mountain behind it,
+- River waterfalls (Dec 15, Arlo): `MapView._plan_rivers` (view only) runs rivers at
+  `river_falls.flat_level` (level with the grassland), lifts them among hills or mountains, and
+  puts the tile behind a river mouth `mouth_drop` above the estuary banks; walking upstream from
+  the mouths a river never drops, so it steps down out of the highland and into every mouth.
+  Drops toward the viewer get a waterfall quad on the upper tile's wall; drops away from it
+  (hidden behind the tile) get white water running to that edge, and sideways drops pour onto
+  the lower tile (`_rapids`); a river's first tile gets a fall down a hill or mountain behind it,
   and foam marks where they land. `src/view/terrain.gdshader` (the bands' material) animates
   the water: fall quads carry UVs from 2 up, foam from 5 to 7; the atlas is drawn as before.
 - Music: `src/audio/music.gd` loops `data/audio.json` `music.track` with a fade-in; Options has a
@@ -367,6 +370,8 @@ Presentation (Dec 13, after step 5):
 - Path finding: `GameState.find_path` uses a binary heap (`_path_heap_*`); ties break by the order
   tiles were reached, as the old scan did. Lakes next to the sea become coast until none are left
   (`map_generator.gd`).
+- No single-tile lakes (Dec 15, Arlo): `map_generator._drop_single_lakes` turns a lake with no
+  lake beside it into its neighbours' most common land, at their average height (tested).
 
 Step 7 (auto-resolved combat, Dec 13):
 - `src/sim/battle.gd` is pure static: `engagement(state, army, target)` gathers both sides (an enemy army

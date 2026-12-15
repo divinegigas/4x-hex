@@ -89,9 +89,12 @@ func test_river_mouths_drop_to_the_water() -> void:
 	check_eq(view.river_mouth(Vector2i(5, 0)), "", "land is not")
 	check_eq(view.draw_elevation(Vector2i(2, 0)), data.terrain_elevation("coast"), "the mouth sits at the water")
 	var bank := float(MapView.load_view_config()["river_mouth"]["bank_height"])
-	check_eq(view.draw_elevation(Vector2i(3, 0)), data.terrain_elevation("coast") + bank, "the river behind meets the estuary's banks")
-	check(absf(view.draw_elevation(Vector2i(3, 0)) - data.terrain_elevation("river")) < 0.2, "so it barely steps from the river above it")
-	check_eq(view.draw_elevation(Vector2i(4, 0)), data.terrain_elevation("river"), "farther up is unchanged")
+	var falls: Dictionary = MapView.load_view_config()["river_falls"]
+	var flat := float(falls["flat_level"])
+	var feeder := maxf(data.terrain_elevation("coast") + bank + float(falls["mouth_drop"]), flat)
+	check_eq(view.draw_elevation(Vector2i(3, 0)), feeder, "the river behind sits a step above the estuary's banks")
+	check(view.draw_elevation(Vector2i(3, 0)) - (data.terrain_elevation("coast") + bank) >= float(falls["min_drop"]) - 0.001, "so it falls into the mouth")
+	check_eq(view.draw_elevation(Vector2i(4, 0)), flat, "farther up it runs level with the land")
 	check_eq(view.draw_elevation(Vector2i(6, 0)), data.terrain_elevation("grassland"))
 	view.free()
 
@@ -156,18 +159,24 @@ func test_rivers_step_down_out_of_the_mountains() -> void:
 	var bank := float(MapView.load_view_config()["river_mouth"]["bank_height"])
 	check_eq(view.draw_elevation(Vector2i(2, 2)), float(cfg["mountain_level"]), "a river in a mountain pass runs high")
 	check_eq(view.draw_elevation(Vector2i(2, 1)), float(cfg["mountain_level"]))
-	check_eq(view.draw_elevation(Vector2i(2, 4)), data.terrain_elevation("river"), "out on the grassland it runs at the usual height")
+	var flat := float(cfg["flat_level"])
+	check_eq(view.draw_elevation(Vector2i(2, 4)), flat, "out on the grassland it runs level with the land")
 	check_eq(view.draw_elevation(Vector2i(2, 6)), data.terrain_elevation("coast"), "the mouth still sits at the water")
-	check_eq(view.draw_elevation(Vector2i(2, 5)), data.terrain_elevation("coast") + bank, "and the tile behind it at the estuary's banks")
+	check_eq(view.draw_elevation(Vector2i(2, 5)), maxf(data.terrain_elevation("coast") + bank + float(cfg["mouth_drop"]), flat), "and the tile behind it a step above the estuary's banks")
 	var falls := view.river_falls_at(Vector2i(2, 2))
 	check_eq(falls.size(), 1, "a waterfall where the river leaves the pass")
 	if falls.size() == 1:
 		check_eq(int(falls[0][0]), 5, "down the wall facing the river below")
-		var drop := float(cfg["mountain_level"]) - data.terrain_elevation("river")
+		var drop := float(cfg["mountain_level"]) - flat
 		check(absf(float(falls[0][1]) - drop * view.geometry.height_unit) < 0.01, "as tall as the step")
 	check(view.river_foam_at(Vector2i(2, 3)).has(2), "foam where it lands")
 	check(view.river_falls_at(Vector2i(2, 4)).is_empty(), "no waterfall on the flat")
-	check(view.river_falls_at(Vector2i(2, 5)).is_empty(), "none into the river mouth")
+	var into_mouth := view.river_falls_at(Vector2i(2, 5))
+	check_eq(into_mouth.size(), 1, "and a small one down into the river mouth")
+	if into_mouth.size() == 1:
+		check_eq(int(into_mouth[0][0]), 5, "facing the mouth below it")
+		var mouth_drop := view.draw_elevation(Vector2i(2, 5)) - data.terrain_elevation("coast") - bank
+		check(absf(float(into_mouth[0][1]) - mouth_drop * view.geometry.height_unit) < 0.01, "as tall as the step to the estuary banks")
 	view.free()
 
 
@@ -229,3 +238,75 @@ func test_the_capital_does_not_start_in_the_dunes() -> void:
 			if t != null and t.terrain == "desert":
 				dry += 1
 		check(dry <= max_desert, "seed %d: %d desert tiles by the capital" % [map_seed, dry])
+
+
+## A lake along the top row; a river runs up into it at x=2, and another
+## runs west into a lake column at x=0 along row 4.
+func _lake_state() -> GameState:
+	var data := GameData.new()
+	var map := HexMap.new(7, 7, 1)
+	for y in 7:
+		for x in 7:
+			var terrain := "grassland"
+			if y == 0 or x == 0:
+				terrain = "lake"
+			elif x == 2 and y <= 3:
+				terrain = "river"
+			elif y == 5 and x >= 1:
+				terrain = "river"
+			map.add_tile(Tile.new(Vector2i(x, y), terrain))
+	return GameState.new(data, map)
+
+
+func test_rivers_fall_into_lakes_out_of_sight_too() -> void:
+	var view := _view()
+	view.state = _lake_state()
+	view._plan_rivers()
+	var data := view.state.data
+	var bank := float(MapView.load_view_config()["river_mouth"]["bank_height"])
+	check_eq(view.river_mouth(Vector2i(2, 1)), "lake", "the river tile next to the lake is a mouth")
+	check(view.draw_elevation(Vector2i(2, 2)) > data.terrain_elevation("lake") + bank, "the tile behind it sits above the banks")
+	# The river runs away from the camera into the lake (north-west side),
+	# so the drop is hidden behind the tile: white water runs to that edge.
+	check(view.river_falls_at(Vector2i(2, 2)).is_empty(), "no wall to pour down on the far side")
+	var rapids := view.river_rapids_at(Vector2i(2, 2))
+	check_eq(rapids.size(), 1, "white water toward the hidden drop")
+	if rapids.size() == 1:
+		check_eq(int(rapids[0][0]), 2, "on the side facing the lake mouth")
+		check(bool(rapids[0][1]), "running out to the edge")
+	view.free()
+
+
+func test_a_river_pours_sideways_into_a_lake() -> void:
+	var view := _view()
+	view.state = _lake_state()
+	view._plan_rivers()
+	check_eq(view.river_mouth(Vector2i(1, 5)), "lake", "the river tile beside the lake column is a mouth")
+	var rapids := view.river_rapids_at(Vector2i(1, 5))
+	check_eq(rapids.size(), 1, "white water pours onto the mouth from the side")
+	if rapids.size() == 1:
+		check_eq(int(rapids[0][0]), 0, "from the east, where the river comes in")
+		check(not bool(rapids[0][1]), "landing on the lower tile")
+	check(view.river_foam_at(Vector2i(1, 5)).has(0), "with foam where it lands")
+	view.free()
+
+
+func test_no_single_tile_lakes() -> void:
+	var data := GameData.new()
+	for seed in [3, 11]:
+		var map := MapGenerator.generate(data, seed)
+		var lone := 0
+		var lakes := 0
+		for c in map.tiles:
+			if map.get_tile(c).terrain != "lake":
+				continue
+			lakes += 1
+			var alone := true
+			for d in 6:
+				var nt = map.get_tile(c + Hex.DIRECTIONS[d])
+				if nt != null and nt.terrain == "lake":
+					alone = false
+			if alone:
+				lone += 1
+		check(lakes > 0, "seed %d still has lakes" % seed)
+		check_eq(lone, 0, "seed %d has no lake on its own" % seed)

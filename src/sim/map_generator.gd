@@ -8,6 +8,8 @@
 ##   3. Land terrain by noise *rank* (lakes, mountains, hills, swamp, forest,
 ##      plains, grassland), as shares of the land tiles, so every map has the mix
 ##      set in setup.json. Lakes touching salt water join the coast instead.
+##      No lake is a single tile (Arlo, Dec 15): a lone lake becomes the land
+##      most common around it.
 ##   4. Rivers: every lake gets a river flowing downhill to the sea, then
 ##      river_sources extra rivers (scaled by map size) start in hills or mountains and run to the
 ##      nearest water. Each river ends in salt water or an earlier river, so the
@@ -62,6 +64,7 @@ static func generate(data, map_seed: int, overrides: Dictionary = {}) -> HexMap:
 		_continents(coords, edge_dist, moist, gen, map_seed, width, height, assigned, elev)
 	else:
 		_noise_terrain(coords, raw_elev, moist, edge_dist, gen, assigned, elev)
+	_drop_single_lakes(coords, assigned, elev)
 	var elev_rank := _ranks(coords, elev)
 
 	# 4. Rivers.
@@ -599,6 +602,31 @@ static func _touches(c: Vector2i, assigned: Dictionary, terrains: Array) -> bool
 		if terrains.has(assigned.get(nb, "")):
 			return true
 	return false
+
+
+## A lake with no other lake beside it (Arlo, Dec 15: "let's not allow single
+## lake tiles") becomes the land terrain most common around it (ties: the first
+## side's), at the height of the land around it.
+static func _drop_single_lakes(coords: Array[Vector2i], assigned: Dictionary, elev: Dictionary) -> void:
+	for c in coords:
+		if assigned.get(c, "") != "lake" or _touches(c, assigned, ["lake"]):
+			continue
+		var count := {}
+		var best := ""
+		var height := 0.0
+		var land := 0
+		for nb in Hex.neighbors(c):
+			var t: String = assigned.get(nb, "")
+			if t == "" or t == "ocean" or t == "coast" or t == "lake" or t == "river":
+				continue
+			count[t] = int(count.get(t, 0)) + 1
+			if best == "" or int(count[t]) > int(count[best]):
+				best = t
+			height += float(elev.get(nb, 0.0))
+			land += 1
+		assigned[c] = best if best != "" else "grassland"
+		if land > 0:
+			elev[c] = height / float(land)
 
 
 ## All tiles of `terrain` connected to `start`.
