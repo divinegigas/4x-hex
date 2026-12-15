@@ -109,6 +109,21 @@ func test_river_mouth_sides() -> void:
 	view.free()
 
 
+func test_every_river_mouth_has_a_tile() -> void:
+	var art := TileArt.new(MapView.load_view_config())
+	var count := 0
+	for water in range(1, 63):
+		for river in 6:
+			if water & (1 << river):
+				continue
+			count += 1
+			var name := art.estuary_sprite(water, river)
+			check(name != "", "a river mouth tile for water sides %d, river side %d" % [water, river])
+			check(art.sprites.has(name), "%s is in the atlas" % name)
+			check(art.estuary_sprite(water, river, true) != "", "a winter river mouth for %d/%d" % [water, river])
+	check_eq(count, 186, "every coast shape with a river coming in from a land side")
+
+
 func test_swamp_sits_level_with_the_land() -> void:
 	var data := GameData.new()
 	check_eq(data.terrain_elevation("swamp"), data.terrain_elevation("grassland"))
