@@ -207,7 +207,8 @@ static func _draw_food(state, src: Dictionary, amount: float) -> float:
 static func resolve(state) -> void:
 	var owners := {}
 	for f in state.factions:
-		owners[f.id] = true
+		if not f.forages:
+			owners[f.id] = true
 	for owner_id in owners:
 		var net := network(state, owner_id)
 		_note_connections(state, owner_id, net)

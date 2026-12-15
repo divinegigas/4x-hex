@@ -36,12 +36,15 @@ var _route_tile: Variant = null
 var _supply_on := false
 ## Picking where an engineer's road should go (Lay a road to...).
 var _road_pick := false
+## The enemy tile whose battle preview is showing (build step 7), or null.
+var _attack_tile: Variant = null
 
 const REACH_COLOR := Color("#9fd3ff")
 const BUILD_COLOR := Color("#7ee07e")
 const CITY_COLOR := Color(0.91, 0.76, 0.35, 0.55)
 const ROUTE_COLOR := Color("#e8c46a")
 const ROAD_COLOR := Color("#e0a050")
+const ATTACK_COLOR := Color("#e0503c")
 
 
 func _ready() -> void:
@@ -80,6 +83,7 @@ func _ready() -> void:
 	map_type = str(data.setup.get("map_type", "continents"))
 	hud.show_map_type(data.map_type_name(map_type))
 	hud.ravage_pressed.connect(_on_ravage)
+	hud.debug_enemy_pressed.connect(_on_debug_enemy)
 	hud.action_pressed.connect(_on_action)
 	hud.city_screen_closed.connect(_deselect)
 	hud.music_volume_changed.connect(func(v: float) -> void:
@@ -183,6 +187,13 @@ func _on_right_clicked(screen_pos: Vector2) -> void:
 		return
 	if _road_pick:
 		_order_road(unit, c)
+		return
+	if unit.type_id == "army" and state.is_enemy_target(unit.owner_id, c):
+		var why := state.can_attack(unit, c)
+		if why != "":
+			hud.show_message(why)
+			return
+		_show_battle_preview(unit, c)
 		return
 	if state.reachable(unit).has(c):
 		_move_selected(c)
@@ -389,6 +400,7 @@ func _unit_and_city_at(c: Vector2i) -> bool:
 func _deselect() -> void:
 	selected_unit_id = -1
 	_road_pick = false
+	_attack_tile = null
 	_update_supply_view()
 	_route_tile = null
 	map_view.clear_route()
@@ -568,6 +580,7 @@ func _show_selection(c: Vector2i) -> void:
 	var actions: Array = []
 	map_view.clear_highlights()
 	_route_tile = null
+	_attack_tile = null
 	_show_unit_route(unit if unit != null and unit.owner_id == 0 else null)
 	if unit != null and unit.owner_id == 0 and not (both and _focus_city):
 		selected_unit_id = unit.id
@@ -590,6 +603,10 @@ func _show_selection(c: Vector2i) -> void:
 		else:
 			notes.append("%s: no moves left. Right-click a tile to march there from next turn" % uname)
 		if unit.type_id == "army":
+			var targets := state.attack_targets(unit)
+			map_view.add_highlights(targets, ATTACK_COLOR)
+			if not targets.is_empty():
+				notes.append("Red tiles can be attacked: right-click one to see the odds first")
 			_army_panel(unit, notes, actions)
 		if bool(data.unit_type(unit.type_id).get("builds_roads", false)):
 			_road_actions(unit, notes, actions)
@@ -847,7 +864,15 @@ func _army_panel(army, notes: PackedStringArray, actions: Array) -> void:
 	notes.append(_supply_note(army))
 	notes.append("%d / %d units: %s · moves %s / %s" % [army.troops.size(), army.troops.size() + state.army_room(army), _troop_summary(army.troops),
 		str(snappedf(army.moves_left, 0.1)), str(snappedf(state.unit_max_moves(army), 0.1))])
-	notes.append("Shift+Tab: next army. Armies can't enter other factions' armies, cities or camps until fighting comes")
+	notes.append("Shift+Tab: next army")
+	var last := _last_battle(army)
+	if not last.is_empty():
+		notes.append("This turn: " + _battle_text(last))
+	var tile = state.map.get_tile(army.coord)
+	if tile != null and tile.road_owner >= 0 and tile.road_owner != army.owner_id:
+		var pwhy := state.can_pillage(army)
+		actions.append({"id": "pillage", "label": "Pillage the road", "detail": "tears up the enemy road here, uses the rest of the turn",
+			"enabled": pwhy == "", "why": pwhy})
 	var camp = state.camp_near(army.owner_id, army.coord)
 	if camp != null:
 		notes.append("%s: %d / %d stationed%s" % [camp.camp_name, camp.garrison.size(), state.garrison_cap(camp),
@@ -1218,7 +1243,30 @@ func _on_action(action_id: String) -> void:
 			_on_city_action(action_id, state.city_at(c))
 			return
 	var unit = state.get_unit(selected_unit_id)
-	if action_id == "found":
+	if action_id == "attack" or action_id == "attack_cancel":
+		var target: Variant = _attack_tile
+		_attack_tile = null
+		if action_id == "attack" and unit != null and target != null:
+			var report := state.attack(unit, target)
+			if report.is_empty():
+				hud.show_message(state.can_attack(unit, target))
+			else:
+				hud.show_message(_battle_text(report))
+			_refresh_round()
+			map_view.refresh()
+			if state.get_unit(unit.id) != null:
+				_select(unit.coord, false)
+			else:
+				_deselect()
+			return
+		_refresh_round()
+		map_view.refresh()
+		_show_selection(c)
+		return
+	if action_id == "pillage":
+		if unit != null and state.pillage_road(unit):
+			hud.show_message("Road pillaged")
+	elif action_id == "found":
 		if unit == null:
 			return
 		var city = state.found_city_with(unit)
@@ -1349,6 +1397,122 @@ func _on_ravage() -> void:
 	_show_selection(map_view.selected)
 
 
+# --- Battles (build step 7) ---
+
+## The battle preview for `army` attacking `target`, shown in the actions panel
+## with Attack and Call it off. Numbers come from a few hundred trial runs.
+func _show_battle_preview(army, target: Vector2i) -> void:
+	var p := state.battle_preview(army, target)
+	if p.is_empty():
+		return
+	_attack_tile = target
+	var name := _target_label(target)
+	var lines: PackedStringArray = []
+	lines.append("Attack %s?" % name)
+	lines.append("Chance to win: %d%%" % roundi(float(p["win_chance"]) * 100.0))
+	lines.append("Your %d unit%s deal %d to %d damage, take %d to %d" % [int(p["attacker_count"]), "" if int(p["attacker_count"]) == 1 else "s",
+		roundi(float(p["dealt_low"])), roundi(float(p["dealt_high"])), roundi(float(p["taken_low"])), roundi(float(p["taken_high"]))])
+	lines.append("Expected losses: yours %.1f, theirs %.1f of %d" % [float(p["attacker_losses"]), float(p["defender_losses"]), int(p["defender_count"])])
+	if float(p["wall_damage"]) > 0.0:
+		lines.append("Walls: about %d damage" % roundi(float(p["wall_damage"])))
+	if p["from"] != army.coord:
+		lines.append("The army steps next to it first")
+	lines.append("")
+	lines.append("Your hits:")
+	for l in p["lines"]["attacker"]:
+		lines.append("  " + str(l))
+	if not (p["lines"]["defender"] as PackedStringArray).is_empty():
+		lines.append("Their hits:")
+		for l in p["lines"]["defender"]:
+			lines.append("  " + str(l))
+	var actions := [
+		{"id": "attack", "label": "Attack", "detail": "fights it out now; attacking ends the army's move"},
+		{"id": "attack_cancel", "label": "Call it off", "detail": "back to the army's orders"},
+	]
+	map_view.set_highlights([target], ATTACK_COLOR)
+	_actions = actions
+	hud.show_actions("\n".join(lines), actions)
+
+
+func _target_label(c: Vector2i) -> String:
+	var city = state.city_at(c)
+	if city != null:
+		return city.city_name
+	var camp = state.camp_at(c)
+	if camp != null:
+		return camp.camp_name
+	var u = state.unit_at(c)
+	if u != null:
+		return state.unit_label(u) if u.type_id == "army" else data.unit_name(u.type_id).to_lower()
+	return "it"
+
+
+## This turn's battle by `army`, or {}.
+func _last_battle(army) -> Dictionary:
+	for i in range(state.battle_log.size() - 1, -1, -1):
+		var r: Dictionary = state.battle_log[i]
+		if int(r["round"]) != state.round_number:
+			break
+		if int(r["attacker_id"]) == army.id:
+			return r
+	return {}
+
+
+## One or two sentences on how a battle went.
+func _battle_text(r: Dictionary) -> String:
+	var foe := str(r.get("defender_name", "them"))
+	if r.has("taken") and not r.has("exchanges"):
+		return "The %s gave up without a fight" % str(r["taken"]).to_lower()
+	var parts: PackedStringArray = []
+	if r["winner"] == "attacker":
+		parts.append("Won against %s" % foe)
+	else:
+		parts.append("Beaten back by %s" % foe)
+	var lost: Array = r.get("attacker_lost", [])
+	var killed: Array = r.get("defender_lost", [])
+	parts.append("you lost %d unit%s, they lost %d" % [lost.size(), "" if lost.size() == 1 else "s", killed.size()])
+	match str(r.get("defender_fate", "")):
+		"fell back":
+			parts.append("their army fell back")
+		"lost", "surrounded":
+			parts.append("their army is gone")
+	if r.get("captured", false):
+		parts.append("%s is yours" % foe)
+	if r.has("food_taken"):
+		parts.append("took %d food" % roundi(float(r["food_taken"])))
+	if r.get("camp_destroyed", false):
+		parts.append("the camp is destroyed")
+	if r.has("taken"):
+		parts.append("captured their %s" % str(r["taken"]).to_lower())
+	if str(r.get("attacker_fate", "")) == "lost":
+		parts.append("your army was wiped out")
+	return ", ".join(parts)
+
+
+## Debug: put a raider army, camp or town near the selected tile (or the capital).
+func _on_debug_enemy(kind: String) -> void:
+	var near := Vector2i.ZERO
+	if map_view.has_selection:
+		near = map_view.selected
+	else:
+		for city in state.cities:
+			if city.owner_id == 0:
+				near = city.coord
+				break
+	var made: Variant = null
+	match kind:
+		"army":
+			made = state.debug_spawn_enemy_army(near)
+		"camp":
+			made = state.debug_spawn_enemy_camp(near)
+		"town":
+			made = state.debug_spawn_enemy_town(near)
+	hud.show_message(("Raider %s placed nearby" % kind) if made != null else "No room nearby for a raider %s" % kind)
+	map_view.refresh()
+	if map_view.has_selection:
+		_show_selection(map_view.selected)
+
+
 func _refresh_round() -> void:
 	var player := state.get_faction(0)
 	if player != null:
@@ -1399,6 +1563,8 @@ func _describe_tile(c: Vector2i) -> String:
 	if unit != null:
 		if unit.job != "":
 			lines.append("%s  ·  %s (%d left)" % [state.unit_label(unit), state.job_label(unit), state.job_rounds_left(unit)])
+		elif unit.owner_id != 0:
+			lines.append("%s  ·  %s" % [state.unit_label(unit), state.get_faction(unit.owner_id).faction_name])
 		else:
 			lines.append("%s  ·  moves %.1f / %.0f" % [state.unit_label(unit), unit.moves_left, state.unit_max_moves(unit)])
 			if unit.type_id == "army":
@@ -1419,6 +1585,9 @@ func _describe_tile(c: Vector2i) -> String:
 	if city != null:
 		lines.append("")
 		lines.append("%s  ·  population %.1f  ·  morale %d  ·  food %d" % [city.city_name, city.population, roundi(city.morale), roundi(city.food)])
+		if city.owner_id != 0:
+			lines.append("%s  ·  defenders: %s" % [state.get_faction(city.owner_id).faction_name,
+				_troop_summary(city.reserve) if not city.reserve.is_empty() else "none"])
 	return "\n".join(lines)
 
 

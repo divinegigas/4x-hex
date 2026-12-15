@@ -353,7 +353,7 @@ Roads shown as auto-connecting road tiles, with carts moving along them. Routes 
 - Camps must be built inside your supply zone. A connected camp is topped up to 12 food each turn from its city; a cut-off camp feeds its garrison and armies nearby from that store until it runs dry.
 - Each unit in an army or garrison eats 1 food a turn from the nearest source. Out of supply: -15 morale and -20% health a turn, the dead leave, and an army that starves to nothing breaks up (its general goes home). Fed again: +5 morale and +10% health a turn.
 - On screen: the supply zone (green, amber where only a cut-off store reaches), dashed supply lines along the roads and a red cross on cut-off camps, shown while an army or engineer is selected or with the Supply button (L). Roads are drawn as dirt tracks.
-- Later: pillaging roads and raiding camps (step 7), carts on the roads, stamina, tech-raised radii.
+- Later: carts on the roads, stamina, tech-raised radii.
 
 ## 10. Units and combat
 
@@ -405,6 +405,16 @@ A unit trained in a city has three uses:
 ### Battle preview
 
 Before any attack, show the full math and the damage range (e.g. "expected 340–460"). Hidden values show as "?": some commanders have skills that hide their army's morale or stamina.
+
+### Built in step 7 (Dec 13, placeholder numbers in data/battle.json)
+
+- Battles are fought in 8 exchanges of simultaneous hits. Each unit strikes the type it counters first, otherwise the weakest enemy. A side breaks when its health drops under 40% of where it started.
+- Hits follow the damage formula above with luck of ±15%. For now: armies' stamina counts as full, generals as ×1 (step 8 adds their bonuses), attackers in winter hit ×0.8, cities defend at ×1.25 (no walls yet), a camp's garrison gets up to +25% from its walls as long as they stand.
+- Siege units batter camp walls while they stand and are weak against units.
+- Right-clicking an enemy army, city or camp shows the preview first: chance to win, damage dealt and taken (10th to 90th percentile of 200 trial fights), expected losses and the hit math for each kind of unit. Attacking ends the army's move.
+- Winners gain 10 morale, losers lose 15, and each unit lost costs 5 more. A beaten army falls back one tile, or is lost if it has nowhere to go; its general escapes home for now (ransom, execute and interrogate come with step 8, as do unit XP and battle XP).
+- Taking a city brings its land with it; its reserve is lost, its morale drops 30 and its generals flee. Beating a camp clears its garrison, takes 20% of its food and knocks 25% off its walls; at no health it is destroyed. Settlers and engineers on their own are captured without a fight. Armies can pillage enemy roads.
+- Until savages (step 9) and rival AI (step 12), debug buttons place raider armies, camps and towns to fight. Raiders never move.
 
 ### Unit XP (veterancy)
 

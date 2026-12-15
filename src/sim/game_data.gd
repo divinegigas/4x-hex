@@ -26,6 +26,8 @@ var generals: Dictionary = {}
 var camps: Dictionary = {}
 ## supply.json: supply radius, camp stores, roads and starvation (build step 6).
 var supply: Dictionary = {}
+## battle.json: auto-resolved battles, raids and pillage (build step 7).
+var battle: Dictionary = {}
 ## City improvements (improvements.json "improvements").
 var improvements: Dictionary = {}
 ## The whole improvements.json (its "clearing" block too).
@@ -55,6 +57,7 @@ func _init(data_dir: String = "res://data") -> void:
 	generals = _load_json(data_dir.path_join("generals.json"))
 	camps = _load_json(data_dir.path_join("camps.json"))
 	supply = _load_json(data_dir.path_join("supply.json"))
+	battle = _load_json(data_dir.path_join("battle.json"))
 	improvement_doc = _load_json(data_dir.path_join("improvements.json"))
 	improvements = improvement_doc.get("improvements", {})
 	_validate()
@@ -366,6 +369,17 @@ func _validate() -> void:
 			errors.append("supply.json: missing '%s'" % key)
 	if int(supply.get("city_radius", 1)) < 1 or int(supply.get("camp_radius", 1)) < 1:
 		errors.append("supply.json: radii must be at least 1")
+	for key in ["exchanges", "break_share", "rng_spread", "army_stamina", "garrison_morale", "commander_multiplier", "season", "fortification", "morale", "city_capture_morale", "raid_share", "raid_damage", "preview_samples"]:
+		if not battle.has(key):
+			errors.append("battle.json: missing '%s'" % key)
+	if int(battle.get("exchanges", 1)) < 1:
+		errors.append("battle.json: exchanges must be at least 1")
+	if float(battle.get("break_share", 0.4)) < 0.0 or float(battle.get("break_share", 0.4)) >= 1.0:
+		errors.append("battle.json: break_share must be from 0 up to (not including) 1")
+	for side in battle.get("season", {}):
+		for s_id in battle["season"][side]:
+			if not season_order.has(str(s_id)):
+				errors.append("battle.json: season %s has unknown season '%s'" % [side, s_id])
 	for key in ["start_generals", "pool_size", "hire_cost", "xp_per_round", "level_xp", "army_size"]:
 		if not generals.has(key):
 			errors.append("generals.json: missing '%s'" % key)

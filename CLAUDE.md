@@ -75,7 +75,8 @@ CI (`.github/workflows/tests.yml`) runs the same tests on every push.
    (plan in design doc section 15, "Step 5 plan": five PRs, units + reserve -> generals + armies -> reinforcements -> combat engineers + camps -> army orders/display; no fighting until step 7)
 6. [x] Supply network: radius, camps, roads overlay, connectivity check, starvation
    (src/sim/supply.gd + data/supply.json, tests/test_supply.gd; built Dec 13 with placeholder numbers. Not yet: pillaging roads and raiding camps (step 7), carts on roads, starving stops stamina recovery, tech-raised radii)
-7. [ ] Auto-resolved combat with the battle preview
+7. [x] Auto-resolved combat with the battle preview
+   (src/sim/battle.gd + data/battle.json, tests/test_battle.gd; built Dec 13 with placeholder numbers. Not yet: ransom/execute/interrogate and unit XP (step 8), real enemies (steps 9 and 12))
 8. [ ] Lieutenants and splitting armies, general bonuses, the general pool and battle XP
    ("general" = commander and "lieutenant" = officer in the design doc; every army has a general whose level caps it at up to 6 units)
 9. [ ] Savages and lair spawning
@@ -306,6 +307,32 @@ Presentation (Dec 13, after step 5):
 - Path finding: `GameState.find_path` uses a binary heap (`_path_heap_*`); ties break by the order
   tiles were reached, as the old scan did. Lakes next to the sea become coast until none are left
   (`map_generator.gd`).
+
+Step 7 (auto-resolved combat, Dec 13):
+- `src/sim/battle.gd` is pure static: `engagement(state, army, target)` gathers both sides (an enemy army
+  or detachment on the tile, a city's reserve at the city's morale behind `fortification.city`, a camp's
+  garrison at `garrison_morale` behind walls worth `camp_bonus` x wall health). Civilians and support
+  pieces on their own give up without a fight (kind "piece").
+- `simulate(state, eng, rng)`: `exchanges` rounds of simultaneous hits on health copies. A hit is the
+  design doc formula: damage x type (x`counter_multiplier` vs what it counters, `vs_units` otherwise,
+  `vs_structures` vs walls) x morale/100 x stamina x general (1.0 until step 8) x season (attacker
+  winter x0.8) / defender fort x luck +-`rng_spread`. Each fighter strikes the type it counters, else the
+  weakest. Attacking siege batters camp walls while they stand. A side breaks when its health share falls
+  under `break_share`. `preview` runs `preview_samples` trials on its own seeded dice (never the game's)
+  for the win chance, 10th-90th percentile damage and average losses; `hit_lines` show the math.
+- `GameState.attack(army, target)` (from next to it; the army steps there if it must) applies one
+  simulate with `state.rng`: dead troops removed, morale +win / -loss -per casualty, moves end. A beaten
+  army falls back one tile away (`retreat_tile`) or is lost when boxed in; its general goes home
+  (`_break_up_army`). Winning a city: `capture_city` (owner, its tiles, reserve gone, morale -30, waiting
+  generals flee). Winning at a camp: garrison gone, `raid_share` of its food taken, `raid_damage` of its
+  walls; at 0 health `destroy_camp`. Results in `battle_log` (last 20). `pillage_road` removes an enemy
+  road under the army. `attack_targets` drives the red rings.
+- Debug raiders until steps 9 and 12: `debug_spawn_enemy_army/camp/town` make a "Raiders (debug)"
+  faction with `Faction.forages` (skipped by supply). Raiders never take turns.
+- UI (`main.gd`): red tiles = attackable; right-click one for the preview (win chance, damage ranges,
+  expected losses, hit math) with Attack / Call it off; the result goes to the message line and the army
+  panel ("This turn: ..."); Pillage the road button; tile info names enemy owners and city defenders;
+  debug buttons "Enemy army/camp/town (debug)" in the tile panel.
 
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

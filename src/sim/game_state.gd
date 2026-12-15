@@ -18,6 +18,7 @@ const Troop = preload("res://src/sim/troop.gd")
 const General = preload("res://src/sim/general.gd")
 const Camp = preload("res://src/sim/camp.gd")
 const Supply = preload("res://src/sim/supply.gd")
+const Battle = preload("res://src/sim/battle.gd")
 
 var data: GameData
 var map: HexMap
@@ -526,8 +527,8 @@ func reachable(u: Unit) -> Dictionary:
 	return best
 
 
-## Another faction's city or camp: no one else may enter it until fighting
-## arrives in build step 7.
+## Another faction's city or camp: no one else may walk into it. Armies take
+## cities and raid camps by attacking them (build step 7, `attack`).
 func blocks(owner_id: int, c: Vector2i) -> bool:
 	if owner_id < 0:
 		return false
@@ -1061,7 +1062,7 @@ func can_march(u: Unit, dest: Vector2i) -> String:
 	if u.job != "":
 		return "Busy: %s" % job_label(u)
 	if blocks(u.owner_id, dest):
-		return "Can't enter another faction's city or camp until fighting comes"
+		return "Can't march into another faction's city or camp: right-click it when next to it to attack"
 	if unit_at(dest) != null:
 		return "Another piece stands there"
 	if march_path(u, dest).is_empty():
@@ -1271,6 +1272,15 @@ func _step_road(u: Unit) -> void:
 ## nearest city of theirs (Supply._starve).
 func starve_out_army(u: Unit) -> void:
 	var g := army_general(u)
+	var home := _break_up_army(u)
+	last_round_events.append({"kind": "army_lost", "unit_id": u.id, "owner_id": u.owner_id,
+		"general_id": g.id if g != null else -1, "city_id": home.id if home != null else -1})
+
+
+## Take an army off the map; its general goes to the nearest city of theirs
+## (returned; null when they have none, and the general waits nowhere).
+func _break_up_army(u: Unit) -> City:
+	var g := army_general(u)
 	var home: City = null
 	for city in cities:
 		if city.owner_id == u.owner_id and (home == null or Hex.distance(city.coord, u.coord) < Hex.distance(home.coord, u.coord)):
@@ -1278,9 +1288,8 @@ func starve_out_army(u: Unit) -> void:
 	if g != null:
 		g.army_id = -1
 		g.city_id = home.id if home != null else -1
-	last_round_events.append({"kind": "army_lost", "unit_id": u.id, "owner_id": u.owner_id,
-		"general_id": g.id if g != null else -1, "city_id": home.id if home != null else -1})
 	remove_unit(u)
+	return home
 
 
 # --- Reinforcements (build step 5, piece 3) ---
@@ -2086,6 +2095,414 @@ func _pay(city: City, cost: Dictionary) -> void:
 			city.manpower -= float(cost[k])
 		elif faction != null:
 			faction.treasury[k] = float(faction.treasury.get(k, 0.0)) - float(cost[k])
+
+
+# --- Battles (build step 7, src/sim/battle.gd; numbers in data/battle.json) ---
+
+## The latest battles fought, newest last (results from `attack`), for the HUD.
+var battle_log: Array = []
+
+
+func battle_value(key: String, default: Variant = null) -> Variant:
+	return data.battle.get(key, default)
+
+
+## Is there something of another faction's on `c` that an army could attack?
+func is_enemy_target(owner_id: int, c: Vector2i) -> bool:
+	var u := unit_at(c)
+	if u != null and u.owner_id != owner_id:
+		return true
+	var city := city_at(c)
+	if city != null and city.owner_id != owner_id:
+		return true
+	var camp := camp_at(c)
+	return camp != null and camp.owner_id != owner_id
+
+
+## The tile an army would strike `target` from: where it stands if that is
+## next to the target, otherwise the reachable tile next to it with the most
+## moves left (it must still have moves there). null when out of reach.
+func attack_from(u: Unit, target: Vector2i) -> Variant:
+	if Hex.distance(u.coord, target) == 1 and u.moves_left > 0.0:
+		return u.coord
+	var reach := reachable(u)
+	var best: Variant = null
+	var best_left := 0.0
+	for c in Hex.ring(target, 1):
+		if reach.has(c) and float(reach[c]) > 0.0:
+			if best == null or float(reach[c]) > best_left or (float(reach[c]) == best_left and (c.y < best.y or (c.y == best.y and c.x < best.x))):
+				best = c
+				best_left = float(reach[c])
+	return best
+
+
+func can_attack(u: Unit, target: Vector2i) -> String:
+	if u == null or u.type_id != "army":
+		return "Only an army led by a general can attack"
+	if u.troops.is_empty():
+		return "The army has no units"
+	if not is_enemy_target(u.owner_id, target):
+		return "Nothing of the enemy's there"
+	if u.job != "":
+		return "Busy"
+	if u.moves_left <= 0.0:
+		return "No moves left this turn"
+	if attack_from(u, target) == null:
+		return "Too far: get next to it first (it needs moves left when it gets there)"
+	return ""
+
+
+## Enemy tiles the army can attack this turn (for the red rings on the map).
+func attack_targets(u: Unit) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if u == null or u.type_id != "army" or u.moves_left <= 0.0 or u.troops.is_empty():
+		return out
+	var seen := {}
+	var spots: Array = [u.coord] + reachable(u).keys()
+	for s in spots:
+		for c in Hex.ring(s, 1):
+			if seen.has(c):
+				continue
+			seen[c] = true
+			if is_enemy_target(u.owner_id, c) and attack_from(u, c) != null:
+				out.append(c)
+	out.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
+	return out
+
+
+## What attacking `target` would look like (Battle.engagement), seen from the
+## tile the army would strike from. {} when it can't attack.
+func battle_engagement(u: Unit, target: Vector2i) -> Dictionary:
+	if can_attack(u, target) != "":
+		return {}
+	var eng: Dictionary = Battle.engagement(self, u, target)
+	if not eng.is_empty():
+		eng["from"] = attack_from(u, target)
+	return eng
+
+
+## The battle preview for the army attacking `target` (Battle.preview), or {}.
+func battle_preview(u: Unit, target: Vector2i) -> Dictionary:
+	var eng := battle_engagement(u, target)
+	if eng.is_empty():
+		return {}
+	var p: Dictionary = Battle.preview(self, eng)
+	p["kind"] = eng["kind"]
+	p["from"] = eng["from"]
+	return p
+
+
+## Attack: the army steps next to the target if it has to, the battle is
+## fought (one run with the game's seeded dice) and its outcome applied.
+## Returns the report (also kept in battle_log), or {} when it can't attack.
+func attack(u: Unit, target: Vector2i) -> Dictionary:
+	var why := can_attack(u, target)
+	if why != "":
+		return {}
+	var from: Vector2i = attack_from(u, target)
+	if from != u.coord:
+		move_unit(u, from)
+	u.marching = false
+	u.laying_road = false
+	var eng: Dictionary = Battle.engagement(self, u, target)
+	var report := {"kind": eng["kind"], "target": target, "attacker_id": u.id, "attacker_owner": u.owner_id,
+		"defender_owner": int(eng["defender_owner"]), "round": round_number, "attacker_name": unit_label(u)}
+	report["defender_name"] = _target_name(eng)
+	if eng["kind"] == "piece":
+		var piece: Unit = eng["unit"]
+		report["winner"] = "attacker"
+		report["taken"] = data.unit_name(piece.type_id)
+		remove_unit(piece)
+		u.moves_left = 0.0
+		battle_log.append(report)
+		return report
+	var r: Dictionary = Battle.simulate(self, eng, rng)
+	report["winner"] = r["winner"]
+	report["exchanges"] = r["exchanges"]
+	report["attacker_dealt"] = r["attacker_dealt"]
+	report["defender_dealt"] = r["defender_dealt"]
+	report["attacker_lost"] = _apply_health(eng["attacker"]["fighters"], r["attacker_health"])
+	report["defender_lost"] = _apply_health(eng["defender"]["fighters"], r["defender_health"])
+	_bury(u, eng)
+	u.moves_left = 0.0
+	var won: bool = r["winner"] == "attacker"
+	_battle_morale(u, won, (report["attacker_lost"] as Array).size())
+	var defender: Unit = eng["unit"]
+	if defender != null:
+		_battle_morale(defender, not won, (report["defender_lost"] as Array).size())
+	var camp: Camp = eng["camp"]
+	if camp != null and r["walls"] >= 0.0:
+		camp.health = float(r["walls"])
+		report["wall_damage"] = r["wall_damage"]
+	if u.troops.is_empty():
+		report["attacker_fate"] = "lost"
+		_army_destroyed(u)
+	if won:
+		_after_win(u, eng, report)
+	elif defender != null:
+		report["defender_fate"] = "held"
+	battle_log.append(report)
+	if battle_log.size() > 20:
+		battle_log.pop_front()
+	return report
+
+
+func _target_name(eng: Dictionary) -> String:
+	match str(eng["kind"]):
+		"city":
+			return eng["city"].city_name
+		"camp":
+			return eng["camp"].camp_name
+	return unit_label(eng["unit"])
+
+
+## Write the battle's end health back to the units; returns the type ids of
+## the dead ("infantry", ...).
+func _apply_health(fighters: Array, health: Array) -> Array:
+	var dead: Array = []
+	for i in fighters.size():
+		var t: Troop = fighters[i]["troop"]
+		t.health = float(health[i])
+		if t.health <= 0.0001:
+			dead.append(t.type_id)
+	return dead
+
+
+## Take the dead out of every army, reserve and garrison in the fight.
+func _bury(attacker: Unit, eng: Dictionary) -> void:
+	var alive := func(t) -> bool: return t.health > 0.0001
+	attacker.troops = attacker.troops.filter(alive)
+	if eng["unit"] != null:
+		eng["unit"].troops = eng["unit"].troops.filter(alive)
+	if eng["city"] != null:
+		eng["city"].reserve = eng["city"].reserve.filter(alive)
+	if eng["camp"] != null:
+		eng["camp"].garrison = eng["camp"].garrison.filter(alive)
+
+
+func _battle_morale(u: Unit, won: bool, dead: int) -> void:
+	var m: Dictionary = battle_value("morale", {})
+	var change := float(m.get("win", 10.0)) if won else -float(m.get("loss", 15.0))
+	change -= float(m.get("per_casualty", 5.0)) * dead
+	u.morale = clampf(u.morale + change, float(m.get("min", 0.0)), float(m.get("max", 200.0)))
+
+
+## The attacker won: the beaten army falls back or is lost, a city is taken,
+## a camp is raided.
+func _after_win(u: Unit, eng: Dictionary, report: Dictionary) -> void:
+	var defender: Unit = eng["unit"]
+	if defender != null:
+		if defender.troops.is_empty():
+			report["defender_fate"] = "lost"
+			_army_destroyed(defender)
+		else:
+			var back: Variant = retreat_tile(defender, u.coord)
+			if back == null:
+				report["defender_fate"] = "surrounded"
+				report["defender_lost"].append_array(defender.troops.map(func(t) -> String: return t.type_id))
+				defender.troops.clear()
+				_army_destroyed(defender)
+			else:
+				report["defender_fate"] = "fell back"
+				defender.coord = back
+				defender.marching = false
+	var other := unit_at(eng["target"])
+	if other != null and other.owner_id != u.owner_id and other.type_id != "army" and other.type_id != "detachment":
+		report["taken"] = data.unit_name(other.type_id)
+		remove_unit(other)
+	var city: City = eng["city"]
+	if city != null:
+		report["taken_from_reserve"] = city.reserve.size()
+		capture_city(city, u.owner_id)
+		if unit_at(city.coord) == null:
+			u.coord = city.coord
+		report["captured"] = true
+	var camp: Camp = eng["camp"]
+	if camp != null:
+		report["taken_from_garrison"] = camp.garrison.size()
+		camp.garrison.clear()
+		var stolen := camp.food * float(battle_value("raid_share", 0.2))
+		camp.food -= stolen
+		report["food_taken"] = stolen
+		var hit := camp.max_health * float(battle_value("raid_damage", 0.25))
+		camp.health = maxf(0.0, camp.health - hit)
+		report["wall_damage"] = float(report.get("wall_damage", 0.0)) + hit
+		if camp.health <= 0.0001:
+			report["camp_destroyed"] = true
+			destroy_camp(camp)
+
+
+## Where a beaten army falls back: a free, walkable tile next to it, not next
+## to `enemy_at` if possible, and nearest one of its own cities. null if boxed in.
+func retreat_tile(u: Unit, enemy_at: Vector2i) -> Variant:
+	var home: City = null
+	for city in cities:
+		if city.owner_id == u.owner_id and (home == null or Hex.distance(city.coord, u.coord) < Hex.distance(home.coord, u.coord)):
+			home = city
+	var best: Variant = null
+	var best_score := INF
+	for c in Hex.ring(u.coord, 1):
+		if map.get_tile(c) == null or not is_walkable(c) or unit_at(c) != null or blocks(u.owner_id, c) or c == enemy_at:
+			continue
+		var score := 0.0
+		if Hex.distance(c, enemy_at) <= 1:
+			score += 1000.0
+		score -= float(Hex.distance(c, enemy_at)) * 10.0
+		if home != null:
+			score += float(Hex.distance(c, home.coord))
+		if score < best_score:
+			best_score = score
+			best = c
+	return best
+
+
+## An army or detachment with no units left (or cut off with nowhere to go):
+## it leaves the map and its general goes home (step 8 brings ransom,
+## execution and interrogation of captured generals).
+func _army_destroyed(u: Unit) -> void:
+	if u.type_id == "army":
+		_break_up_army(u)
+	else:
+		remove_unit(u)
+
+
+## A city changes hands: its land goes with it, its reserve is taken, training
+## stops, generals waiting there flee to their side's nearest other city (or
+## are lost), reinforcements based there pick another home, and morale drops.
+func capture_city(city: City, new_owner: int) -> void:
+	var old := city.owner_id
+	city.owner_id = new_owner
+	city.reserve.clear()
+	city.training = ""
+	city.training_progress = 0.0
+	city.morale = maxf(0.0, city.morale - float(battle_value("city_capture_morale", 30.0)))
+	for c in map.tiles:
+		var tile = map.tiles[c]
+		if tile.city_id == city.id:
+			tile.owner_id = new_owner
+	for g in generals.duplicate():
+		if g.city_id != city.id or g.army_id >= 0:
+			continue
+		var refuge: City = null
+		for other in cities:
+			if other.owner_id == old and (refuge == null or Hex.distance(other.coord, city.coord) < Hex.distance(refuge.coord, city.coord)):
+				refuge = other
+		if refuge != null:
+			g.city_id = refuge.id
+		else:
+			generals.erase(g)
+	for d in units:
+		if d.type_id == "detachment" and d.home_city_id == city.id and d.owner_id != new_owner:
+			d.home_city_id = -1
+
+
+## A camp knocked down to nothing: its garrison is gone and it leaves the map.
+func destroy_camp(camp: Camp) -> void:
+	camps.erase(camp)
+	for d in units:
+		if d.type_id == "detachment" and d.target_camp_id == camp.id:
+			d.target_camp_id = -1
+
+
+## Pillage (doc section 9): an army on another faction's road tears it up.
+func can_pillage(u: Unit) -> String:
+	if u == null or u.type_id != "army":
+		return "Only armies pillage"
+	var tile := map.get_tile(u.coord)
+	if tile == null or tile.road_owner < 0 or tile.road_owner == u.owner_id:
+		return "No enemy road here"
+	if u.moves_left <= 0.0:
+		return "No moves left this turn"
+	return ""
+
+
+func pillage_road(u: Unit) -> bool:
+	if can_pillage(u) != "":
+		return false
+	map.get_tile(u.coord).road_owner = -1
+	u.moves_left = 0.0
+	u.marching = false
+	return true
+
+
+# --- Debug enemies (until savages, step 9, and rival AI, step 12) ---
+
+## A "Raiders (debug)" faction to fight: it has no cities to feed it, so it
+## lives off the land (Faction.forages) and never takes a turn.
+func debug_raiders() -> Faction:
+	for f in factions:
+		if f.faction_name == "Raiders (debug)":
+			return f
+	var f := add_faction("Raiders (debug)", "humans", "#b8322e", false)
+	f.forages = true
+	return f
+
+
+## A free walkable tile about `distance` from `near`, or null.
+func _debug_spot(near: Vector2i, distance: int) -> Variant:
+	for radius in range(distance, distance + 4):
+		for c in Hex.ring(near, radius):
+			if map.get_tile(c) != null and is_walkable(c) and unit_at(c) == null and city_at(c) == null and camp_at(c) == null:
+				return c
+	return null
+
+
+## A raider army of `count` tier 1 units (mixed types) two tiles from `near`.
+func debug_spawn_enemy_army(near: Vector2i, count: int = 3) -> Unit:
+	var f := debug_raiders()
+	var at: Variant = _debug_spot(near, 2)
+	if at == null:
+		return null
+	var g := _add_general(f.id, "Raider chief %d" % (_next_general_id + 1), null)
+	var u := Unit.new(_next_unit_id, "army", f.id, at)
+	_next_unit_id += 1
+	u.general_id = g.id
+	g.army_id = u.id
+	var types := data.combat_unit_ids()
+	types.sort()
+	for i in count:
+		u.troops.append(make_troop(f.id, types[rng.randi_range(0, types.size() - 1)]))
+	u.moves_left = unit_max_moves(u)
+	units.append(u)
+	return u
+
+
+## A raider camp with a small garrison, food in store and a stretch of road.
+func debug_spawn_enemy_camp(near: Vector2i) -> Camp:
+	var f := debug_raiders()
+	var at: Variant = _debug_spot(near, 3)
+	if at == null:
+		return null
+	var camp := Camp.new(_next_camp_id, "Raider camp", f.id, at, float(camp_value("max_health", 200.0)))
+	_next_camp_id += 1
+	camp.food = float(data.supply.get("camp_storage", 12.0))
+	camp.garrison.append(make_troop(f.id, "infantry"))
+	camp.garrison.append(make_troop(f.id, "ranged"))
+	camps.append(camp)
+	# A road running from the camp back toward `near`, to try pillaging on.
+	var path := find_path(at, near, [], f.id)
+	for i in range(1, mini(3, path.size() - 1)):
+		var tile := map.get_tile(path[i])
+		if tile.road_owner < 0:
+			tile.road_owner = f.id
+	return camp
+
+
+## A raider town on free land a few tiles from `near`, with two units in reserve.
+func debug_spawn_enemy_town(near: Vector2i) -> City:
+	var f := debug_raiders()
+	for radius in range(4, 10):
+		for c in Hex.ring(near, radius):
+			var tile := map.get_tile(c)
+			if tile == null or tile.owner_id >= 0 or not is_walkable(c) or unit_at(c) != null or camp_at(c) != null or data.terrain_water(tile.terrain) != "":
+				continue
+			var town := found_city(f.id, c, "Raider town")
+			town.population = 3.0
+			town.reserve.append(make_troop(f.id, "infantry"))
+			town.reserve.append(make_troop(f.id, "infantry"))
+			sync_citizens(town)
+			return town
+	return null
 
 
 ## Round flow: end-of-round resolution, then the next round starts (with a

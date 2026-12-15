@@ -14,6 +14,9 @@ var is_player: bool
 var treasury: Dictionary = {"wood": 0.0, "stone": 0.0, "gold": 0.0}
 ## Names of generals that can still be hired (generals.json pool_size).
 var general_pool: Array[String] = []
+## Lives off the land: its armies and garrisons need no supply and never
+## starve (the debug raiders now; savages in build step 9).
+var forages: bool = false
 
 
 func _init(faction_id: int = 0, display_name: String = "", race: String = "", color: String = "#ffffff", player: bool = false) -> void:

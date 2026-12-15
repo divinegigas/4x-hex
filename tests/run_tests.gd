@@ -21,6 +21,7 @@ const TEST_FILES := [
 	"res://tests/test_reinforcements.gd",
 	"res://tests/test_camps.gd",
 	"res://tests/test_army_orders.gd",
+	"res://tests/test_battle.gd",
 	"res://tests/test_supply.gd",
 	"res://tests/test_presentation.gd",
 ]
