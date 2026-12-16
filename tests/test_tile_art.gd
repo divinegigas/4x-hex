@@ -143,7 +143,9 @@ func test_every_coast_shape_has_its_own_shore_tile() -> void:
 		var name := art.coast_sprite(m)
 		check_eq(name, "shore_%02d" % m, "water mask %d gets its exact shore tile" % m)
 		check(art.sprites.has(name + "@winter"), "winter copy of %s" % name)
-	check_eq(art.terrain_sprite("lake", Vector2i.ZERO, false, "", 0, 0, 0), "shore_00", "a pond ringed by land gets a beach all round")
+	check_eq(art.terrain_sprite("lake", Vector2i.ZERO, false, "", 0, 0, 0), "lake_00", "a pond ringed by land gets a (low) beach all round")
+	for m in 63:
+		check_eq(art.coast_sprite(m, true), "lake_%02d" % m, "lake water mask %d gets its exact lake shore tile" % m)
 	check_eq(art.terrain_sprite("coast", Vector2i.ZERO, true, "", 0, 0, 7), "shore_07@winter", "winter shore")
 
 

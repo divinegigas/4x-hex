@@ -511,7 +511,18 @@ func _on_end_round() -> void:
 		elif e["kind"] == "general_level":
 			var g = state.get_general(int(e["general_id"]))
 			if g != null and g.owner_id == 0:
-				news.append("%s reached level %d and can lead %d units" % [g.general_name, int(e["level"]), state.army_cap(g)])
+				if g.superior_id >= 0:
+					news.append("Lieutenant %s reached level %d" % [g.general_name, int(e["level"])])
+				else:
+					news.append("%s reached level %d and can lead %d units" % [g.general_name, int(e["level"]), state.army_cap(g)])
+		elif e["kind"] == "lieutenant":
+			var g = state.get_general(int(e["general_id"]))
+			var lt = state.get_general(int(e["lieutenant_id"]))
+			if g != null and lt != null and g.owner_id == 0:
+				news.append("%s gained a lieutenant, %s (%s)" % [g.general_name, lt.general_name, _bonus_text(lt)])
+		elif e["kind"] == "general_pool":
+			if int(e["owner_id"]) == 0:
+				news.append("%s is ready to be hired as a general" % str(e["name"]))
 		elif e["kind"] in ["supply_cut", "supply_restored"]:
 			var camp = state.get_camp(int(e["camp_id"]))
 			if camp != null and camp.owner_id == 0:
@@ -681,6 +692,7 @@ const ACTION_LOOK := {
 	"attack": ["attack", "Attack"], "attack_cancel": ["cancel", "Call off"], "station": ["station", ""],
 	"ungarrison": ["take", ""], "army_back": ["home", ""], "army_add": ["add", ""],
 	"hire_general": ["general", ""], "form_army": ["army", ""], "reinforce": ["march", ""], "garrison": ["camp", ""],
+	"split": ["army", ""], "join": ["add", ""], "appoint": ["general", ""],
 	"work": ["population", ""], "unwork": ["population", ""], "buy_border": ["gold", ""], "reassign": ["population", ""],
 }
 
@@ -744,7 +756,7 @@ func _unit_card(unit) -> Dictionary:
 			hp += t.health
 			top += mx
 			troops.append({"type": t.type_id, "tier": t.tier, "health": t.health, "max": mx, "label": state.troop_label(t),
-				"stats": _unit_tooltip(t.type_id, t.tier)})
+				"stats": _unit_tooltip(t.type_id, t.tier) + _troop_xp_line(t)})
 			var key: String = state.troop_label(t)
 			if not by_type.has(key):
 				by_type[key] = [0.0, 0.0, 0]
@@ -773,8 +785,14 @@ func _unit_card(unit) -> Dictionary:
 		if g != null:
 			card["level"] = g.level
 			card["level_tip"] = _general_tip(g)
+			var chain: Array = state.general_chain(g)
+			var led: String = g.general_name
+			if chain.size() == 2:
+				led += " and lieutenant %s" % chain[1].general_name
+			elif chain.size() > 2:
+				led += " and %d lieutenants" % (chain.size() - 1)
 			if unit.job == "" and not unit.marching:
-				card["subtitle"] = "Led by %s · %s" % [g.general_name, str(card["subtitle"]).to_lower()]
+				card["subtitle"] = "Led by %s · %s" % [led, str(card["subtitle"]).to_lower()]
 	elif not army:
 		var what := ""
 		if def.has("founds_city"):
@@ -917,15 +935,76 @@ func _first_of_each(troops: Array) -> Array:
 func _general_tip(g) -> String:
 	var next := state.general_next_xp(g)
 	var xp := ("{rank} %d / %d experience to level %d" % [floori(g.xp), roundi(next), g.level + 1]) if next >= 0.0 else "{rank} Highest level"
-	return "[b]%s[/b], level %d\n%s\nLeads up to %d units.\n%s" % [g.general_name, g.level, xp, state.army_cap(g),
-		str(UiStyle.glossary().get("general", {}).get("text", ""))]
+	var lines: PackedStringArray = ["[b]%s[/b], level %d" % [g.general_name, g.level], xp,
+		"Leads up to %d units. %s" % [state.army_cap(g), _bonus_text(g)]]
+	var chain: Array = state.general_chain(g)
+	if chain.size() > 1:
+		lines.append("[b][url=term:lieutenant]Lieutenants[/url][/b]")
+		for i in range(1, chain.size()):
+			var m = chain[i]
+			lines.append("  %s, level %d: %s" % [m.general_name, m.level, _bonus_text(m)])
+		var total := _chain_bonus_text(chain)
+		if total != "":
+			lines.append("Together: %s" % total)
+	var place = state.open_lieutenant_place(g)
+	if place != null:
+		lines.append("%s has room for a lieutenant: appoint a general waiting in a nearby city, or join another army." % place.general_name)
+	elif g.lieutenant_id < 0 and g.level < state.lieutenant_level():
+		lines.append("Gains a lieutenant at level %d." % state.lieutenant_level())
+	lines.append(str(UiStyle.glossary().get("general", {}).get("text", "")))
+	return "\n".join(lines)
+
+
+## "+12% cavalry hits" for one general's bonus.
+func _bonus_text(g) -> String:
+	return _bonus_amount_text(g.bonus_id, state.general_bonus(g))
+
+
+func _bonus_amount_text(bonus_id: String, amount: float) -> String:
+	var info: Dictionary = state.bonus_info(bonus_id)
+	var pct := roundi(amount * 100.0)
+	match str(info.get("applies", "")):
+		"unit":
+			return "+%d%% %s hits" % [pct, str(info.get("name", bonus_id)).to_lower()]
+		"assault":
+			return "+%d%% hits attacking cities and camps" % pct
+		"defence":
+			return "+%d%% hits when attacked" % pct
+		"morale":
+			return "%d%% smaller morale losses after battles, bigger gains" % pct
+	return ""
+
+
+## The chain's bonuses added up, by type, or "" when it has only one type.
+func _chain_bonus_text(chain: Array) -> String:
+	var sums := {}
+	for m in chain:
+		sums[m.bonus_id] = float(sums.get(m.bonus_id, 0.0)) + state.general_bonus(m)
+	var parts: PackedStringArray = []
+	for id in sums:
+		parts.append(_bonus_amount_text(id, float(sums[id])))
+	return ", ".join(parts)
+
+
+## The unit's battle experience, for its tooltip (build step 8).
+func _troop_xp_line(t) -> String:
+	var need := state.troop_next_xp(t)
+	if need < 0.0:
+		return "\n{rank} Veteran: highest tier"
+	if state.troop_waits_for_tech(t):
+		return "\n{rank} Veteran: ready to rise to tier %d once military tech allows it" % (t.tier + 1)
+	return "\n{rank} %d / %d battle experience to tier %d" % [floori(t.xp), roundi(need), t.tier + 1]
 
 
 ## "Aldric Vane · level 2 (9 / 20 XP) · leads up to 3"
 func _general_line(g) -> String:
 	var next := state.general_next_xp(g)
 	var xp := ("%d / %d XP" % [floori(g.xp), roundi(next)]) if next >= 0.0 else "max level"
-	return "%s · level %d (%s) · leads up to %d" % [g.general_name, g.level, xp, state.army_cap(g)]
+	var line := "%s · level %d (%s) · leads up to %d · %s" % [g.general_name, g.level, xp, state.army_cap(g), _bonus_text(g)]
+	var chain: Array = state.general_chain(g)
+	if chain.size() > 1:
+		line += " · with %s" % ", ".join(chain.slice(1).map(func(m) -> String: return m.general_name))
+	return line
 
 
 ## Engineers and combat engineers: roads (build step 6). One tile where they
@@ -1042,11 +1121,17 @@ func _army_panel(army, notes: PackedStringArray, actions: Array) -> void:
 			var why := state.can_take_from_garrison(army, t.id)
 			actions.append({"id": "ungarrison:%d" % t.id, "label": "Take one %s" % state.troop_label(t), "short": "Take %s" % data.unit_name(t.type_id), "icon": t.type_id,
 				"detail": "from %s" % camp.camp_name, "enabled": why == "", "why": why})
+	_command_actions(army, notes, actions)
 	var city = state.army_city(army)
 	if city == null:
 		if camp == null:
 			notes.append("Bring the army into or next to one of your cities or camps to add or leave units")
 		return
+	if g != null and state.open_lieutenant_place(g) != null:
+		for w in state.generals_in(city):
+			var awhy := state.can_appoint_lieutenant(army, w.id)
+			actions.append({"id": "appoint:%d" % w.id, "label": "Appoint %s as lieutenant" % w.general_name, "short": "Appoint %s" % w.general_name,
+				"detail": "%s, level %d, joins the chain: %s" % [w.general_name, w.level, _bonus_text(w)], "enabled": awhy == "", "why": awhy})
 	for t in _first_of_each(army.troops):
 		var why := state.can_return_to_reserve(army, t.id)
 		actions.append({"id": "army_back:%d" % t.id, "label": "Send one %s back" % state.troop_label(t), "short": "Return %s" % data.unit_name(t.type_id),
@@ -1392,6 +1477,26 @@ func _on_city_action(action_id: String, city) -> void:
 	_show_selection(city.coord)
 
 
+## Splitting off the lieutenant and joining a nearby army (build step 8).
+func _command_actions(army, notes: PackedStringArray, actions: Array) -> void:
+	var g = state.army_general(army)
+	if g == null:
+		return
+	var lt = state.get_general(g.lieutenant_id) if g.lieutenant_id >= 0 else null
+	var ids: Array = state.default_split_troops(army)
+	var why := state.can_split_army(army, ids if not ids.is_empty() else [-1])
+	if lt != null:
+		actions.append({"id": "split", "label": "Split off %s" % lt.general_name, "short": "Split army",
+			"detail": "%s leads %d unit%s (%s) to the next tile as their own army" % [lt.general_name, ids.size(), "" if ids.size() == 1 else "s",
+				_troop_summary(army.troops.filter(func(t) -> bool: return ids.has(t.id)))],
+			"enabled": why == "", "why": why})
+	for other in state.join_targets(army):
+		var jwhy := state.can_join_army(army, other)
+		actions.append({"id": "join:%d" % other.id, "label": "Join %s" % state.unit_label(other), "short": "Join army",
+			"detail": "all %d unit%s move in; %s" % [army.troops.size(), "" if army.troops.size() == 1 else "s", state.join_outcome(army, other)],
+			"enabled": jwhy == "", "why": jwhy})
+
+
 func _on_action(action_id: String) -> void:
 	if not map_view.has_selection:
 		return
@@ -1513,6 +1618,27 @@ func _on_action(action_id: String) -> void:
 	elif action_id.begins_with("army_add:"):
 		if unit != null and state.add_to_army(unit, int(action_id.get_slice(":", 1))):
 			hud.show_message("Unit joined %s" % state.unit_label(unit))
+	elif action_id == "split":
+		if unit != null:
+			var lt = state.get_general(state.army_general(unit).lieutenant_id)
+			var b = state.split_army(unit, state.default_split_troops(unit))
+			if b != null:
+				hud.show_message("%s leads %d unit%s off" % [lt.general_name, b.troops.size(), "" if b.troops.size() == 1 else "s"])
+	elif action_id.begins_with("join:"):
+		var into = state.get_unit(int(action_id.get_slice(":", 1)))
+		if unit != null and into != null:
+			var outcome := state.join_outcome(unit, into)
+			if state.join_army(unit, into):
+				hud.show_message("Joined %s: %s" % [state.unit_label(into), outcome])
+				selected_unit_id = into.id
+				_refresh_round()
+				map_view.refresh()
+				_select(into.coord, false)
+				return
+	elif action_id.begins_with("appoint:"):
+		var w = state.get_general(int(action_id.get_slice(":", 1)))
+		if unit != null and w != null and state.appoint_lieutenant(unit, w.id):
+			hud.show_message("%s is now a lieutenant in %s" % [w.general_name, state.unit_label(unit)])
 	elif action_id == "army_disband":
 		if unit != null:
 			var city = state.army_city(unit)
@@ -1670,6 +1796,19 @@ func _on_debug_enemy(kind: String) -> void:
 			if city.owner_id == 0:
 				near = city.coord
 				break
+	if kind == "level":
+		var su = state.get_unit(selected_unit_id)
+		var sg = state.army_general(su) if su != null and su.type_id == "army" else null
+		if sg == null:
+			hud.show_message("Select one of your armies first")
+			return
+		state.last_round_events.clear()
+		state.debug_level_up(sg)
+		hud.show_message("%s is now level %d%s" % [sg.general_name, sg.level,
+			(" and has a lieutenant, %s" % state.get_general(sg.lieutenant_id).general_name) if sg.lieutenant_id >= 0 else ""])
+		map_view.refresh()
+		_show_selection(map_view.selected)
+		return
 	var made: Variant = null
 	match kind:
 		"army":

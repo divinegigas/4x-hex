@@ -1,5 +1,5 @@
 {
-  "_notes": "Races as data (design doc section 5, race template). Version 1 ships Humans only. starting_resources: food and manpower go into the first city; wood, stone and gold into the faction treasury. color is the faction's banner colour on the map; border_color is the line drawn along its borders (Arlo, Dec 11: high-contrast blue for the player, clearly a different shade from the water). starting_units: unit type -> count, placed on and next to the capital. Stat modifiers, unit rosters and resource rules join this file in later build steps. general_names: names for the race's generals, in order; the first start_generals (generals.json) lead from the start and the next pool_size wait in the hiring pool.",
+  "_notes": "Races as data (design doc section 5, race template). Version 1 ships Humans only. starting_resources: food and manpower go into the first city; wood, stone and gold into the faction treasury. color is the faction's banner colour on the map; border_color is the line drawn along its borders (Arlo, Dec 11: high-contrast blue for the player, clearly a different shade from the water). starting_units: unit type -> count, placed on and next to the capital. Stat modifiers, unit rosters and resource rules join this file in later build steps. general_names: names for the race's generals, in order; the first start_generals (generals.json) lead from the start and the next pool_size wait in the hiring pool, and later names go to the pool as it grows and to new lieutenants (after the list runs out: \"General N\").",
   "races": {
     "humans": {
       "name": "Humans",
@@ -36,7 +36,21 @@
         "Isolde Graves",
         "Osric Blackwood",
         "Rowena Stark",
-        "Wulfric Dunn"
+        "Wulfric Dunn",
+        "Morwen Ashby",
+        "Cedric Holt",
+        "Ysolde Fenn",
+        "Gareth Mourne",
+        "Elric Stone",
+        "Maud Harrow",
+        "Tristan Vail",
+        "Agnes Grimm",
+        "Leofric Shaw",
+        "Sabine Rook",
+        "Hugo Barrow",
+        "Ermengarde Wilde",
+        "Piers Locke",
+        "Godric Fell"
       ]
     }
   }

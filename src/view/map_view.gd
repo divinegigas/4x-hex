@@ -88,6 +88,23 @@ var _city_owner := {}
 var _city_tier := {}
 var _tiers_known := false
 var _ripple: RippleLayer
+## River waterfalls (Arlo, Dec 15; view.json river_falls). coord -> the height a
+## river tile is drawn at; upper tile -> [[side, drop in pixels], ...] for each
+## waterfall down its wall; lower tile -> [side, ...] where a fall lands (foam).
+var _river_level := {}
+var _falls := {}
+var _foam := {}
+## tile -> [[side, outward], ...]: white water on the tile's top at that side,
+## running out over the edge (outward) or in from it, where a fall is hidden.
+var _rapids := {}
+## A river's first tile -> the side its spring waterfall comes down (its river
+## piece opens toward that side, so the fall lands in the water).
+var _spring_side := {}
+## Inland lakes (Dec 15, Arlo: lakes above the sea, rivers only run downhill):
+## lake tile -> the height its whole lake is drawn at, lakes.below_land under
+## the lowest land around it.
+var _lake_level := {}
+var _terrain_mat: ShaderMaterial = null
 ## Ripples waiting for the season change to finish (coords).
 var _ripple_queue: Array[Vector2i] = []
 ## Camp tiles -> owner (roads run into camps as they do into cities).
@@ -287,6 +304,7 @@ func bind(game_state: GameState) -> void:
 	_wave_order.clear()
 	_wave_flipped.clear()
 	_flip_time = 0.0
+	_plan_rivers()
 	geometry.build(state.map.tiles.keys(), draw_elevation)
 	for b in _bands:
 		remove_child(b)
@@ -309,6 +327,7 @@ func bind(game_state: GameState) -> void:
 		var band := TerrainBand.new()
 		band.view = self
 		band.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		band.material = _terrain_material()
 		for c in by_band[key]:
 			band.coords.append(c)
 		add_child(band)
@@ -316,12 +335,14 @@ func bind(game_state: GameState) -> void:
 	_flip = FlipLayer.new()
 	_flip.view = self
 	_flip.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_flip.material = _terrain_material()
 	_flip.visible = false
 	add_child(_flip)
 	_flip_bands.clear()
 	_ripple = RippleLayer.new()
 	_ripple.view = self
 	_ripple.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_ripple.material = _terrain_material()
 	_ripple.visible = false
 	var rc: Dictionary = _cfg.get("city_ripple", {})
 	_ripple.radius = int(rc.get("radius", 3))
@@ -815,10 +836,12 @@ func _on_terrain_changed(c: Vector2i) -> void:
 
 
 ## River mouths: a river tile next to the sea or a lake is drawn as a shore
-## tile at that water's height (an estuary: sand banks with the channel open to
-## the river and the water), and the river tile behind it sits part way down
-## (view.json river_mouth.upstream_drop), so the river steps down to the sea
-## instead of ending in a wall. Returns the shore terrain it opens into, or "".
+## tile at that water's height, with the river coming in through a channel cut
+## in the beach (an estuary tile, tools/make_shores.py). The channel's banks
+## sit `river_mouth.bank_height` above the water, so the river tile behind is
+## drawn at that height and joins it without a step (Dec 15; before, the river
+## tile stepped down halfway to a beach that met it with open water). Returns
+## the shore terrain the mouth opens into, or "".
 func river_mouth(c: Vector2i) -> String:
 	var tile = state.map.get_tile(c)
 	if tile == null or tile.terrain != "river":
@@ -832,21 +855,467 @@ func river_mouth(c: Vector2i) -> String:
 	return best
 
 
-## The height a tile is drawn at (terrain elevation, with river mouths lowered).
+## A river mouth's sides: {"water": mask of sides that are water (the map edge,
+## water terrains and other mouths), "river": the side its river comes in from
+## (a river tile that is not a mouth itself; -1 if none), "rivers": all such
+## sides}. Extra river sides (a fork right at the mouth) are drawn as land.
+func mouth_sides(c: Vector2i) -> Dictionary:
+	var water := 0
+	var rivers: Array[int] = []
+	for d in 6:
+		var nc: Vector2i = c + Hex.DIRECTIONS[d]
+		var n = state.map.get_tile(nc)
+		if n == null:
+			water |= 1 << d
+		elif n.terrain == "river":
+			if river_mouth(nc) != "":
+				water |= 1 << d
+			else:
+				rivers.append(d)
+		elif state.data.terrain_water(n.terrain) != "":
+			water |= 1 << d
+	var river := -1
+	if not rivers.is_empty():
+		# Prefer the river side facing most directly away from the water.
+		var best := -1.0
+		for d in rivers:
+			var score := 0.0
+			for w in 6:
+				if water & (1 << w):
+					score += float(mini(absi(d - w), 6 - absi(d - w)))
+			if score > best:
+				best = score
+				river = d
+	return {"water": water, "river": river, "rivers": rivers}
+
+
+## The height a tile is drawn at (terrain elevation; a river mouth at its
+## water, and the river tile feeding a mouth at the estuary's bank height).
 func draw_elevation(c: Vector2i) -> float:
 	var tile = state.map.get_tile(c)
-	var e := state.data.terrain_elevation(tile.terrain)
 	if tile.terrain != "river":
-		return e
+		if _lake_level.has(c):
+			return float(_lake_level[c])
+		return state.data.terrain_elevation(tile.terrain)
+	if _river_level.has(c):
+		return float(_river_level[c])
+	return _river_base_elevation(c)
+
+
+## A river tile's height before the waterfall steps: a mouth at its water, the
+## tile feeding a mouth at the estuary's bank height, any other at the river's.
+func _river_base_elevation(c: Vector2i) -> float:
+	var tile = state.map.get_tile(c)
+	var e := state.data.terrain_elevation(tile.terrain)
 	var mouth := river_mouth(c)
 	if mouth != "":
-		return state.data.terrain_elevation(mouth)
-	var drop := float(_cfg.get("river_mouth", {}).get("upstream_drop", 0.5))
+		return mouth_water_level(c)
+	var falls: Dictionary = _cfg.get("river_falls", {})
+	var flat := float(falls.get("flat_level", e))
+	var feeds := false
+	var high := -INF
+	var drops := false
 	for d in 6:
-		var m := river_mouth(c + Hex.DIRECTIONS[d])
+		var nc: Vector2i = c + Hex.DIRECTIONS[d]
+		var m := river_mouth(nc)
 		if m != "":
-			e = minf(e, lerpf(e, state.data.terrain_elevation(m), drop))
-	return e
+			feeds = true
+			var drop := float(falls.get("lake_mouth_drop" if m == "lake" else "mouth_drop", 0.0))
+			drops = drops or drop > 0.0 or m == "lake"
+			high = maxf(high, mouth_water_level(nc) + mouth_bank(nc) + drop)
+	if feeds:
+		return maxf(high, flat) if drops else high
+	return flat
+
+
+## The water level a river mouth sits at: its lake's level, or the sea's.
+func mouth_water_level(c: Vector2i) -> float:
+	var mouth := river_mouth(c)
+	if mouth == "lake":
+		var low := INF
+		for d in 6:
+			var nc: Vector2i = c + Hex.DIRECTIONS[d]
+			if _lake_level.has(nc):
+				low = minf(low, float(_lake_level[nc]))
+		if low < INF:
+			return low
+	return state.data.terrain_elevation(mouth)
+
+
+## How far a river mouth's channel banks sit above its water (lower on lakes,
+## whose beaches are low).
+func mouth_bank(c: Vector2i) -> float:
+	var rm: Dictionary = _cfg.get("river_mouth", {})
+	if river_mouth(c) == "lake" and not _lake_level.is_empty():
+		return float(rm.get("lake_bank_height", rm.get("bank_height", 0.45)))
+	return float(rm.get("bank_height", 0.45))
+
+
+## Each inland lake is drawn at one height: lakes.below_land under the lowest
+## land beside any of its tiles, and never below its terrain height, so a lake
+## up in the hills sits high and its water runs down to the sea.
+func _plan_lakes() -> void:
+	_lake_level.clear()
+	var lakes: Dictionary = _cfg.get("lakes", {})
+	if lakes.is_empty() or state == null:
+		return
+	var below := float(lakes.get("below_land", 0.45))
+	var base := state.data.terrain_elevation("lake")
+	var seen := {}
+	var coords: Array = state.map.tiles.keys()
+	coords.sort()
+	for start in coords:
+		if seen.has(start) or state.map.get_tile(start).terrain != "lake":
+			continue
+		var body: Array[Vector2i] = [start]
+		seen[start] = true
+		var i := 0
+		var low := INF
+		while i < body.size():
+			var c: Vector2i = body[i]
+			i += 1
+			for d in 6:
+				var nc: Vector2i = c + Hex.DIRECTIONS[d]
+				var n = state.map.get_tile(nc)
+				if n == null:
+					continue
+				if n.terrain == "lake":
+					if not seen.has(nc):
+						seen[nc] = true
+						body.append(nc)
+				elif n.terrain != "river" and state.data.terrain_water(n.terrain) == "":
+					low = minf(low, state.data.terrain_elevation(n.terrain))
+		var level := base if low == INF else maxf(base, low - below)
+		for c in body:
+			_lake_level[c] = level
+
+
+## True for the river tile right behind a river mouth (drawn at bank height).
+func _feeds_mouth(c: Vector2i) -> bool:
+	for d in 6:
+		if river_mouth(c + Hex.DIRECTIONS[d]) != "":
+			return true
+	return false
+
+
+## The height the highland around a river tile lifts it to (view.json
+## river_falls): mountain_level with enough mountains beside it, hill_level
+## with enough hills and mountains, else the river's own height.
+func _river_local_level(c: Vector2i) -> float:
+	var cfg: Dictionary = _cfg.get("river_falls", {})
+	var need := int(cfg.get("highland_neighbours", 2))
+	var mountains := 0
+	var highland := 0
+	for d in 6:
+		var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
+		if n == null:
+			continue
+		if n.terrain == "mountains":
+			mountains += 1
+			highland += 1
+		elif n.terrain == "hills":
+			highland += 1
+	var base := float(cfg.get("flat_level", _river_base_elevation(c)))
+	if mountains >= need:
+		return maxf(base, float(cfg.get("mountain_level", 2.2)))
+	if highland >= need:
+		return maxf(base, float(cfg.get("hill_level", 1.1)))
+	return base
+
+
+## Works out each river tile's height and where its waterfalls go (Arlo,
+## Dec 15: "small waterfalls when rivers change elevation or start from
+## mountains"). Walking upstream from the river mouths a river never drops, so
+## it climbs into the highland and steps down as it leaves it. A drop toward
+## the viewer (the tile below is down-left or down-right) gets a waterfall
+## down the upper tile's wall; a drop sideways shows only foam. A river's first
+## tile with a hill or mountain behind it gets a waterfall down that slope.
+func _plan_rivers() -> void:
+	_river_level.clear()
+	_falls.clear()
+	_foam.clear()
+	_rapids.clear()
+	_spring_side.clear()
+	if state == null:
+		return
+	_plan_lakes()
+	var cfg: Dictionary = _cfg.get("river_falls", {})
+	if cfg.is_empty():
+		return
+	var rivers: Array[Vector2i] = []
+	for c in state.map.tiles.keys():
+		if state.map.get_tile(c).terrain == "river":
+			rivers.append(c)
+	rivers.sort()
+	# Walk upstream from the sea first: a river never drops going upstream,
+	# so it steps down out of the highland. A lake's river mouth reached this
+	# way is its outlet: the river runs from the lake down to the sea, so
+	# nothing between them may sit above the lake's banks.
+	var queue: Array[Vector2i] = []
+	var parent := {}
+	var outlets: Array[Vector2i] = []
+	for c in rivers:
+		var m := river_mouth(c)
+		if m != "" and m != "lake":
+			_river_level[c] = _river_base_elevation(c)
+			queue.append(c)
+	var head := 0
+	var next_seed := 0
+	var seeded_lakes := false
+	while true:
+		while head < queue.size():
+			var c: Vector2i = queue[head]
+			head += 1
+			for d in 6:
+				var nc: Vector2i = c + Hex.DIRECTIONS[d]
+				if _river_level.has(nc):
+					continue
+				var n = state.map.get_tile(nc)
+				if n == null or n.terrain != "river":
+					continue
+				parent[nc] = c
+				if river_mouth(nc) != "":
+					_river_level[nc] = _river_base_elevation(nc)
+					if not seeded_lakes:
+						outlets.append(nc)
+				elif _feeds_mouth(nc):
+					_river_level[nc] = _river_base_elevation(nc)
+				else:
+					_river_level[nc] = maxf(float(_river_level[c]), _river_local_level(nc))
+				queue.append(nc)
+		# Then rivers running into lakes, from their mouths.
+		if not seeded_lakes:
+			seeded_lakes = true
+			for c in rivers:
+				if not _river_level.has(c) and river_mouth(c) == "lake":
+					_river_level[c] = _river_base_elevation(c)
+					queue.append(c)
+			continue
+		# A river with no mouth (rare): start from its first tile.
+		while next_seed < rivers.size() and _river_level.has(rivers[next_seed]):
+			next_seed += 1
+		if next_seed >= rivers.size():
+			break
+		_river_level[rivers[next_seed]] = _river_local_level(rivers[next_seed])
+		queue.append(rivers[next_seed])
+	# Below a lake's outlet the river stays at or under the lake's banks.
+	for m in outlets:
+		var cap := float(_river_level[m]) + mouth_bank(m)
+		var t: Vector2i = parent.get(m, m)
+		while t != m and river_mouth(t) == "":
+			_river_level[t] = minf(float(_river_level[t]), cap)
+			if not parent.has(t):
+				break
+			t = parent[t]
+	var min_drop := float(cfg.get("min_drop", 0.4)) - 0.001
+	for c in rivers:
+		var level := float(_river_level[c])
+		var c_mouth := river_mouth(c) != ""
+		var c_side := int(mouth_sides(c)["river"]) if c_mouth else -1
+		var river_sides := 0
+		for d in 6:
+			var nc: Vector2i = c + Hex.DIRECTIONS[d]
+			var n = state.map.get_tile(nc)
+			if n == null or n.terrain != "river":
+				continue
+			river_sides += 1
+			# A river mouth meets the river only through the side its channel
+			# comes in by, at the channel's banks.
+			var top := level
+			var lift := 0.0
+			if c_mouth:
+				if c_side != d or river_mouth(nc) != "":
+					continue
+				lift = mouth_bank(c)
+				top += lift
+			var below := float(_river_level[nc])
+			if river_mouth(nc) != "":
+				if c_mouth or int(mouth_sides(nc)["river"]) != (d + 3) % 6:
+					continue
+				below += mouth_bank(nc)
+			var drop := top - below
+			if drop < min_drop:
+				continue
+			if d == 4 or d == 5:
+				_add_fall(c, d, drop, lift)
+			elif d == 1 or d == 2:
+				# Falling away from the viewer: the tile hides the fall, so the
+				# water quickens toward the edge on the upper tile.
+				_add_rapids(c, d, true)
+			else:
+				# Sideways: it pours over the edge onto the lower tile.
+				_add_rapids(nc, (d + 3) % 6, false)
+				_add_foam(nc, (d + 3) % 6)
+		if c_mouth:
+			continue
+		# A spring: the river's first tile, with a hill or mountain behind it.
+		if river_sides <= 1 and not _feeds_mouth(c):
+			var best := -1
+			var best_drop := 0.0
+			for d in [1, 2]:
+				var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
+				if n == null or (n.terrain != "hills" and n.terrain != "mountains"):
+					continue
+				var drop := state.data.terrain_elevation(n.terrain) - level
+				if drop >= min_drop and drop > best_drop:
+					best = d
+					best_drop = drop
+			if best >= 0:
+				_add_fall(c + Hex.DIRECTIONS[best], (best + 3) % 6, best_drop)
+				_spring_side[c] = best
+
+
+func _add_fall(upper: Vector2i, side: int, drop: float, lift: float = 0.0) -> void:
+	if not _falls.has(upper):
+		_falls[upper] = []
+	# lift: how far above the tile's top the fall starts (a river mouth's banks).
+	_falls[upper].append([side, drop * geometry.height_unit, lift * geometry.height_unit])
+	_add_foam(upper + Hex.DIRECTIONS[side], (side + 3) % 6)
+
+
+func _add_rapids(c: Vector2i, side: int, outward: bool) -> void:
+	if not _rapids.has(c):
+		_rapids[c] = []
+	_rapids[c].append([side, outward])
+
+
+func _add_foam(lower: Vector2i, side: int) -> void:
+	if not _foam.has(lower):
+		_foam[lower] = []
+	if not _foam[lower].has(side):
+		_foam[lower].append(side)
+
+
+## The waterfalls down tile `c`'s walls: [[side, drop in pixels], ...] (tests).
+func river_falls_at(c: Vector2i) -> Array:
+	return _falls.get(c, [])
+
+
+## White water on tile `c`'s top where a fall is hidden: [[side, outward], ...] (tests).
+func river_rapids_at(c: Vector2i) -> Array:
+	return _rapids.get(c, [])
+
+
+## The sides of tile `c` where a waterfall lands (tests).
+func river_foam_at(c: Vector2i) -> Array:
+	return _foam.get(c, [])
+
+
+## The terrain bands' material: the atlas, with moving water on waterfalls.
+func _terrain_material() -> ShaderMaterial:
+	if _terrain_mat == null:
+		_terrain_mat = ShaderMaterial.new()
+		_terrain_mat.shader = preload("res://src/view/terrain.gdshader")
+		_terrain_mat.set_shader_parameter("fall_speed", float(_cfg.get("river_falls", {}).get("speed", 1.4)))
+		_terrain_mat.set_shader_parameter("mist_speed", float(_cfg.get("river_falls", {}).get("mist_speed", 0.25)))
+	return _terrain_mat
+
+
+## Waterfalls down tile `c`'s walls, and foam where falls land on it.
+func _add_river_falls(verts: PackedVector2Array, uvs: PackedVector2Array, cols: PackedColorArray, c: Vector2i, tint: Color, winter: bool) -> void:
+	var cfg: Dictionary = _cfg.get("river_falls", {})
+	var top: PackedVector2Array = geometry.tops[c]
+	var half := float(cfg.get("width", 0.72)) * 0.5
+	var color := tint * Color(str(cfg.get("frozen_color" if winter else "color", "#c6dfec")))
+	var v0 := 50.0 if winter else 2.0
+	for f in _falls.get(c, []):
+		var side := int(f[0])
+		var drop := float(f[1])
+		var up := Vector2(0, -float(f[2])) if f.size() > 2 else Vector2.ZERO
+		# Side 5 (down-right) is the wall between corners 1 and 2, side 4
+		# (down-left) the wall between corners 2 and 3.
+		var a: Vector2 = top[1] if side == 5 else top[2]
+		var b: Vector2 = top[2] if side == 5 else top[3]
+		var p0 := a.lerp(b, 0.5 - half) + up
+		var p1 := a.lerp(b, 0.5 + half) + up
+		var down := Vector2(0, drop + 1.0)
+		var vs := v0 + drop / 8.0
+		var p := [p0, p1, p1 + down, p0 + down]
+		var u := [Vector2(2, v0), Vector2(3, v0), Vector2(3, vs), Vector2(2, vs)]
+		for i in [0, 1, 2, 0, 2, 3]:
+			verts.append(p[i])
+			uvs.append(u[i])
+			cols.append(color)
+	var center: Vector2 = geometry.centers[c]
+	for rp in _rapids.get(c, []):
+		# A strip of the top face along the side, from 30% in to the edge.
+		var k := int(rp[0])
+		var first: int = [0, 5, 4, 3, 2, 1][k]
+		var e0: Vector2 = top[first]
+		var e1: Vector2 = top[(first + 1) % 6]
+		var p0 := e0.lerp(e1, 0.5 - half)
+		var p1 := e0.lerp(e1, 0.5 + half)
+		var q0 := p0.lerp(center, 0.3)
+		var q1 := p1.lerp(center, 0.3)
+		var length := ((p0 + p1) * 0.5).distance_to((q0 + q1) * 0.5) / 8.0
+		var vin := v0
+		var vout := v0 + length
+		if not bool(rp[1]):
+			vin = v0 + length
+			vout = v0
+		var p := [q0, q1, p1, p0]
+		var u := [Vector2(2, vin), Vector2(3, vin), Vector2(3, vout), Vector2(2, vout)]
+		var faint := color * Color(1, 1, 1, 0.75)
+		for i in [0, 1, 2, 0, 2, 3]:
+			verts.append(p[i])
+			uvs.append(u[i])
+			cols.append(faint)
+	if winter:
+		return
+	var foam := tint * Color(str(cfg.get("foam_color", "#eef6fa")))
+	var r := layout.size * float(cfg.get("foam_radius", 0.2))
+	for side in _foam.get(c, []):
+		# The middle of side `side`, pulled a little toward the tile centre.
+		var k := int(side)
+		var mid := _side_mid(top, k).lerp(center, 0.18)
+		for i in 12:
+			var a0 := TAU * float(i) / 12.0
+			var a1 := TAU * float(i + 1) / 12.0
+			var q := [mid, mid + Vector2(cos(a0), sin(a0) * layout.y_scale) * r, mid + Vector2(cos(a1), sin(a1) * layout.y_scale) * r]
+			var w := [Vector2(6, 6), Vector2(6 + cos(a0), 6 + sin(a0)), Vector2(6 + cos(a1), 6 + sin(a1))]
+			for j in 3:
+				verts.append(q[j])
+				uvs.append(w[j])
+				cols.append(foam)
+	# Mist (Arlo, Dec 15: hide the sharp edges): a soft drifting cloud over
+	# where each fall lands, rising up its foot, and over the edge where a
+	# river drops out of sight behind its tile.
+	var mist := tint * Color(str(cfg.get("mist_color", "#dde8ef")))
+	mist.a *= float(cfg.get("mist_alpha", 0.5))
+	if mist.a <= 0.0:
+		return
+	var mw := layout.size * float(cfg.get("mist_width", 0.42))
+	var mh := layout.size * float(cfg.get("mist_height", 0.5)) * layout.y_scale
+	for side in _foam.get(c, []):
+		var mid := _side_mid(top, int(side)).lerp(center, 0.12)
+		_add_mist(verts, uvs, cols, mid - Vector2(0, mh * 0.7), mw, mh, mist)
+	for rp in _rapids.get(c, []):
+		if bool(rp[1]):
+			var edge := _side_mid(top, int(rp[0]))
+			_add_mist(verts, uvs, cols, edge - Vector2(0, mh * 0.3), mw * 0.85, mh * 0.8, mist)
+
+
+## One mist cloud: a quad around `at` (half sizes w, h) whose UVs run 9-11
+## each way; terrain.gdshader turns it into soft, drifting haze.
+func _add_mist(verts: PackedVector2Array, uvs: PackedVector2Array, cols: PackedColorArray, at: Vector2, w: float, h: float, color: Color) -> void:
+	var p := [at + Vector2(-w, -h), at + Vector2(w, -h), at + Vector2(w, h), at + Vector2(-w, h)]
+	# The low corner of the UVs carries a per-cloud offset so clouds differ.
+	var o := floorf(fmod(absf(at.x * 0.137 + at.y * 0.291), 40.0))
+	var u := [Vector2(9, 9 + o * 2.0), Vector2(11, 9 + o * 2.0), Vector2(11, 11 + o * 2.0), Vector2(9, 11 + o * 2.0)]
+	for i in [0, 1, 2, 0, 2, 3]:
+		verts.append(p[i])
+		uvs.append(u[i])
+		cols.append(color)
+
+
+## The middle of a tile's side facing Hex.DIRECTIONS[d] on its top face.
+static func _side_mid(top: PackedVector2Array, d: int) -> Vector2:
+	# Corners: 0 upper-right, 1 lower-right, 2 bottom, 3 lower-left, 4 upper-left,
+	# 5 top. Direction 0 (east) is the side 0-1, then clockwise on screen:
+	# 5 (down-right) 1-2, 4 (down-left) 2-3, 3 (west) 3-4, 2 (up-left) 4-5,
+	# 1 (up-right) 5-0.
+	var first: int = [0, 5, 4, 3, 2, 1][d]
+	return (top[first] + top[(first + 1) % 6]) * 0.5
 
 
 # --- Terrain mesh ---
@@ -881,21 +1350,27 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 					strong |= 1 << d
 				elif state.data.terrain_water(n.terrain) != "":
 					weak |= 1 << d
+			if _spring_side.has(c):
+				weak |= 1 << int(_spring_side[c])
 		var coast := -1
 		var terrain: String = tile.terrain
 		var mouth := river_mouth(c)
+		var estuary := ""
 		if mouth != "":
 			terrain = mouth
 			strong = 0
 			weak = 0
-		if _shore_terrains.has(terrain):
+			var sides := mouth_sides(c)
+			if int(sides["river"]) >= 0:
+				estuary = art.estuary_sprite(int(sides["water"]), int(sides["river"]), winter, mouth == "lake")
+		if estuary == "" and _shore_terrains.has(terrain):
 			# Shore tiles: the one whose land sides match the land around it.
 			coast = 0
 			for d in 6:
 				var n = state.map.get_tile(c + Hex.DIRECTIONS[d])
 				if n == null or state.data.terrain_water(n.terrain) != "":
 					coast |= 1 << d
-		var ground := art.terrain_sprite(terrain, c, winter, tile.improvement, strong, weak, coast)
+		var ground := estuary if estuary != "" else art.terrain_sprite(terrain, c, winter, tile.improvement, strong, weak, coast)
 		if art.is_shore(ground):
 			# Shore tiles hold land and water, with the water's shade baked in,
 			# so they take the "shore" tint instead of the water terrain's.
@@ -903,6 +1378,8 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 			if tile.is_ravaged():
 				tint = tint.darkened(_ravaged_darken)
 		_add_sprite(verts, uvs, cols, ground, center, tint)
+		if _falls.has(c) or _foam.has(c) or _rapids.has(c):
+			_add_river_falls(verts, uvs, cols, c, _world_tint * season_tint, winter)
 		var top: PackedVector2Array = geometry.tops[c]
 		if _grid_alpha > 0.0:
 			for i in 6:

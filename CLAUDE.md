@@ -96,9 +96,11 @@ CI (`.github/workflows/tests.yml`) runs the same tests on every push.
 6. [x] Supply network: radius, camps, roads overlay, connectivity check, starvation
    (src/sim/supply.gd + data/supply.json, tests/test_supply.gd; built Dec 13 with placeholder numbers. Not yet: pillaging roads and raiding camps (step 7), carts on roads, starving stops stamina recovery, tech-raised radii)
 7. [x] Auto-resolved combat with the battle preview
-   (src/sim/battle.gd + data/battle.json, tests/test_battle.gd; built Dec 13 with placeholder numbers. Not yet: ransom/execute/interrogate and unit XP (step 8), real enemies (steps 9 and 12))
-8. [ ] Lieutenants and splitting armies, general bonuses, the general pool and battle XP
-   ("general" = commander and "lieutenant" = officer in the design doc; every army has a general whose level caps it at up to 6 units)
+   (src/sim/battle.gd + data/battle.json, tests/test_battle.gd; built Dec 13 with placeholder numbers. Not yet: ransom/execute/interrogate, real enemies (steps 9 and 12))
+8. [x] Lieutenants and splitting armies, general bonuses, the general pool and battle XP
+   ("general" = commander and "lieutenant" = officer in the design doc; every army has a general whose level caps it at up to 6 units.
+   Built Dec 15 with placeholder numbers, tests/test_commanders.gd. Not yet: ransom/execute/interrogate of captured
+   generals, skills that hide morale or stamina from previews, units rising a tier (waits for military tech, step 13))
 9. [ ] Savages and lair spawning
 10. [ ] Mercenaries and the bounty purse
 11. [ ] City states (mini-AI)
@@ -351,12 +353,39 @@ Presentation (Dec 13, after step 5):
 - River mouths (Dec 14): `MapView.river_mouth` / `draw_elevation` (view only): a river tile next to a
   shore terrain is drawn as a shore tile at that water's height, and the river tile behind it is
   lowered `river_mouth.upstream_drop` of the way, so rivers step down into an estuary.
+  Dec 15: the mouth is an estuary shore tile (`tools/make_shores.py`, `TileArt.estuary_sprite`)
+  with the river's channel cut through the beach; the tile behind sits at `bank_height`.
+- River waterfalls (Dec 15, Arlo): `MapView._plan_rivers` (view only) runs rivers at
+  `river_falls.flat_level` (level with the grassland), lifts them among hills or mountains, and
+  puts the tile behind a river mouth `mouth_drop` above the estuary banks; walking upstream from
+  the mouths a river never drops, so it steps down out of the highland and into every mouth.
+  Drops toward the viewer get a waterfall quad on the upper tile's wall; drops away from it
+  (hidden behind the tile) get white water running to that edge, and sideways drops pour onto
+  the lower tile (`_rapids`); a river's first tile gets a fall down a hill or mountain behind it,
+  and foam marks where they land. Mist (Dec 15, Arlo: hide the sharp edges): a soft drifting
+  cloud (`_add_mist`, UVs 9-11, `river_falls.mist_*`) over the foot of each fall and over the
+  edge where a river drops out of sight; none in winter. `src/view/terrain.gdshader` (the bands' material) animates
+  the water: fall quads carry UVs from 2 up, foam from 5 to 7; the atlas is drawn as before.
+- Inland lakes (Dec 15, Arlo: lakes sat low, then the river "magically raises"): `MapView._plan_lakes`
+  (view only) draws each lake body at one level, `lakes.below_land` under its lowest land
+  neighbour, so lakes in grassland sit just under the grass and hill or mountain lakes sit high.
+  Lake shores use their own low beach tiles (`make_shores.py --lake`, `lake_NN` sprites,
+  `TileArt.coast_sprite(..., true)`), so the shore doesn't drop a layer. A lake's outlet river is
+  capped at the lake's bank height all the way to the sea, so water only runs downhill from lakes.
 - Music: `src/audio/music.gd` loops `data/audio.json` `music.track` with a fade-in; Options has a
   volume slider and mute (M). The track is original, made by `tools/make_music.py` (rerun to remake).
   Settings are saved in `user://settings.cfg` by `main.gd`.
 - Path finding: `GameState.find_path` uses a binary heap (`_path_heap_*`); ties break by the order
   tiles were reached, as the old scan did. Lakes next to the sea become coast until none are left
   (`map_generator.gd`).
+- Lakes and inlets (Dec 16, Arlo: "Lakes should have a minimum width of 2", then thin necks "should be
+  river tiles ... closer to real world topography"): every map type places lakes inland with lake
+  noise (`_inland_lake_spots`). `_shape_inlets` turns sea arms that aren't within one step of a
+  tile ringed by sea into low land and starts a river at each arm's far end; `_shape_lakes` keeps
+  only round basins (tiles within one step of a tile ringed by lake) and compact ponds (`_is_pond`),
+  and turns thin arms and necks into low land that the lake's river runs down.
+- No single-tile lakes (Dec 15, Arlo): `map_generator._drop_single_lakes` turns a lake with no
+  lake beside it into its neighbours' most common land, at their average height (tested).
 
 Step 7 (auto-resolved combat, Dec 13):
 - `src/sim/battle.gd` is pure static: `engagement(state, army, target)` gathers both sides (an enemy army
@@ -365,7 +394,7 @@ Step 7 (auto-resolved combat, Dec 13):
   pieces on their own give up without a fight (kind "piece").
 - `simulate(state, eng, rng)`: `exchanges` rounds of simultaneous hits on health copies. A hit is the
   design doc formula: damage x type (x`counter_multiplier` vs what it counters, `vs_units` otherwise,
-  `vs_structures` vs walls) x morale/100 x stamina x general (1.0 until step 8) x season (attacker
+  `vs_structures` vs walls) x morale/100 x stamina x general (step 8 chain bonuses) x season (attacker
   winter x0.8) / defender fort x luck +-`rng_spread`. Each fighter strikes the type it counters, else the
   weakest. Attacking siege batters camp walls while they stand. A side breaks when its health share falls
   under `break_share`. `preview` runs `preview_samples` trials on its own seeded dice (never the game's)
@@ -383,6 +412,26 @@ Step 7 (auto-resolved combat, Dec 13):
   expected losses, hit math) with Attack / Call it off; the result goes to the message line and the army
   panel ("This turn: ..."); Pillage the road button; tile info names enemy owners and city defenders;
   debug buttons "Enemy army/camp/town (debug)" in the tile panel.
+
+Step 8 (generals' bonuses and lieutenants, Dec 15; numbers in data/generals.json):
+- `General` has `bonus_id` (picked from the name by `pick_bonus`, no dice), `lieutenant_id`, `superior_id`
+  and `earned_lieutenant`. A general and their lieutenants form a chain (`general_chain`, each has at most
+  one lieutenant); the whole chain shares `city_id` / `army_id` (`_place_chain`). `generals_in(city)` lists
+  chain heads only.
+- `gain_general_xp` levels up and, the first time a general reaches `lieutenant_level`, adds a new level 1
+  lieutenant named by `next_general_name` (Faction.general_names_used counts names handed out). XP per
+  round and from battles (`battle_xp` fight / win) is x the season's `xp_gain` (`xp_multiplier`).
+- Battle: `general_mult(army, troop_type, role, target_kind)` = `commander_multiplier` x (1 + the chain's
+  bonuses that apply: unit type, assault vs city/camp as attacker, defence as defender). Morale bonuses
+  scale `_battle_morale`. `_battle_xp` gives XP to both chains and surviving units.
+- `split_army` (the head's lieutenant leads troops to `split_tile`, capped by their own level), `join_army`
+  (troops must fit the cap; the joining general fills `open_lieutenant_place` or goes home),
+  `appoint_lieutenant` (a general waiting in the army's city fills the open place).
+- The hiring pool grows by seasons.json `commander_pool_growth` per round (spring) up to `pool_max`.
+- Units: `Troop.xp`, units.json `combat.veterancy`; `gain_troop_xp` raises the tier only up to
+  `unlocked_tier`, so for now the card says "ready once military tech allows it".
+- UI: army card names lieutenants; the level tooltip lists the chain and summed bonuses; Split army,
+  Join <army>, Appoint <general> actions; news lines for lieutenants and new pool names; debug "+ Level".
 
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

@@ -20,7 +20,8 @@ signal end_round_pressed
 signal new_map_pressed
 signal map_type_pressed
 signal ravage_pressed
-## Debug (build step 7): spawn an enemy "army", "camp" or "town" near the selected tile.
+## Debug (build step 7): spawn an enemy "army", "camp" or "town" near the selected
+## tile; "level" (build step 8) levels up the selected army's general.
 signal debug_enemy_pressed(kind: String)
 ## An action button on the unit card or the city screen; ids are chosen by
 ## the caller. City-screen choice rows send "<choice id>:<option id>".
@@ -149,6 +150,10 @@ func _ready() -> void:
 		_tips.attach(b, "[b]Enemy %s (debug)[/b]\nPuts a raider %s near this tile so you can try battles. Raiders never move." % [kind, kind])
 		b.pressed.connect(func() -> void: debug_enemy_pressed.emit(kind))
 		debug_row.add_child(b)
+	var lvl := _make_small_button("+ Level")
+	_tips.attach(lvl, "[b]Level up (debug)[/b]\nRaises the selected army's general one level now, so you can try lieutenants and splitting without waiting.")
+	lvl.pressed.connect(func() -> void: debug_enemy_pressed.emit("level"))
+	debug_row.add_child(lvl)
 	col.add_child(debug_row)
 	_tile_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 12)
 	_tile_panel.visible = false

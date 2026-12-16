@@ -714,9 +714,10 @@ func get_general(id: int) -> General:
 	return null
 
 
-## Generals waiting in a city (not leading an army).
+## Generals waiting in a city (not leading an army). Lieutenants wait with
+## their chain's head and are not listed (general_chain finds them).
 func generals_in(city: City) -> Array:
-	return generals.filter(func(g) -> bool: return g.city_id == city.id and g.army_id < 0)
+	return generals.filter(func(g) -> bool: return g.city_id == city.id and g.army_id < 0 and g.superior_id < 0)
 
 
 func faction_generals(owner_id: int) -> Array:
@@ -726,23 +727,403 @@ func faction_generals(owner_id: int) -> Array:
 ## Give a new faction its starting generals (in `capital`) and its hiring pool,
 ## named in order from the race's general_names.
 func setup_generals(faction: Faction, capital: City) -> void:
-	var names: Array = data.race(faction.race_id).get("general_names", [])
 	var start := int(general_value("start_generals", 1))
 	var pool := int(general_value("pool_size", 3))
 	for i in start + pool:
-		var n := str(names[i]) if i < names.size() else "General %d" % (i + 1)
+		var n := next_general_name(faction)
 		if i < start:
 			_add_general(faction.id, n, capital)
 		else:
 			faction.general_pool.append(n)
 
 
+## The next unused name from the faction's race list ("General N" after it runs out).
+func next_general_name(faction: Faction) -> String:
+	var names: Array = data.race(faction.race_id).get("general_names", [])
+	var i := faction.general_names_used
+	faction.general_names_used += 1
+	return str(names[i]) if i < names.size() else "General %d" % (i + 1)
+
+
 func _add_general(owner_id: int, display_name: String, city: City) -> General:
 	var g := General.new(_next_general_id, display_name, owner_id)
 	_next_general_id += 1
 	g.city_id = city.id if city != null else -1
+	g.bonus_id = pick_bonus(display_name)
 	generals.append(g)
 	return g
+
+
+# --- General bonuses and lieutenants (build step 8; design doc section 11) ---
+
+## The bonus type ids in generals.json bonus_types, sorted.
+func bonus_ids() -> Array:
+	var ids: Array = []
+	for k in general_value("bonus_types", {}).keys():
+		if not str(k).begins_with("_"):
+			ids.append(str(k))
+	ids.sort()
+	return ids
+
+
+func bonus_info(bonus_id: String) -> Dictionary:
+	var types: Dictionary = general_value("bonus_types", {})
+	return types.get(bonus_id, {})
+
+
+## A general's bonus type, picked from their name (the same name always gets
+## the same bonus, and no dice are used).
+func pick_bonus(display_name: String) -> String:
+	var ids := bonus_ids()
+	if ids.is_empty():
+		return ""
+	var h := 7
+	for b in display_name.to_utf8_buffer():
+		h = (h * 31 + int(b)) % 1000003
+	return ids[h % ids.size()]
+
+
+## The size of the general's own bonus: per_level x level (0.2 = +20%).
+func general_bonus(g: General) -> float:
+	return float(bonus_info(g.bonus_id).get("per_level", 0.0)) * g.level
+
+
+func lieutenant_level() -> int:
+	return int(general_value("lieutenant_level", 5))
+
+
+## The general and their lieutenants down the chain: [g, g's lieutenant, theirs, ...].
+func general_chain(g: General) -> Array:
+	var out: Array = []
+	var at := g
+	while at != null and not out.has(at):
+		out.append(at)
+		at = get_general(at.lieutenant_id) if at.lieutenant_id >= 0 else null
+	return out
+
+
+## The general at the top of g's chain.
+func chain_head(g: General) -> General:
+	var at := g
+	var seen := 0
+	while at.superior_id >= 0 and seen < 64:
+		var up := get_general(at.superior_id)
+		if up == null:
+			break
+		at = up
+		seen += 1
+	return at
+
+
+## The chain member who has room for a lieutenant (at lieutenant_level or
+## higher with none yet), or null. Only the last in a chain can have room.
+func open_lieutenant_place(g: General) -> General:
+	var last: General = general_chain(g).back()
+	if last.lieutenant_id < 0 and last.level >= lieutenant_level():
+		return last
+	return null
+
+
+## Where g's whole chain is: waiting in city_id, or leading army_id.
+func _place_chain(g: General, city_id: int, army_id: int) -> void:
+	for m in general_chain(g):
+		m.city_id = city_id
+		m.army_id = army_id
+
+
+## Put `lt` (and their own chain) under `boss` as boss's lieutenant.
+func _attach_lieutenant(boss: General, lt: General) -> void:
+	boss.lieutenant_id = lt.id
+	lt.superior_id = boss.id
+	_place_chain(lt, boss.city_id, boss.army_id)
+
+
+## The summed bonus of each type over the army's chain: {"cavalry": 0.2, ...}.
+func chain_bonuses(u: Unit) -> Dictionary:
+	var out := {}
+	var g := army_general(u) if u != null and u.type_id == "army" else null
+	if g == null:
+		return out
+	for m in general_chain(g):
+		if m.bonus_id != "":
+			out[m.bonus_id] = float(out.get(m.bonus_id, 0.0)) + general_bonus(m)
+	return out
+
+
+## The general multiplier one of the army's units hits with: commander_multiplier
+## x (1 + every matching bonus in the chain). role is "attacker" or "defender";
+## target_kind is what the attacker struck ("city", "camp", "army", ...).
+func general_mult(u: Unit, troop_type: String, role: String, target_kind: String) -> float:
+	var base := float(battle_value("commander_multiplier", 1.0))
+	var add := 0.0
+	var bonuses := chain_bonuses(u)
+	for id in bonuses:
+		match str(bonus_info(id).get("applies", "")):
+			"unit":
+				if id == troop_type:
+					add += float(bonuses[id])
+			"assault":
+				if role == "attacker" and (target_kind == "city" or target_kind == "camp"):
+					add += float(bonuses[id])
+			"defence":
+				if role == "defender":
+					add += float(bonuses[id])
+	return base * (1.0 + add)
+
+
+## How much the chain's morale bonuses soften battle morale losses and raise gains.
+func morale_bonus(u: Unit) -> float:
+	var add := 0.0
+	var bonuses := chain_bonuses(u)
+	for id in bonuses:
+		if str(bonus_info(id).get("applies", "")) == "morale":
+			add += float(bonuses[id])
+	return add
+
+
+## Add XP (already season-adjusted) to a general: level-ups are reported, and
+## reaching lieutenant_level the first time brings a new lieutenant.
+func gain_general_xp(g: General, amount: float) -> void:
+	g.xp += amount
+	while g.level < general_max_level() and g.xp >= general_next_xp(g):
+		g.level += 1
+		last_round_events.append({"kind": "general_level", "general_id": g.id, "level": g.level})
+	_maybe_earn_lieutenant(g)
+
+
+func _maybe_earn_lieutenant(g: General) -> void:
+	if g.earned_lieutenant or g.lieutenant_id >= 0 or g.level < lieutenant_level():
+		return
+	g.earned_lieutenant = true
+	var f := get_faction(g.owner_id)
+	var n := next_general_name(f) if f != null else "Lieutenant %d" % (_next_general_id + 1)
+	var lt := _add_general(g.owner_id, n, null)
+	_attach_lieutenant(g, lt)
+	last_round_events.append({"kind": "lieutenant", "general_id": g.id, "lieutenant_id": lt.id})
+
+
+## The season's XP multiplier (seasons.json xp_gain: x2 in winter).
+func xp_multiplier() -> float:
+	return data.season_value(season(), "xp_gain", 1.0)
+
+
+## Debug: raise a general to their next level now.
+func debug_level_up(g: General) -> void:
+	if g == null or g.level >= general_max_level():
+		return
+	gain_general_xp(g, maxf(0.0, general_next_xp(g) - g.xp))
+
+
+## Splitting (Arlo, Dec 12): the army's general's lieutenant leads some of its
+## units off as a smaller army on a free tile next to it.
+func split_tile(u: Unit) -> Variant:
+	for c in Hex.ring(u.coord, 1):
+		if map.get_tile(c) != null and is_walkable(c) and unit_at(c) == null and not blocks(u.owner_id, c):
+			return c
+	return null
+
+
+func can_split_army(u: Unit, troop_ids: Array) -> String:
+	if u == null or u.type_id != "army":
+		return "Only an army can split"
+	var g := army_general(u)
+	var lt := get_general(g.lieutenant_id) if g != null and g.lieutenant_id >= 0 else null
+	if lt == null:
+		if g != null and g.level < lieutenant_level():
+			return "%s gains a lieutenant at level %d" % [g.general_name, lieutenant_level()]
+		return "%s has no lieutenant to lead them" % (g.general_name if g != null else "The general")
+	if u.job != "":
+		return "Busy"
+	if troop_ids.is_empty():
+		return "Pick at least one unit"
+	if troop_ids.size() >= u.troops.size():
+		return "Leave at least one unit with %s" % g.general_name
+	if troop_ids.size() > army_cap(lt):
+		return "%s can lead %d unit%s at level %d" % [lt.general_name, army_cap(lt), "" if army_cap(lt) == 1 else "s", lt.level]
+	for id in troop_ids:
+		if _army_troop(u, int(id)) == null:
+			return "That unit isn't in this army"
+	if split_tile(u) == null:
+		return "No free tile next to the army"
+	return ""
+
+
+func _army_troop(u: Unit, troop_id: int) -> Troop:
+	for t in u.troops:
+		if t.id == troop_id:
+			return t
+	return null
+
+
+## The units the lieutenant takes by default: about half the army, from the
+## end of its list, no more than the lieutenant's cap.
+func default_split_troops(u: Unit) -> Array:
+	var g := army_general(u)
+	var lt := get_general(g.lieutenant_id) if g != null and g.lieutenant_id >= 0 else null
+	if lt == null or u.troops.size() < 2:
+		return []
+	@warning_ignore("integer_division")
+	var n := mini(maxi(1, u.troops.size() / 2), army_cap(lt))
+	var ids: Array = []
+	for i in range(u.troops.size() - n, u.troops.size()):
+		ids.append(u.troops[i].id)
+	return ids
+
+
+## The lieutenant (with their own lieutenants) leads troop_ids off as a new
+## army; returns it. The rest of the chain's bonus leaves with them.
+func split_army(u: Unit, troop_ids: Array) -> Unit:
+	if can_split_army(u, troop_ids) != "":
+		return null
+	var g := army_general(u)
+	var lt := get_general(g.lieutenant_id)
+	var a := Unit.new(_next_unit_id, "army", u.owner_id, split_tile(u))
+	_next_unit_id += 1
+	for id in troop_ids:
+		var t := _army_troop(u, int(id))
+		u.troops.erase(t)
+		a.troops.append(t)
+	a.morale = u.morale
+	a.supply = u.supply
+	a.moves_left = minf(u.moves_left, army_moves(a))
+	u.moves_left = minf(u.moves_left, army_moves(u))
+	g.lieutenant_id = -1
+	lt.superior_id = -1
+	a.general_id = lt.id
+	_place_chain(lt, -1, a.id)
+	units.append(a)
+	return a
+
+
+## Your armies next to `u` that it could join.
+func join_targets(u: Unit) -> Array:
+	var out: Array = []
+	if u == null or u.type_id != "army":
+		return out
+	for c in Hex.ring(u.coord, 1):
+		var other := unit_at(c)
+		if other != null and other != u and other.type_id == "army" and other.owner_id == u.owner_id:
+			out.append(other)
+	return out
+
+
+func can_join_army(u: Unit, into: Unit) -> String:
+	if u == null or into == null or u.type_id != "army" or into.type_id != "army" or u.owner_id != into.owner_id or u == into:
+		return "Pick another of your armies"
+	if Hex.distance(u.coord, into.coord) != 1:
+		return "The armies must stand next to each other"
+	if u.job != "" or into.job != "":
+		return "Busy"
+	if u.moves_left <= 0.0:
+		return "No moves left this turn"
+	var g := army_general(into)
+	if g == null:
+		return "That army has no general"
+	if into.troops.size() + u.troops.size() > army_cap(g):
+		return "%s can lead %d units at level %d (%d there, %d joining)" % [g.general_name, army_cap(g), g.level, into.troops.size(), u.troops.size()]
+	return ""
+
+
+## What happens to u's general when u joins `into`: they become a lieutenant
+## if the chain has room, otherwise they go home. One short sentence.
+func join_outcome(u: Unit, into: Unit) -> String:
+	var ug := army_general(u)
+	var g := army_general(into)
+	if ug == null or g == null:
+		return ""
+	var place := open_lieutenant_place(g)
+	if place != null:
+		return "%s becomes %s's lieutenant" % [ug.general_name, place.general_name]
+	var home := _nearest_city(u.owner_id, u.coord)
+	return "%s goes home to %s (no room for another lieutenant)" % [ug.general_name, home.city_name] if home != null \
+		else "%s has nowhere to go (no room for another lieutenant)" % ug.general_name
+
+
+func _nearest_city(owner_id: int, at: Vector2i) -> City:
+	var home: City = null
+	for city in cities:
+		if city.owner_id == owner_id and (home == null or Hex.distance(city.coord, at) < Hex.distance(home.coord, at)):
+			home = city
+	return home
+
+
+## Army u joins `into`: its units march in, morale evens out by unit count,
+## and its general (with their lieutenants) fills the chain's open place or
+## goes home.
+func join_army(u: Unit, into: Unit) -> bool:
+	if can_join_army(u, into) != "":
+		return false
+	var ug := army_general(u)
+	var g := army_general(into)
+	var total := into.troops.size() + u.troops.size()
+	if total > 0:
+		into.morale = (into.morale * into.troops.size() + u.morale * u.troops.size()) / total
+	into.troops.append_array(u.troops)
+	u.troops.clear()
+	into.moves_left = minf(into.moves_left, army_moves(into))
+	if ug != null:
+		var place := open_lieutenant_place(g)
+		if place != null:
+			_attach_lieutenant(place, ug)
+		else:
+			var home := _nearest_city(u.owner_id, u.coord)
+			_place_chain(ug, home.id if home != null else -1, -1)
+	remove_unit(u)
+	return true
+
+
+## Generals waiting in the army's city who could fill its chain's open place.
+func can_appoint_lieutenant(u: Unit, general_id: int) -> String:
+	var city := army_city(u)
+	if city == null:
+		return "The army must be in or next to one of your cities"
+	var g := army_general(u)
+	var cand := get_general(general_id)
+	if g == null or cand == null or not generals_in(city).has(cand):
+		return "That general isn't waiting in %s" % city.city_name
+	var place := open_lieutenant_place(g)
+	if place == null:
+		var last: General = general_chain(g).back()
+		if last.lieutenant_id < 0:
+			return "%s has room for a lieutenant at level %d" % [last.general_name, lieutenant_level()]
+		return "No room for another lieutenant"
+	return ""
+
+
+func appoint_lieutenant(u: Unit, general_id: int) -> bool:
+	if can_appoint_lieutenant(u, general_id) != "":
+		return false
+	_attach_lieutenant(open_lieutenant_place(army_general(u)), get_general(general_id))
+	return true
+
+
+# --- Unit veterancy (build step 8; design doc section 10) ---
+
+func veterancy() -> Dictionary:
+	return data.combat.get("veterancy", {})
+
+
+## XP a unit needs to rise from its tier to the next, or -1 at the top.
+func troop_next_xp(t: Troop) -> float:
+	var need: Array = veterancy().get("tier_xp", [])
+	return float(need[t.tier - 1]) if t.tier - 1 < need.size() else -1.0
+
+
+## Has the unit enough XP for the next tier, but that tier can't be trained yet?
+func troop_waits_for_tech(t: Troop) -> bool:
+	var need := troop_next_xp(t)
+	return need >= 0.0 and t.xp >= need and t.tier >= data.unlocked_tier() and t.tier < data.max_tier()
+
+
+func gain_troop_xp(t: Troop, amount: float) -> bool:
+	t.xp += amount
+	var rose := false
+	while t.tier < mini(data.max_tier(), data.unlocked_tier()) and troop_next_xp(t) >= 0.0 and t.xp >= troop_next_xp(t):
+		var share := t.health / troop_max_health(t.type_id, t.tier)
+		t.tier += 1
+		t.health = share * troop_max_health(t.type_id, t.tier)
+		rose = true
+	return rose
 
 
 func general_max_level() -> int:
@@ -769,7 +1150,7 @@ func hire_cost() -> Dictionary:
 func can_hire_general(city: City) -> String:
 	var f := get_faction(city.owner_id)
 	if f == null or f.general_pool.is_empty():
-		return "No generals left to hire (more come in a later build step)"
+		return "No generals left to hire (more join the pool each spring)"
 	return _missing_cost(city, hire_cost())
 
 
@@ -871,8 +1252,7 @@ func form_army(city: City, general_id: int, troop_ids: Array) -> Unit:
 		u.troops.append(t)
 	u.moves_left = army_moves(u)
 	units.append(u)
-	g.city_id = -1
-	g.army_id = u.id
+	_place_chain(g, -1, u.id)
 	return u
 
 
@@ -949,8 +1329,7 @@ func disband_army(u: Unit) -> bool:
 	u.troops.clear()
 	var g := army_general(u)
 	if g != null:
-		g.army_id = -1
-		g.city_id = city.id
+		_place_chain(g, city.id, -1)
 	remove_unit(u)
 	return true
 
@@ -1335,8 +1714,7 @@ func _break_up_army(u: Unit) -> City:
 		if city.owner_id == u.owner_id and (home == null or Hex.distance(city.coord, u.coord) < Hex.distance(home.coord, u.coord)):
 			home = city
 	if g != null:
-		g.army_id = -1
-		g.city_id = home.id if home != null else -1
+		_place_chain(g, home.id if home != null else -1, -1)
 	remove_unit(u)
 	return home
 
@@ -1776,14 +2154,24 @@ func send_to_camp(city: City, camp: Camp, troop_ids: Array) -> Unit:
 	return d
 
 
-## End of round: every general gains a little XP and levels up at the thresholds.
+## End of round: every general gains a little XP (x the season's xp_gain) and
+## levels up at the thresholds; each faction's hiring pool grows in spring.
 func _advance_generals() -> void:
-	var gain := float(general_value("xp_per_round", 1.0))
-	for g in generals:
-		g.xp += gain
-		while g.level < general_max_level() and g.xp >= general_next_xp(g):
-			g.level += 1
-			last_round_events.append({"kind": "general_level", "general_id": g.id, "level": g.level})
+	var gain := float(general_value("xp_per_round", 1.0)) * xp_multiplier()
+	for g in generals.duplicate():
+		gain_general_xp(g, gain)
+	var grow := int(data.season_value(season(), "commander_pool_growth", 0.0))
+	if grow <= 0:
+		return
+	var cap := int(general_value("pool_max", 6))
+	for f in factions:
+		if f.forages:
+			continue
+		for _i in grow:
+			if f.general_pool.size() >= cap:
+				break
+			f.general_pool.append(next_general_name(f))
+			last_round_events.append({"kind": "general_pool", "owner_id": f.id, "name": f.general_pool.back()})
 
 
 ## The city tile if it is free, otherwise the nearest free walkable tile.
@@ -2279,6 +2667,7 @@ func attack(u: Unit, target: Vector2i) -> Dictionary:
 	var defender: Unit = eng["unit"]
 	if defender != null:
 		_battle_morale(defender, not won, (report["defender_lost"] as Array).size())
+	_battle_xp(u, eng, won, report)
 	var camp: Camp = eng["camp"]
 	if camp != null and r["walls"] >= 0.0:
 		camp.health = float(r["walls"])
@@ -2294,6 +2683,31 @@ func attack(u: Unit, target: Vector2i) -> Dictionary:
 	if battle_log.size() > 20:
 		battle_log.pop_front()
 	return report
+
+
+## Battle XP (generals.json battle_xp, units.json combat.veterancy), x the
+## season's xp_gain: every general and lieutenant of both armies gains `fight`,
+## the winners `win` on top, and so does every unit that lived through it.
+func _battle_xp(attacker: Unit, eng: Dictionary, won: bool, report: Dictionary) -> void:
+	var mult := xp_multiplier()
+	var gxp: Dictionary = general_value("battle_xp", {})
+	var uxp: Dictionary = veterancy()
+	var sides := [[attacker, won, eng["attacker"]["fighters"]], [eng["unit"], not won, eng["defender"]["fighters"]]]
+	var risen := 0
+	for side in sides:
+		var army: Unit = side[0]
+		var side_won: bool = side[1]
+		if army != null and army.type_id == "army":
+			var g := army_general(army)
+			if g != null:
+				for m in general_chain(g):
+					gain_general_xp(m, (float(gxp.get("fight", 0.0)) + (float(gxp.get("win", 0.0)) if side_won else 0.0)) * mult)
+		for f in side[2]:
+			var t: Troop = f["troop"]
+			if t.health > 0.0001 and gain_troop_xp(t, (float(uxp.get("fight", 0.0)) + (float(uxp.get("win", 0.0)) if side_won else 0.0)) * mult):
+				risen += 1
+	if risen > 0:
+		report["units_risen"] = risen
 
 
 func _target_name(eng: Dictionary) -> String:
@@ -2333,6 +2747,8 @@ func _battle_morale(u: Unit, won: bool, dead: int) -> void:
 	var m: Dictionary = battle_value("morale", {})
 	var change := float(m.get("win", 10.0)) if won else -float(m.get("loss", 15.0))
 	change -= float(m.get("per_casualty", 5.0)) * dead
+	var mb := morale_bonus(u)
+	change *= (1.0 + mb) if change > 0.0 else maxf(0.1, 1.0 - mb)
 	u.morale = clampf(u.morale + change, float(m.get("min", 0.0)), float(m.get("max", 200.0)))
 
 
@@ -2430,16 +2846,17 @@ func capture_city(city: City, new_owner: int) -> void:
 		if tile.city_id == city.id:
 			tile.owner_id = new_owner
 	for g in generals.duplicate():
-		if g.city_id != city.id or g.army_id >= 0:
+		if g.city_id != city.id or g.army_id >= 0 or g.superior_id >= 0:
 			continue
 		var refuge: City = null
 		for other in cities:
 			if other.owner_id == old and (refuge == null or Hex.distance(other.coord, city.coord) < Hex.distance(refuge.coord, city.coord)):
 				refuge = other
 		if refuge != null:
-			g.city_id = refuge.id
+			_place_chain(g, refuge.id, -1)
 		else:
-			generals.erase(g)
+			for m in general_chain(g):
+				generals.erase(m)
 	for d in units:
 		if d.type_id == "detachment" and d.home_city_id == city.id and d.owner_id != new_owner:
 			d.home_city_id = -1

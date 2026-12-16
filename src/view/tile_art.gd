@@ -15,6 +15,12 @@ var sprites := {}
 var rivers: Array = []
 ## Shore tiles: [{"name", "mask"}], mask = the sides that stay water.
 var coasts: Array = []
+## Inland lake shore tiles (low beach, Dec 15), the same shape.
+var lake_coasts: Array = []
+## River-mouth shore tiles: "<mask>_<river side>" -> sprite name.
+var estuaries := {}
+## The same for river mouths on inland lakes.
+var lake_estuaries := {}
 ## Names of the shore sprites, for is_shore.
 var _shore_names := {}
 ## Atlas rect of a plain white block, for untextured shapes.
@@ -45,8 +51,16 @@ func _init(view_config: Dictionary = {}, atlas_path: String = ATLAS_JSON) -> voi
 			"origin": Vector2(float(o[0]), float(o[1])),
 		}
 	rivers = parsed.get("rivers", [])
-	coasts = parsed.get("coasts", [])
-	for piece in coasts:
+	for piece in parsed.get("coasts", []):
+		if bool(piece.get("lake", false)):
+			lake_coasts.append(piece)
+		else:
+			coasts.append(piece)
+		_shore_names[str(piece["name"])] = true
+		_shore_names[str(piece["name"]) + "@winter"] = true
+	for piece in parsed.get("estuaries", []):
+		var into: Dictionary = lake_estuaries if bool(piece.get("lake", false)) else estuaries
+		into["%d_%d" % [int(piece["mask"]), int(piece["river"])]] = str(piece["name"])
 		_shore_names[str(piece["name"])] = true
 		_shore_names[str(piece["name"]) + "@winter"] = true
 
@@ -90,8 +104,8 @@ func terrain_sprite(terrain: String, c: Vector2i, winter: bool, improvement: Str
 		name = str(bases[improvement])
 	elif terrain == "river":
 		name = river_sprite(river_strong, river_weak)
-	elif coast_water >= 0 and coast_sprite(coast_water) != "":
-		name = coast_sprite(coast_water)
+	elif coast_water >= 0 and coast_sprite(coast_water, terrain == "lake") != "":
+		name = coast_sprite(coast_water, terrain == "lake")
 	else:
 		var by_terrain: Dictionary = rules.get("terrain", {})
 		var options: Array = by_terrain.get(terrain, [rules.get("fallback", "grass")])
@@ -116,6 +130,17 @@ func river_sprite(strong: int, weak: int) -> String:
 	return best if best != "" else str(rules.get("fallback", "grass"))
 
 
+## The river-mouth shore tile for a tile whose water sides are `water` with a
+## river coming in through side `river` (a land side), or "" when none is baked.
+## `lake` picks the inland lake version (low banks).
+func estuary_sprite(water: int, river: int, winter: bool = false, lake: bool = false) -> String:
+	var table: Dictionary = lake_estuaries if lake and not lake_estuaries.is_empty() else estuaries
+	var name: String = table.get("%d_%d" % [water & 63, river], "")
+	if name != "" and winter and sprites.has(name + "@winter"):
+		return name + "@winter"
+	return name
+
+
 ## True for a shore sprite (land and water in one tile), summer or winter.
 func is_shore(sprite_name: String) -> bool:
 	return _shore_names.has(sprite_name)
@@ -124,13 +149,15 @@ func is_shore(sprite_name: String) -> bool:
 ## The shore piece whose water sides match `water` (bit d = Hex.DIRECTIONS[d]
 ## is a water neighbour) on at least `coast_min_match` of the 6 sides (view.json
 ## tile_art), best match first; "" when none is close (open water stays plain).
-func coast_sprite(water: int) -> String:
+## `lake` picks the inland lake version (low beach).
+func coast_sprite(water: int, lake: bool = false) -> String:
 	if water & 63 == 63:
 		return ""
+	var pieces: Array = lake_coasts if lake and not lake_coasts.is_empty() else coasts
 	var need := int(rules.get("coast_min_match", 5))
 	var best := ""
 	var best_score := -1
-	for piece in coasts:
+	for piece in pieces:
 		var score := 6 - _bits(int(piece["mask"]) ^ water)
 		if score > best_score or (score == best_score and str(piece["name"]) < best):
 			best_score = score
