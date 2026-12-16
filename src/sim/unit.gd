@@ -36,6 +36,12 @@ var starving_rounds: int = 0
 var supply: String = ""
 ## Road order (engineers and combat engineers): lay road tile by tile to road_to.
 var laying_road: bool = false
+## Savage bands (build step 9): the kind of band ("" for everyone else, a
+## savages.json bands key or "rebels"), the lair or city it came from, and for
+## rebels the rounds left before they disband.
+var band_kind: String = ""
+var band_home: Vector2i = Vector2i.ZERO
+var band_rounds: int = 0
 var road_to: Vector2i = Vector2i.ZERO
 ## March order (build step 5, piece 5): the piece walks toward march_to at
 ## the start of every round until it arrives or the way is blocked.

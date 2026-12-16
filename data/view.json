@@ -72,7 +72,9 @@
       "siege": "unit_siege",
       "army": "unit_general",
       "combat_engineer": "unit_combat_engineer",
-      "worker_boat": "unit_worker_boat"
+      "worker_boat": "unit_worker_boat",
+      "unit_savage": "unit_savage",
+      "unit_savage_barbarian": "unit_savage_barbarian"
     },
     "lairs": [
       "lair_a",

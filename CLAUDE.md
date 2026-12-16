@@ -101,7 +101,9 @@ CI (`.github/workflows/tests.yml`) runs the same tests on every push.
    ("general" = commander and "lieutenant" = officer in the design doc; every army has a general whose level caps it at up to 6 units.
    Built Dec 15 with placeholder numbers, tests/test_commanders.gd. Not yet: ransom/execute/interrogate of captured
    generals, skills that hide morale or stamina from previews, units rising a tier (waits for military tech, step 13))
-9. [ ] Savages and lair spawning
+9. [x] Savages and lair spawning
+   (src/sim/savages.gd + data/savages.json, tests/test_savages.gd; built Dec 16 with placeholder numbers. Not yet: bands
+   turning into mercenaries (step 10), savage AI beyond attack/march/ravage/wander, real werewolf/ogre/goblin models)
 10. [ ] Mercenaries and the bounty purse
 11. [ ] City states (mini-AI)
 12. [ ] Rival player AI
@@ -466,6 +468,29 @@ Merged districts and water (Dec 16, Arlo; numbers in data/improvements.json `mer
   the gold fades off it (`merge_fx`: dissolve, reveal, sparks). The "merged" event names the
   improvement that merged.
 - Tests: tests/test_districts_water.gd.
+
+Savages (step 9, Dec 16; numbers in data/savages.json, rules in its `_notes`):
+- The Savages are one extra faction (`GameState.savage_faction()`, `Faction.is_savage`) set up by
+  `Savages.place_lairs` on every lair tile the map generator marks. A lair is a `Camp` with
+  `lair_kind` (barbarians, goblins, ogres; picked from its coordinate) and guard units; armies attack
+  it like a camp, and when it falls `Savages.clear_lair` pays `clear_reward` before `destroy_camp`.
+- Spawning (`Savages.spawn_from_lairs`, after Supply.resolve): a lair wakes once another faction's
+  city is within `wake_range`; no band before `first_spawn_round`; then one band every `spawn_every`
+  rounds (`winter_spawn_every` in winter, when werewolf bands join), `bands_per_lair` per lair,
+  `max_bands` on the map. A band is a general (its kind's chief, levelled until `army_cap` fits)
+  with `band_size` units, growing every `grow_every` rounds. Units carry `band_kind`, `band_home`
+  and `band_rounds`.
+- Turns (`Savages.take_turn`, start of end-of-round): attack a reachable target in `aggro_range`,
+  else march toward one, else ravage the improved tile it stands on, else wander near home. Bands
+  ignore their own lairs and a city they plundered within `plunder_cooldown` unless an army is in it.
+  Bands kill unescorted pieces (settlers, engineers, boats) they catch.
+- A savage win against a city is `Savages.plunder`, not a capture: gold share, people, morale,
+  `City.plundered_round`.
+- Rebels: `Savages.spawn_rebels` turns `City.rebels` into rebel bands near the city; they disband
+  after `rebels.savage_rounds` (step 10 will turn them into mercenaries).
+- Art: `unit_savage_barbarian` and `unit_savage` figures in kaykit_bake.json characters; lairs draw
+  no camp tent (the map's skeleton lair props stand in). main.gd `_savage_news` writes the news lines.
+- Tests: tests/test_savages.gd.
 
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

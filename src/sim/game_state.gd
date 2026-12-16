@@ -19,6 +19,7 @@ const General = preload("res://src/sim/general.gd")
 const Camp = preload("res://src/sim/camp.gd")
 const Supply = preload("res://src/sim/supply.gd")
 const Battle = preload("res://src/sim/battle.gd")
+const Savages = preload("res://src/sim/savages.gd")
 
 ## "No tile" for functions that return a coordinate.
 const NO_TILE := Vector2i(-99999, -99999)
@@ -1208,6 +1209,8 @@ func army_city(u: Unit) -> City:
 
 ## Display name of a map piece: "Aldric Vane's army", or the unit type's name.
 func unit_label(u: Unit) -> String:
+	if u.band_kind != "":
+		return Savages.band_name(self, u)
 	if u.type_id == "army":
 		var g := army_general(u)
 		return ("%s's army" % g.general_name) if g != null else "Army"
@@ -1735,7 +1738,11 @@ func _break_up_army(u: Unit) -> City:
 		if city.owner_id == u.owner_id and (home == null or Hex.distance(city.coord, u.coord) < Hex.distance(home.coord, u.coord)):
 			home = city
 	if g != null:
-		_place_chain(g, home.id if home != null else -1, -1)
+		if home == null and is_savage(u.owner_id):
+			for m in general_chain(g):
+				generals.erase(m)
+		else:
+			_place_chain(g, home.id if home != null else -1, -1)
 	remove_unit(u)
 	return home
 
@@ -2922,6 +2929,9 @@ func _after_win(u: Unit, eng: Dictionary, report: Dictionary) -> void:
 		report["taken"] = data.unit_name(other.type_id)
 		remove_unit(other)
 	var city: City = eng["city"]
+	if city != null and is_savage(u.owner_id):
+		Savages.plunder(self, u, city, report)
+		city = null
 	if city != null:
 		report["taken_from_reserve"] = city.reserve.size()
 		capture_city(city, u.owner_id)
@@ -2940,6 +2950,8 @@ func _after_win(u: Unit, eng: Dictionary, report: Dictionary) -> void:
 		report["wall_damage"] = float(report.get("wall_damage", 0.0)) + hit
 		if camp.health <= 0.0001:
 			report["camp_destroyed"] = true
+			if camp.lair_kind != "":
+				Savages.clear_lair(self, camp, u.owner_id, report)
 			destroy_camp(camp)
 
 
@@ -3037,7 +3049,33 @@ func pillage_road(u: Unit) -> bool:
 	return true
 
 
-# --- Debug enemies (until savages, step 9, and rival AI, step 12) ---
+# --- Savages (build step 9; rules in src/sim/savages.gd, numbers in data/savages.json) ---
+
+## The Savages faction, made on first use: it forages (no supply) and never
+## takes a player's turn; its bands act in Savages.take_turn.
+func savage_faction() -> Faction:
+	for f in factions:
+		if f.is_savage:
+			return f
+	var s: Dictionary = data.savages
+	var f := add_faction(str(s.get("faction_name", "Savages")), str(s.get("race", "humans")), str(s.get("color", "#8a2a22")), false)
+	f.forages = true
+	f.is_savage = true
+	return f
+
+
+func is_savage(owner_id: int) -> bool:
+	var f := get_faction(owner_id)
+	return f != null and f.is_savage
+
+
+## A savage lair on `c` (a camp of the Savages faction), or null.
+func lair_at(c: Vector2i) -> Camp:
+	var camp := camp_at(c)
+	return camp if camp != null and camp.lair_kind != "" else null
+
+
+# --- Debug enemies (until rival AI, step 12) ---
 
 ## A "Raiders (debug)" faction to fight: it has no cities to feed it, so it
 ## lives off the land (Faction.forages) and never takes a turn.
@@ -3128,6 +3166,8 @@ func end_round() -> void:
 
 func _resolve_end_of_round() -> void:
 	last_round_events.clear()
+	# Build step 9: savage bands act before the round resolves (src/sim/savages.gd).
+	Savages.take_turn(self)
 	# Food production and consumption use the season of the round just played.
 	# Stamina, morale and rebellion rolls resolve here too (doc section 8).
 	# Production rates are taken before anything changes, so this round's
@@ -3147,6 +3187,9 @@ func _resolve_end_of_round() -> void:
 	_advance_generals()
 	# Build step 6: supply connectivity, feeding and starvation (src/sim/supply.gd).
 	Supply.resolve(self)
+	if Savages.enabled(self):
+		Savages.spawn_rebels(self)
+		Savages.spawn_from_lairs(self)
 
 
 func _begin_round() -> void:

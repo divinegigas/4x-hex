@@ -17,6 +17,10 @@ var food: float = 0.0
 ## Whether last turn's supply check found it connected, and whether it ever was.
 var connected: bool = false
 var ever_connected: bool = false
+## Savage lairs (build step 9) are camps of the Savages faction: lair_kind is
+## the savages.json band kind it sends out ("" for an ordinary camp).
+var lair_kind: String = ""
+var last_spawn_round: int = -1000
 
 
 func _init(camp_id: int = 0, display_name: String = "", owner: int = -1, at: Vector2i = Vector2i.ZERO, hp: float = 100.0) -> void:

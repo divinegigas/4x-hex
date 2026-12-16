@@ -10,6 +10,7 @@ const CameraController = preload("res://src/view/camera_controller.gd")
 const Hud = preload("res://src/ui/hud.gd")
 const Hex = preload("res://src/sim/hex.gd")
 const Supply = preload("res://src/sim/supply.gd")
+const Savages = preload("res://src/sim/savages.gd")
 const SeasonFx = preload("res://src/view/season_fx.gd")
 const Music = preload("res://src/audio/music.gd")
 const UiStyle = preload("res://src/ui/ui_style.gd")
@@ -560,6 +561,10 @@ func _on_end_round() -> void:
 					news.append("%s found the road's way blocked and stopped" % rname)
 		elif e["kind"] == "border":
 			news.append("%s's border took in another tile" % where)
+		else:
+			var line := _savage_news(e, where)
+			if line != "":
+				news.insert(0, line)
 	if not news.is_empty():
 		hud.show_message(" · ".join(news))
 
@@ -1788,6 +1793,38 @@ func _last_battle(army) -> Dictionary:
 	return {}
 
 
+## A line of news about savages that touches the player, or "".
+func _savage_news(e: Dictionary, where: String) -> String:
+	match str(e["kind"]):
+		"savage_band":
+			var c: Vector2i = e["coord"]
+			if state.map.get_tile(c) != null and state.map.get_tile(c).owner_id == 0:
+				return "A band of %s came out of the %s on your land" % [state.unit_label(state.get_unit(int(e["unit_id"]))).to_lower(), str(e.get("lair", "lair")).to_lower()]
+		"rebel_band":
+			return "Rebels left %s and took to the hills as savages" % where if int(state.get_city(int(e["city_id"])).owner_id) == 0 else ""
+		"ravaged":
+			if int(e.get("owner_id", -1)) == 0:
+				var t = state.map.get_tile(e["coord"])
+				return "Savages ravaged a %s" % data.improvement_name(t.improvement).to_lower() if t != null and t.improvement != "" else "Savages ravaged your land"
+		"savage_attack":
+			var r: Dictionary = e["report"]
+			if int(r["defender_owner"]) != 0:
+				return ""
+			var them := str(r.get("attacker_name", "Savages"))
+			if r.get("plundered", false):
+				var gold := roundi(float(r.get("gold_taken", 0.0)))
+				var people := roundi(float(r.get("people_taken", 0.0)))
+				if gold <= 0 and people <= 0:
+					return "%s broke into %s but found little to take" % [them, str(r.get("defender_name", "a city"))]
+				return "%s plundered %s: %d gold and %d %s taken" % [them, str(r.get("defender_name", "a city")), gold, people, "person" if people == 1 else "people"]
+			if r.has("taken") and not r.has("exchanges"):
+				return "%s caught and killed your %s" % [them, str(r["taken"]).to_lower()]
+			if r["winner"] == "attacker":
+				return "%s beat %s" % [them, str(r.get("defender_name", "your army"))]
+			return "%s attacked %s and were beaten back" % [them, str(r.get("defender_name", "your army"))]
+	return ""
+
+
 ## One or two sentences on how a battle went.
 func _battle_text(r: Dictionary) -> String:
 	var foe := str(r.get("defender_name", "them"))
@@ -1810,7 +1847,10 @@ func _battle_text(r: Dictionary) -> String:
 		parts.append("%s is yours" % foe)
 	if r.has("food_taken"):
 		parts.append("took %d food" % roundi(float(r["food_taken"])))
-	if r.get("camp_destroyed", false):
+	if r.get("lair_cleared", false):
+		var gold := roundi(float(r.get("reward", {}).get("gold", 0.0)))
+		parts.append("the lair is cleared for good%s" % ((", +%d gold" % gold) if gold > 0 else ""))
+	elif r.get("camp_destroyed", false):
 		parts.append("the camp is destroyed")
 	if r.has("taken"):
 		parts.append("captured their %s" % str(r["taken"]).to_lower())
@@ -1916,14 +1956,20 @@ func _describe_tile(c: Vector2i) -> String:
 			if unit.type_id == "army":
 				lines.append("%d unit%s: %s" % [unit.troops.size(), "" if unit.troops.size() == 1 else "s", _troop_summary(unit.troops)])
 	var camp = state.camp_at(c)
-	if camp != null:
+	if camp != null and camp.lair_kind != "":
+		lines.append("%s  ·  savage lair  ·  {health %d / %d}  ·  guards: %s" % [camp.camp_name, roundi(camp.health), roundi(camp.max_health),
+			_troop_summary(camp.garrison) if not camp.garrison.is_empty() else "none"])
+		lines.append("Sends out %s while a city is within %d tiles. Clear it for good to take %d gold." % [
+			str(Savages.band_def(state, camp.lair_kind).get("name", "bands")).to_lower(),
+			int(data.savages.get("lair", {}).get("wake_range", 14)), int(data.savages.get("clear_reward", {}).get("gold", 0))])
+	elif camp != null:
 		lines.append("%s  ·  {health %d / %d}  ·  garrison %d / %d" % [camp.camp_name, roundi(camp.health), roundi(camp.max_health), camp.garrison.size(), state.garrison_cap(camp)])
 		var net: Dictionary = state.supply_network(camp.owner_id)
 		var link: String = "on a supply line" if net["connected"].has(camp.id) else "[color=#%s]cut off: no road back to a city[/color]" % UiStyle.BAD.to_html(false)
 		lines.append("Store {food %d / %d}  ·  %s" % [roundi(camp.food), roundi(Supply.camp_storage(state)), link])
 		if not camp.garrison.is_empty():
 			lines.append(_troop_summary(camp.garrison))
-	if tile.savage_spawn:
+	if tile.savage_spawn and camp == null:
 		lines.append("Savage lair")
 	if tile.is_ravaged():
 		lines.append("Ravaged: %d more season(s)" % tile.ravaged_seasons)

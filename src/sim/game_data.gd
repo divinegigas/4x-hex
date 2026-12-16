@@ -28,6 +28,8 @@ var camps: Dictionary = {}
 var supply: Dictionary = {}
 ## battle.json: auto-resolved battles, raids and pillage (build step 7).
 var battle: Dictionary = {}
+## savages.json: lairs, savage bands and rebels (build step 9).
+var savages: Dictionary = {}
 ## City improvements (improvements.json "improvements").
 var improvements: Dictionary = {}
 ## The whole improvements.json (its "clearing" block too).
@@ -58,6 +60,7 @@ func _init(data_dir: String = "res://data") -> void:
 	camps = _load_json(data_dir.path_join("camps.json"))
 	supply = _load_json(data_dir.path_join("supply.json"))
 	battle = _load_json(data_dir.path_join("battle.json"))
+	savages = _load_json(data_dir.path_join("savages.json"))
 	improvement_doc = _load_json(data_dir.path_join("improvements.json"))
 	improvements = improvement_doc.get("improvements", {})
 	_validate()
@@ -283,6 +286,31 @@ func merged_name(merged_id: String) -> String:
 	return str(merged_rule(merged_id).get("name", merged_id.capitalize()))
 
 
+## savages.json: every band's units are combat unit types, lair kinds name bands.
+func _validate_savages(errors: Array) -> void:
+	if savages.is_empty():
+		return
+	var band_defs: Dictionary = savages.get("bands", {})
+	var all := band_defs.duplicate()
+	all["rebels"] = savages.get("rebels", {})
+	for k in all:
+		var mix: Array = (all[k] as Dictionary).get("units", [])
+		if mix.is_empty():
+			errors.append("savages.json: band '%s' has no units" % k)
+		for t in mix:
+			if not units.has(str(t)) or str(units[t].get("class", "")) != "combat":
+				errors.append("savages.json: band '%s' uses '%s', which is not a combat unit" % [k, t])
+	for k in savages.get("lair_kinds", []):
+		if not band_defs.has(str(k)):
+			errors.append("savages.json: lair kind '%s' is not a band" % k)
+	var wk := str(savages.get("winter_kind", ""))
+	if wk != "" and not band_defs.has(wk):
+		errors.append("savages.json: winter kind '%s' is not a band" % wk)
+	for t in (savages.get("lair", {}) as Dictionary).get("guards", []):
+		if not units.has(str(t)):
+			errors.append("savages.json: lair guard '%s' is not a unit" % t)
+
+
 func _load_json(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		errors.append("Missing data file: %s" % path)
@@ -416,6 +444,7 @@ func _validate() -> void:
 			errors.append("battle.json: missing '%s'" % key)
 	if int(battle.get("exchanges", 1)) < 1:
 		errors.append("battle.json: exchanges must be at least 1")
+	_validate_savages(errors)
 	if float(battle.get("break_share", 0.4)) < 0.0 or float(battle.get("break_share", 0.4)) >= 1.0:
 		errors.append("battle.json: break_share must be from 0 up to (not including) 1")
 	for side in battle.get("season", {}):

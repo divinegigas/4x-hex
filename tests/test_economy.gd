@@ -136,7 +136,7 @@ func test_game_setup_founds_capital_on_good_site() -> void:
 	var data := GameData.new()
 	var map := MapGenerator.generate(data, 2024)
 	var state := GameSetup.start(data, map)
-	check_eq(state.factions.size(), 1)
+	check_eq(state.factions.filter(func(f) -> bool: return f.is_player).size(), 1)
 	check_eq(state.cities.size(), 1)
 	var city := state.cities[0]
 	var tile := map.get_tile(city.coord)
