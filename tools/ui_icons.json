@@ -50,5 +50,9 @@
   "engineer": "lorc/hammer-nails",
   "combat_engineer": "lorc/spade",
   "army": "delapouite/knight-banner",
-  "detachment": "lorc/walking-boot"
+  "detachment": "lorc/walking-boot",
+  "dock": "delapouite/wooden-pier",
+  "fishery": "lorc/fishing-net",
+  "pearl_farm": "delapouite/oyster-pearl",
+  "worker_boat": "delapouite/fishing-boat"
 }

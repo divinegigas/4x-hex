@@ -71,7 +71,8 @@
       "ranged": "unit_ranged",
       "siege": "unit_siege",
       "army": "unit_general",
-      "combat_engineer": "unit_combat_engineer"
+      "combat_engineer": "unit_combat_engineer",
+      "worker_boat": "unit_worker_boat"
     },
     "lairs": [
       "lair_a",
@@ -106,6 +107,40 @@
     "speed": 6.0,
     "tile_time": 0.45,
     "brighten": 0.12
+  },
+  "merged_ground": {
+    "_why": "Arlo, Dec 16: a merged building should read as one larger tile. Its three tiles get one ground colour (by merged building id) and a rim around the outside of the three; the grid lines between them are left out.",
+    "alpha": 0.45,
+    "colors": {
+      "great_farm": "#b08a3c",
+      "sawmill": "#5c4028",
+      "grand_market": "#6e6457",
+      "great_works": "#585258",
+      "festival_grounds": "#6a4a3a",
+      "default": "#6a5a44"
+    },
+    "rim": "#d9b45a",
+    "rim_alpha": 0.8,
+    "rim_width": 2.5,
+    "rim_inset": 0.95
+  },
+  "merge_fx": {
+    "_why": "Arlo, Dec 16: when three tiles merge they dissolve to gold and one larger tile replaces them. dissolve: seconds for the tiles and old buildings to turn gold; reveal: seconds for the gold to fade off the new building. sparks: gold motes rising off the tiles.",
+    "enabled": true,
+    "dissolve": 0.8,
+    "reveal": 1.0,
+    "color": "#f5c85c",
+    "glow": "#fff1b8",
+    "sparks": 18
+  },
+  "merged_label": {
+    "_why": "The merged building's own name (Large farm, Sawmill) on a small plate under it, hidden when zoomed far out.",
+    "enabled": true,
+    "font_px": 11,
+    "max_scale": 1.6,
+    "hide_below_zoom": 0.45,
+    "drop": 0.35,
+    "color": "#e8c46a"
   },
   "turn_transition": {
     "enabled": true,

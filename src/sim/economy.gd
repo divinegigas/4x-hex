@@ -97,16 +97,30 @@ static func improvement_effects(data, map, city) -> Dictionary:
 		var up: Dictionary = imp.get("upkeep", {})
 		for k in up:
 			upkeep[k] = float(upkeep.get(k, 0.0)) + float(up[k])
+		# Merged buildings (three alike side by side): more output, same upkeep.
+		var mult: float = data.merge_output(tile.merged)
 		if str(imp.get("kind", "")) == "district":
 			var y: Dictionary = imp.get("yields", {})
 			for k in y:
-				yields[k] = float(yields.get(k, 0.0)) + float(y[k])
-		production += float(imp.get("production", 0.0))
-		stamina += float(imp.get("stamina", 0.0))
-		var m := float(imp.get("morale", 0.0))
+				yields[k] = float(yields.get(k, 0.0)) + float(y[k]) * mult
+		production += float(imp.get("production", 0.0)) * mult
+		stamina += float(imp.get("stamina", 0.0)) * mult
+		var m := float(imp.get("morale", 0.0)) * mult
+		var label: String = str(imp.get("name", tile.improvement)) if tile.merged == "" else str(data.merged_name(tile.merged))
 		if m != 0.0:
-			var label := str(imp.get("name", tile.improvement))
 			morale[label] = float(morale.get(label, 0.0)) + m
+		if tile.merged != "" and tile.merge_key == c:
+			# A merged group's extra counts once, on its key tile.
+			var extra: Dictionary = data.merged_rule(tile.merged).get("extra", {})
+			for k in extra:
+				if k == "production":
+					production += float(extra[k])
+				elif k == "stamina":
+					stamina += float(extra[k])
+				elif k == "morale":
+					morale[label] = float(morale.get(label, 0.0)) + float(extra[k])
+				else:
+					yields[k] = float(yields.get(k, 0.0)) + float(extra[k])
 	return {"upkeep": upkeep, "yields": yields, "production": production, "stamina": stamina, "morale": morale}
 
 

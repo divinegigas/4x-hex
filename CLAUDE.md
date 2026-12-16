@@ -433,5 +433,39 @@ Step 8 (generals' bonuses and lieutenants, Dec 15; numbers in data/generals.json
 - UI: army card names lieutenants; the level tooltip lists the chain and summed bonuses; Split army,
   Join <army>, Appoint <general> actions; news lines for lieutenants and new pool names; debug "+ Level".
 
+Merged districts and water (Dec 16, Arlo; numbers in data/improvements.json `merges` and units.json):
+- Three of the same improvement merge when the third is finished (`GameState._try_merge` from
+  `place_improvement`): districts and farms when the three tiles all touch (`merge_shapes`, shape
+  "triangle"), docks in a straight row (shape "line") into a shipyard. Same city, none merged yet,
+  level ground (land within 0.25 terrain height, water the same terrain); ties go to the group whose
+  sorted coordinates come first. `Tile.merged` names the building, `Tile.merge_key` is the group's
+  lowest coordinate; `merge_members(c)` lists the three. A tile merges once.
+- Output: `GameData.merge_output` multiplies yields (Tile.stats for worked farms, Economy for
+  districts), production, stamina and morale; upkeep stays; a rule's `extra` counts once, on the key
+  tile. A shipyard's `naval_train_work` scales boats' `train_work(type, tier, city)`.
+- Water improvements (`water: true`: dock, fishery, pearl farm) go only on open water (coast, ocean,
+  lake, never rivers; validated); `needs_shore` = must touch land. Worker boats (`naval`, `sails`,
+  `builds_water`) build them; engineers build land ones (`GameData.unit_builds`). Boats move with
+  `can_enter` (their sails terrains, never into a city), used by `reachable`, `find_path(..., type_id)`
+  and `free_tile_near(at, type_id)`; a city trains them only with sailable water within 2 tiles.
+- Art: `kaykit_bake.json` `merged_buildings` lists each merged building's parts per shape (up, down,
+  line_e, line_ne, line_nw: member offsets from the front-most tile, which the map draws last); the
+  bake expands them into `<id>_<shape>` building entries rendered in a bigger `frame` at a lower
+  `supersample` (stored per sprite in the atlas index; `_add_sprite` honours it). The map draws the
+  big sprite on `TileArt.merge_anchor` and nothing on the other two (falls back to three single
+  buildings when the sprite is missing). Docks, fisheries, pearl farms and the worker boat are plain
+  entries. Extra models (docks, shipyard, workshop, ship, merchant cart, boat, haybale...) were copied
+  from the Medieval Hexagon SOURCE pack on branch kaykit-hex-extra (CC0) into tools/kaykit_source.
+- Dec 16 follow-up (Arlo's screenshot): lumber camps merge too, into a sawmill; the great farm is
+  shown as "Large farm" (ids unchanged). A merged building reads as one larger tile: its three tiles
+  get one ground colour and a gold rim around the outside, with no grid lines between them
+  (`MapView._add_merge_ground`, view.json `merged_ground`), and its name on a small plate
+  (`_draw_merged_labels`, `merged_label`). The large farm's three fields overlap into one field.
+  When a merge happens main.gd calls `MapView.play_merge(coord)`: the old buildings stay
+  (`_merge_hold`) while the tiles and buildings turn gold, then the big building replaces them and
+  the gold fades off it (`merge_fx`: dissolve, reveal, sparks). The "merged" event names the
+  improvement that merged.
+- Tests: tests/test_districts_water.gd.
+
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

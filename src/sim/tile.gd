@@ -14,6 +14,11 @@ var city_id: int = -1
 ## "" or "city", or an id from improvements.json ("farm", "mine", "lumber_camp",
 ## "market", ...). Camps and roads join in steps 5-6.
 var improvement: String = ""
+## The merged building this tile is part of (improvements.json "merges", e.g.
+## "grand_market"), or "". Three tiles merge; `merge_key` is the group's lowest
+## coordinate, the same on all three.
+var merged: String = ""
+var merge_key: Vector2i = Vector2i.ZERO
 ## Savage lair: savages spawn here (build step 9).
 var savage_spawn: bool = false
 ## Faction whose road runs over this tile (build step 6), or -1 for none.
@@ -65,8 +70,9 @@ func stats(data, season_id: String) -> Dictionary:
 		# District yields go to the city directly (Economy.improvement_effects).
 		if str(imp.get("kind", "")) != "district":
 			var adds: Dictionary = imp.get("yields", {})
+			var mult: float = data.merge_output(merged)
 			for k in adds:
-				out[k] = float(out.get(k, 0.0)) + float(adds[k])
+				out[k] = float(out.get(k, 0.0)) + float(adds[k]) * mult
 	out["passable"] = bool(out.get("passable", true))
 
 	var move_mult: float = data.season_value(season_id, "movement_cost", 1.0)

@@ -241,6 +241,48 @@ func improvement_name(id: String) -> String:
 	return str(improvement(id).get("name", id.capitalize()))
 
 
+## Water improvements (docks, fisheries, pearl farms) are built by worker boats.
+func is_water_improvement(id: String) -> bool:
+	return bool(improvement(id).get("water", false))
+
+
+## True when units of this type may build improvement `imp_id`
+## (engineers: land improvements, worker boats: water ones).
+func unit_builds(type_id: String, imp_id: String) -> bool:
+	var key := "builds_water" if is_water_improvement(imp_id) else "builds"
+	return bool(unit_type(type_id).get(key, false))
+
+
+## Ships and boats move only on the terrains in their `sails` list.
+func is_naval_unit(id: String) -> bool:
+	return bool(unit_type(id).get("naval", false))
+
+
+## The merge rule for an improvement (improvements.json "merges"), or {}.
+func merge_rule(imp_id: String) -> Dictionary:
+	return improvement_doc.get("merges", {}).get(imp_id, {})
+
+
+## The merge rule whose merged building is `merged_id` ("shipyard"), or {}.
+func merged_rule(merged_id: String) -> Dictionary:
+	var all: Dictionary = improvement_doc.get("merges", {})
+	for k in all:
+		if str(all[k].get("becomes", "")) == merged_id:
+			return all[k]
+	return {}
+
+
+## Output multiplier of a merged tile (1 when not merged).
+func merge_output(merged_id: String) -> float:
+	if merged_id == "":
+		return 1.0
+	return float(merged_rule(merged_id).get("output", 1.0))
+
+
+func merged_name(merged_id: String) -> String:
+	return str(merged_rule(merged_id).get("name", merged_id.capitalize()))
+
+
 func _load_json(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		errors.append("Missing data file: %s" % path)
@@ -399,16 +441,33 @@ func _validate() -> void:
 		for key in ["name", "terrains", "cost", "build_work"]:
 			if not imp.has(key):
 				errors.append("improvements.json: '%s' is missing '%s'" % [id, key])
-		if not ["farm", "mine", "lumber", "district"].has(str(imp.get("kind", ""))):
-			errors.append("improvements.json: '%s' kind must be farm, mine, lumber or district" % id)
+		if not ["farm", "mine", "lumber", "district", "fishery"].has(str(imp.get("kind", ""))):
+			errors.append("improvements.json: '%s' kind must be farm, mine, lumber, fishery or district" % id)
+		var on_water := bool(imp.get("water", false))
 		for t in imp.get("terrains", []):
 			if not terrains.has(str(t)):
 				errors.append("improvements.json: '%s' allows unknown terrain '%s'" % [id, t])
+			elif (terrain_water(str(t)) != "") != on_water or str(t) == "river":
+				errors.append("improvements.json: '%s' can't go on %s (water improvements go on open water, others on land)" % [id, t])
 		for block in ["cost", "yields", "upkeep"]:
 			var b: Dictionary = imp.get(block, {})
 			for k in b:
 				if not YIELD_KEYS.has(str(k)):
 					errors.append("improvements.json: '%s' %s has unknown resource '%s'" % [id, block, k])
+	var merges: Dictionary = improvement_doc.get("merges", {})
+	for id in merges:
+		var m: Dictionary = merges[id]
+		if not improvements.has(str(id)):
+			errors.append("improvements.json: merge for unknown improvement '%s'" % id)
+		if not ["triangle", "line"].has(str(m.get("shape", ""))):
+			errors.append("improvements.json: merge '%s' shape must be triangle or line" % id)
+		if str(m.get("becomes", "")) == "" or float(m.get("output", 0.0)) < 1.0:
+			errors.append("improvements.json: merge '%s' needs 'becomes' and an output of at least 1" % id)
+	for id in units:
+		if bool(units[id].get("naval", false)):
+			for t in units[id].get("sails", []):
+				if terrain_water(str(t)) == "" or str(t) == "river":
+					errors.append("units.json: '%s' sails on '%s', which is not open water" % [id, t])
 	var clearing: Dictionary = improvement_doc.get("clearing", {})
 	for t in clearing:
 		if not terrains.has(str(t)):

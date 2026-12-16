@@ -34,11 +34,13 @@ func test_improvement_data_loads() -> void:
 		check(float(data.improvement(id).get("build_work", 0)) >= 8.0, "%s takes work" % id)
 
 
-func test_no_improvement_on_water() -> void:
+func test_water_improvements_only_on_water() -> void:
 	var data := GameData.new()
 	for id in data.improvements:
+		var on_water := data.is_water_improvement(id)
 		for t in data.improvement(id).get("terrains", []):
-			check_eq(data.terrain_water(str(t)), "", "%s on %s" % [id, t])
+			check_eq(data.terrain_water(str(t)) != "", on_water, "%s on %s" % [id, t])
+			check(str(t) != "river", "%s not on a river" % id)
 
 
 func test_farm_refused_on_a_river() -> void:

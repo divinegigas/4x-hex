@@ -9,8 +9,12 @@ const ATLAS_PNG := "res://assets/tiles/kaykit_atlas.png"
 
 ## Atlas pixels per world pixel.
 var supersample := 1.5
-## name -> {"rect": Rect2 (atlas pixels), "origin": Vector2 (tile centre inside rect)}
+## name -> {"rect": Rect2 (atlas pixels), "origin": Vector2 (tile centre inside rect),
+## "supersample": atlas pixels per world pixel for this sprite}
 var sprites := {}
+## Merged buildings (Dec 15): shape name -> the member tiles as axial offsets
+## from the tile the big sprite is drawn on (tools/kaykit_bake.json merged_buildings).
+var merged_shapes := {}
 ## [{"name": String, "mask": int}] river sprites and the hex sides their water reaches.
 var rivers: Array = []
 ## Shore tiles: [{"name", "mask"}], mask = the sides that stay water.
@@ -49,7 +53,15 @@ func _init(view_config: Dictionary = {}, atlas_path: String = ATLAS_JSON) -> voi
 		sprites[name] = {
 			"rect": Rect2(float(r[0]), float(r[1]), float(r[2]), float(r[3])),
 			"origin": Vector2(float(o[0]), float(o[1])),
+			"supersample": float(raw[name].get("supersample", supersample)),
 		}
+	var shapes: Dictionary = parsed.get("merged_shapes", {})
+	for shape in shapes:
+		var offs: Array[Vector2i] = []
+		for m in shapes[shape]:
+			offs.append(Vector2i(int(m[0]), int(m[1])))
+		offs.sort_custom(_coord_less)
+		merged_shapes[shape] = offs
 	rivers = parsed.get("rivers", [])
 	for piece in parsed.get("coasts", []):
 		if bool(piece.get("lake", false)):
@@ -76,7 +88,7 @@ static func unit_role(type_id: String, unit_def: Dictionary) -> String:
 	var cls := str(unit_def.get("class", ""))
 	if cls == "combat":
 		return "combat"
-	if cls == "support" or unit_def.has("builds") or unit_def.has("builds_camps"):
+	if cls == "support" or unit_def.has("builds") or unit_def.has("builds_water") or unit_def.has("builds_camps"):
 		return "support"
 	if unit_def.has("founds_city"):
 		return "settler"
@@ -192,6 +204,45 @@ func building_sprite(kind: String, banner: Color) -> String:
 			best_d = d
 			best = name
 	return best
+
+
+static func _coord_less(a: Vector2i, b: Vector2i) -> bool:
+	return a.y < b.y or (a.y == b.y and a.x < b.x)
+
+
+## The member a merged building is drawn on: the front-most (highest row, then
+## furthest right), which the map draws last of the three.
+static func merge_anchor(members: Array) -> Vector2i:
+	var best: Vector2i = members[0]
+	for m in members:
+		if _coord_less(best, m):
+			best = m
+	return best
+
+
+## The shape name ("up", "down", "line_e", ...) of three member tiles, or "".
+func merged_shape(members: Array) -> String:
+	if members.size() != 3:
+		return ""
+	var anchor := merge_anchor(members)
+	var offs: Array[Vector2i] = []
+	for m in members:
+		offs.append(Vector2i(m) - anchor)
+	offs.sort_custom(_coord_less)
+	for shape in merged_shapes:
+		if merged_shapes[shape] == offs:
+			return shape
+	return ""
+
+
+## The big sprite for a merged building ("<merged>_<shape>" in the colour
+## nearest the banner), or "" when the atlas has none (the map then draws the
+## three buildings on their own).
+func merged_sprite(merged_id: String, members: Array, banner: Color) -> String:
+	var shape := merged_shape(members)
+	if shape == "":
+		return ""
+	return building_sprite("%s_%s" % [merged_id, shape], banner)
 
 
 ## The military camp sprite (tile_art.camp), or "" when the atlas has none.

@@ -537,6 +537,19 @@ func is_walkable(c: Vector2i) -> bool:
 	return bool(tile.stats(data, season())["passable"])
 
 
+## Can a unit of this type enter `c` (ignoring other pieces)? Boats sail the
+## open water in their `sails` list and never into a city; everyone else walks
+## where is_walkable allows. type_id "" means a walker.
+func can_enter(type_id: String, c: Vector2i) -> bool:
+	if type_id != "" and data.is_naval_unit(type_id):
+		var tile := map.get_tile(c)
+		if tile == null or city_at(c) != null:
+			return false
+		var sails: Array = data.unit_type(type_id).get("sails", [])
+		return sails.has(tile.terrain)
+	return is_walkable(c)
+
+
 ## Season-adjusted cost of stepping into `c`.
 func move_cost(c: Vector2i) -> float:
 	return float(map.get_tile(c).stats(data, season())["move_cost"])
@@ -565,7 +578,7 @@ func reachable(u: Unit) -> Dictionary:
 		if left <= 0.0:
 			continue
 		for n in map.neighbors_of(c):
-			if not is_walkable(n) or (unit_at(n) != null and n != u.coord) or blocks(u.owner_id, n):
+			if not can_enter(u.type_id, n) or (unit_at(n) != null and n != u.coord) or blocks(u.owner_id, n):
 				continue
 			var after := maxf(0.0, left - move_cost(n))
 			if not best.has(n) or after > float(best[n]):
@@ -627,6 +640,8 @@ func can_train(city: City, type_id: String, tier: int = 1) -> String:
 	if city.training != "":
 		var left := training_rounds_left(city)
 		return "Already training %s (%d turn%s left)" % [data.unit_name(city.training), left, "" if left == 1 else "s"]
+	if data.is_naval_unit(type_id) and not _has_water_near(city.coord, type_id, 2):
+		return "Needs open water within 2 tiles of %s" % city.city_name
 	var pop_cost := float(t.get("train_population", 0.0))
 	var keep := float(t.get("min_city_population_after_training", 1.0))
 	if city.population - pop_cost < keep:
@@ -650,21 +665,26 @@ func start_training(city: City, type_id: String, tier: int = 1) -> bool:
 
 
 ## Production a unit type needs (higher tiers need more, like their cost).
-func train_work(type_id: String, tier: int = 1) -> float:
+## Boats need less in a city with a shipyard (merge rule "naval_train_work").
+func train_work(type_id: String, tier: int = 1, city: City = null) -> float:
 	var mult := pow(1.0 + data.combat_value("cost_growth_per_tier", 0.5), maxi(0, tier - 1))
+	if city != null and data.is_naval_unit(type_id):
+		var yard := city_merged_building(city, "shipyard")
+		if yard != "":
+			mult *= float(data.merged_rule(yard).get("naval_train_work", 1.0))
 	return maxf(1.0, float(data.unit_type(type_id).get("train_work", 1.0)) * mult)
 
 
 ## Rounds a unit type would take to train in `city` at its current production.
 func train_rounds(type_id: String, city: City, tier: int = 1) -> int:
-	return rounds_for(city, train_work(type_id, tier))
+	return rounds_for(city, train_work(type_id, tier, city))
 
 
 ## Rounds until the city's current training finishes (0 when idle).
 func training_rounds_left(city: City) -> int:
 	if city.training == "":
 		return 0
-	return rounds_for(city, train_work(city.training, city.training_tier) - city.training_progress)
+	return rounds_for(city, train_work(city.training, city.training_tier, city) - city.training_progress)
 
 
 # --- Combat units (build step 5): stats and the city reserve ---
@@ -1339,9 +1359,10 @@ func disband_army(u: Unit) -> bool:
 ## Cheapest walkable route from `from` to `to` (both included), using
 ## season-adjusted move costs. Tiles with other pieces on them are blocked,
 ## except the goal itself and tiles in `allow`. Empty when there is no route.
-func find_path(from: Vector2i, to: Vector2i, allow: Array = [], owner_id: int = -1) -> Array[Vector2i]:
+## `type_id` picks who travels: boats keep to water (can_enter); "" walks.
+func find_path(from: Vector2i, to: Vector2i, allow: Array = [], owner_id: int = -1, type_id: String = "") -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
-	if map.get_tile(to) == null or not is_walkable(to) or blocks(owner_id, to):
+	if map.get_tile(to) == null or not can_enter(type_id, to) or blocks(owner_id, to):
 		return out
 	if from == to:
 		out.append(from)
@@ -1371,7 +1392,7 @@ func find_path(from: Vector2i, to: Vector2i, allow: Array = [], owner_id: int = 
 			if step_cost.has(n):
 				sc = step_cost[n]
 			else:
-				sc = move_cost(n) if is_walkable(n) and not blocks(owner_id, n) else -1.0
+				sc = move_cost(n) if can_enter(type_id, n) and not blocks(owner_id, n) else -1.0
 				step_cost[n] = sc
 			if sc < 0.0:
 				continue
@@ -1462,7 +1483,7 @@ func march_path(u: Unit, dest: Vector2i) -> Array[Vector2i]:
 	var none: Array[Vector2i] = []
 	if dest == u.coord or (unit_at(dest) != null) or u.type_id == "detachment" or u.job != "":
 		return none
-	return find_path(u.coord, dest, [], u.owner_id)
+	return find_path(u.coord, dest, [], u.owner_id, u.type_id)
 
 
 ## For each tile of `path`, the round the piece gets there: 1 is this round
@@ -2174,16 +2195,26 @@ func _advance_generals() -> void:
 			last_round_events.append({"kind": "general_pool", "owner_id": f.id, "name": f.general_pool.back()})
 
 
-## The city tile if it is free, otherwise the nearest free walkable tile.
-func free_tile_near(at: Vector2i) -> Variant:
-	for radius in range(0, 4):
+## The city tile if it is free, otherwise the nearest free tile a unit of
+## `type_id` can stand on (boats: open water), out to `max_radius`.
+func free_tile_near(at: Vector2i, type_id: String = "", max_radius: int = 3) -> Variant:
+	for radius in range(0, max_radius + 1):
 		var ring: Array[Vector2i] = [at]
 		if radius > 0:
 			ring = Hex.ring(at, radius)
 		for c in ring:
-			if map.get_tile(c) != null and is_walkable(c) and unit_at(c) == null:
+			if map.get_tile(c) != null and can_enter(type_id, c) and unit_at(c) == null:
 				return c
 	return null
+
+
+## Is there water a boat of `type_id` could sail within `radius` of `at`
+## (taken or not)?
+func _has_water_near(at: Vector2i, type_id: String, radius: int) -> bool:
+	for c in Hex.within(at, radius):
+		if map.get_tile(c) != null and can_enter(type_id, c):
+			return true
+	return false
 
 
 ## End of round: training gains the city's production rate (`rates`: city id
@@ -2193,7 +2224,7 @@ func _advance_training(rates: Dictionary) -> Array[Unit]:
 	for city in cities:
 		if city.training == "":
 			continue
-		var work := train_work(city.training, city.training_tier)
+		var work := train_work(city.training, city.training_tier, city)
 		if city.training_progress < work:
 			city.training_progress = minf(work, city.training_progress + float(rates.get(city.id, 0.0)))
 		if city.training_progress < work - 0.0001:
@@ -2207,7 +2238,7 @@ func _advance_training(rates: Dictionary) -> Array[Unit]:
 			city.training_tier = 1
 			city.training_progress = 0.0
 			continue
-		var spot = free_tile_near(city.coord)
+		var spot = free_tile_near(city.coord, city.training)
 		if spot == null:
 			continue  # Waits until a tile frees up.
 		var fresh := spawn_unit(city.owner_id, city.training, spot)
@@ -2284,6 +2315,14 @@ func can_place_improvement(city: City, improvement_id: String, at: Vector2i) -> 
 	var allowed: Array = imp.get("terrains", [])
 	if not allowed.has(tile.terrain):
 		return "%s can't go on %s" % [imp.get("name", improvement_id), data.terrain_name(tile.terrain).to_lower()]
+	if bool(imp.get("needs_shore", false)):
+		var shore := false
+		for n in map.neighbors_of(at):
+			if data.terrain_water(map.get_tile(n).terrain) == "":
+				shore = true
+				break
+		if not shore:
+			return "%s must touch the shore" % imp.get("name", improvement_id)
 	for n in map.neighbors_of(at):
 		var nt := map.get_tile(n)
 		if nt.city_id == city.id and nt.improvement != "":
@@ -2348,7 +2387,11 @@ func job_label(u: Unit) -> String:
 ## "" when this unit can start building the improvement where it stands,
 ## otherwise the reason it can't.
 func can_build(u: Unit, improvement_id: String) -> String:
-	if not bool(data.unit_type(u.type_id).get("builds", false)):
+	if not data.unit_builds(u.type_id, improvement_id):
+		if data.is_water_improvement(improvement_id) and bool(data.unit_type(u.type_id).get("builds", false)):
+			return "%s is built by worker boats" % data.improvement_name(improvement_id)
+		if bool(data.unit_type(u.type_id).get("builds_water", false)):
+			return "Worker boats build only on water"
 		return "%s cannot build" % data.unit_name(u.type_id)
 	if u.job != "":
 		return "Already %s" % job_label(u)
@@ -2465,7 +2508,110 @@ func place_improvement(city: City, improvement_id: String, at: Vector2i) -> void
 	tile.improvement = improvement_id
 	tile.owner_id = city.owner_id
 	tile.city_id = city.id
+	_try_merge(at)
 	sync_citizens(city)
+
+
+# --- Merged districts (Arlo Dec 15): three matching tiles become one building ---
+
+static func _coord_less(a: Vector2i, b: Vector2i) -> bool:
+	return a.y < b.y or (a.y == b.y and a.x < b.x)
+
+
+## Every three-tile group `at` could merge into for its improvement: three
+## tiles that all touch (shape "triangle") or three in a straight line ("line").
+func merge_shapes(at: Vector2i) -> Array:
+	var out: Array = []
+	var tile := map.get_tile(at)
+	if tile == null:
+		return out
+	var rule := data.merge_rule(tile.improvement)
+	if rule.is_empty():
+		return out
+	if str(rule.get("shape", "")) == "line":
+		for i in 3:
+			var d: Vector2i = Hex.DIRECTIONS[i]
+			out.append([at - d * 2, at - d, at])
+			out.append([at - d, at, at + d])
+			out.append([at, at + d, at + d * 2])
+	else:
+		for i in 6:
+			out.append([at, Hex.neighbor(at, i), Hex.neighbor(at, i + 1)])
+	return out
+
+
+## Can these three tiles merge? Same improvement, same city, none merged yet,
+## and level with each other (land within 0.25 of a height, water the same kind).
+func _can_merge(group: Array) -> bool:
+	var first := map.get_tile(group[0])
+	if first == null or first.improvement == "" or first.city_id < 0:
+		return false
+	for c in group:
+		var t := map.get_tile(c)
+		if t == null or t.improvement != first.improvement or t.city_id != first.city_id or t.merged != "":
+			return false
+		if data.terrain_water(first.terrain) != "":
+			if t.terrain != first.terrain:
+				return false
+		elif absf(data.terrain_elevation(t.terrain) - data.terrain_elevation(first.terrain)) > 0.25:
+			return false
+	return true
+
+
+## Merge the new improvement at `at` with two matching neighbours when it can.
+## Several groups: the one whose sorted coordinates come first. Returns the
+## merged building's id or "".
+func _try_merge(at: Vector2i) -> String:
+	var best: Array = []
+	for group in merge_shapes(at):
+		if not _can_merge(group):
+			continue
+		var sorted_group: Array = group.duplicate()
+		sorted_group.sort_custom(_coord_less)
+		if best.is_empty() or _group_less(sorted_group, best):
+			best = sorted_group
+	if best.is_empty():
+		return ""
+	var tile := map.get_tile(at)
+	var becomes := str(data.merge_rule(tile.improvement).get("becomes", ""))
+	for c in best:
+		var t := map.get_tile(c)
+		t.merged = becomes
+		t.merge_key = best[0]
+	last_round_events.append({"kind": "merged", "merged": becomes, "improvement": tile.improvement, "coord": best[0], "city_id": tile.city_id})
+	return becomes
+
+
+static func _group_less(a: Array, b: Array) -> bool:
+	for i in a.size():
+		if a[i] != b[i]:
+			return _coord_less(a[i], b[i])
+	return false
+
+
+## The tiles of the merged building `c` is part of, lowest first; just [c]
+## when it is not merged.
+func merge_members(c: Vector2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var tile := map.get_tile(c)
+	if tile == null or tile.merged == "":
+		out.append(c)
+		return out
+	for n in Hex.within(tile.merge_key, 2):
+		var t := map.get_tile(n)
+		if t != null and t.merged == tile.merged and t.merge_key == tile.merge_key:
+			out.append(n)
+	out.sort_custom(_coord_less)
+	return out
+
+
+## The merged building of this kind in the city ("" when it has none).
+func city_merged_building(city: City, merged_id: String) -> String:
+	for c in map.tiles:
+		var t = map.tiles[c]
+		if t.city_id == city.id and t.merged == merged_id:
+			return merged_id
+	return ""
 
 
 ## End of round: improvements gain their city's production rate (`rates`),
