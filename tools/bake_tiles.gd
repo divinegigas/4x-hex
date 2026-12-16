@@ -187,15 +187,19 @@ func _run() -> void:
 						sprites[name] = await _shoot(parts, 0.0, "", true)
 						sprites[name + "@winter"] = await _shoot(parts, 0.0, "snow", true)
 						estuaries.append({"name": name, "mask": mask, "river": river, "lake": kind == "lake"})
-	var buildings: Dictionary = cfg["buildings"]
+	var buildings: Dictionary = _all_buildings()
 	var default_scale := float(cfg.get("building_scale", 0.6))
 	for name in buildings:
 		var b: Dictionary = buildings[name]
 		var colors: Array = ["neutral"] if bool(b.get("colorless", false)) else cfg["building_colors"]
+		_set_frame(b)
 		for color in colors:
 			var parts := _building_parts(b, str(color), default_scale)
 			var key: String = name if color == "neutral" else "%s_%s" % [name, color]
 			sprites[key] = await _shoot(parts, 0.0, "", false)
+			if b.has("supersample"):
+				sprites[key]["ss"] = float(b["supersample"])
+		_set_frame({})
 
 	# Units and lairs: posed characters plus props, no ground.
 	var characters: Dictionary = cfg.get("characters", {})
@@ -239,12 +243,13 @@ func _bake_icons() -> void:
 ## buildings (building names with colour, e.g. mine_blue) into separate PNGs, for tuning poses and props.
 func _preview(names: PackedStringArray) -> void:
 	var characters: Dictionary = cfg.get("characters", {})
-	var buildings: Dictionary = cfg.get("buildings", {})
+	var buildings: Dictionary = _all_buildings()
 	for name in names:
 		var parts: Array = []
 		var winter := ""
 		var tiles: Dictionary = cfg["tiles"]
 		var base := name.trim_suffix("@winter")
+		_set_frame({})
 		if tiles.has(base):
 			parts = tiles[base]["parts"]
 			if base != name:
@@ -258,6 +263,7 @@ func _preview(names: PackedStringArray) -> void:
 					var key: String = b if color == "neutral" else "%s_%s" % [b, color]
 					if key == name:
 						parts = _building_parts(entry, str(color), float(cfg.get("building_scale", 0.6)))
+						_set_frame(entry)
 		if parts.is_empty():
 			push_error("No tile, character or building named " + name)
 			continue
@@ -268,7 +274,66 @@ func _preview(names: PackedStringArray) -> void:
 			_grade(shot["image"], cfg.get("grade", {}))
 		var out := _work_dir + "preview_" + name + ".png"
 		shot["image"].save_png(out)
-		print("wrote ", out, " ", shot["image"].get_size())
+		print("wrote ", out, " ", shot["image"].get_size(), " origin ", shot["origin"])
+
+
+## The buildings to bake: "buildings" plus every shape of every merged
+## building ("merged_buildings", sprite <id>_<shape>).
+func _all_buildings() -> Dictionary:
+	var out: Dictionary = cfg.get("buildings", {}).duplicate()
+	var merged: Dictionary = cfg.get("merged_buildings", {})
+	var shapes: Dictionary = merged.get("shapes", {})
+	for id in merged:
+		if id.begins_with("_") or id == "shapes" or typeof(merged[id]) != TYPE_DICTIONARY or not merged[id].has("layouts"):
+			continue
+		var m: Dictionary = merged[id]
+		var layouts: Dictionary = m["layouts"]
+		for shape in layouts:
+			if not shapes.has(shape):
+				push_error("merged_buildings.%s: unknown shape %s" % [id, shape])
+				continue
+			var parts: Array = []
+			for p in layouts[shape]:
+				parts.append(_place_on_member(p, shapes[shape]))
+			var entry := {"parts": parts}
+			for key in ["frame", "supersample", "colorless"]:
+				if m.has(key):
+					entry[key] = m[key]
+				elif merged.has(key):
+					entry[key] = merged[key]
+			out["%s_%s" % [id, shape]] = entry
+	return out
+
+
+## A merged building's part, moved from its member tile (index "tile" into the
+## shape's axial offsets from the drawing tile; "mid" = the middle of the three)
+## into the drawing tile's frame.
+static func _place_on_member(p: Dictionary, members: Array) -> Dictionary:
+	var part: Dictionary = p.duplicate()
+	var at := Vector2.ZERO
+	var tile: Variant = p.get("tile", 0)
+	var picks: Array = members if str(tile) == "mid" else [members[int(tile)]]
+	for m in picks:
+		var q := float(m[0])
+		var r := float(m[1])
+		at += Vector2(2.0 * (q + r / 2.0), SQRT3 * r)
+	at /= float(picks.size())
+	part["x"] = float(p.get("x", 0.0)) + at.x
+	part["z"] = float(p.get("z", 0.0)) + at.y
+	part.erase("tile")
+	return part
+
+
+## Size the render for one entry: "frame" [w, h, low] (low = share of the
+## height the tile centre sits below the middle) and its own "supersample".
+## {} puts back the defaults.
+func _set_frame(entry: Dictionary) -> void:
+	var size: Array = entry.get("frame", cfg.get("viewport", [320, 448]))
+	var low := float(size[2]) if size.size() > 2 else 0.22
+	viewport.size = Vector2i(int(size[0]), int(size[1]))
+	var ppu := px_per_unit * float(entry.get("supersample", cfg.get("supersample", 1.5))) / float(cfg.get("supersample", 1.5))
+	camera.size = float(viewport.size.y) / ppu
+	camera.v_offset = float(viewport.size.y) * low / ppu
 
 
 ## A building's parts in one colour: its "model" (at "scale") and "props", or
@@ -623,13 +688,14 @@ func _write_atlas(sprites: Dictionary, rivers: Array, coasts: Array, estuaries: 
 	atlas.fill(Color(0, 0, 0, 0))
 	atlas.fill_rect(Rect2i(PAD, PAD, WHITE_SIZE, WHITE_SIZE), Color.WHITE)
 	var out := {
-		"_notes": "Generated by tools/bake_tiles.gd from tools/kaykit_bake.json; do not edit by hand. rect = [x, y, w, h] in atlas pixels; origin = tile centre (top face) inside the rect; supersample = atlas pixels per world pixel. rivers: river sprites and the hex sides (bit d = Hex.DIRECTIONS[d]) their water reaches. coasts: shore tiles and the sides that stay water (the others are land). estuaries: river-mouth shore tiles: mask = water sides, river = the side the river comes in through. lake: true for the inland lake versions (low beach). white = a plain white block for untextured shapes.",
+		"_notes": "Generated by tools/bake_tiles.gd from tools/kaykit_bake.json; do not edit by hand. rect = [x, y, w, h] in atlas pixels; origin = tile centre (top face) inside the rect; supersample = atlas pixels per world pixel. rivers: river sprites and the hex sides (bit d = Hex.DIRECTIONS[d]) their water reaches. coasts: shore tiles and the sides that stay water (the others are land). estuaries: river-mouth shore tiles: mask = water sides, river = the side the river comes in through. lake: true for the inland lake versions (low beach). A sprite's own supersample (merged buildings use a lower one) overrides the atlas one. merged_shapes: merged building shape -> member offsets from the front tile, which is the sprite's origin. white = a plain white block for untextured shapes.",
 		"supersample": float(cfg.get("supersample", 1.5)),
 		"white": [PAD, PAD, WHITE_SIZE, WHITE_SIZE],
 		"sprites": {},
 		"rivers": rivers,
 		"coasts": coasts,
 		"estuaries": estuaries,
+		"merged_shapes": cfg.get("merged_buildings", {}).get("shapes", {}),
 	}
 	for name in names:
 		var img: Image = sprites[name]["image"]
@@ -640,6 +706,8 @@ func _write_atlas(sprites: Dictionary, rivers: Array, coasts: Array, estuaries: 
 			"rect": [at.x, at.y, img.get_width(), img.get_height()],
 			"origin": [snappedf(o.x, 0.01), snappedf(o.y, 0.01)],
 		}
+		if sprites[name].has("ss"):
+			out["sprites"][name]["supersample"] = sprites[name]["ss"]
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://assets/tiles"))
 	atlas.save_png(ProjectSettings.globalize_path(OUT_PNG))
 	var f := FileAccess.open(ProjectSettings.globalize_path(OUT_JSON), FileAccess.WRITE)

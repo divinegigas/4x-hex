@@ -468,6 +468,8 @@ func _on_end_round() -> void:
 				news.append("%s ready in %s" % [data.unit_name(u.type_id), where])
 		elif e["kind"] == "built":
 			news.append("%s finished for %s" % [data.improvement_name(str(e["improvement"])), where])
+		elif e["kind"] == "merged":
+			news.append("Three districts merged into a %s in %s (output ×%s)" % [data.merged_name(str(e["merged"])).to_lower(), where, UiStyle.num(data.merge_output(str(e["merged"])))])
 		elif e["kind"] == "cleared":
 			var wood := roundi(float(e.get("gain", {}).get("wood", 0.0)))
 			news.append("Forest cleared into %s%s" % [data.terrain_name(str(e["terrain"])).to_lower(), (", +%d wood" % wood) if wood > 0 else ""])
@@ -604,7 +606,8 @@ func _show_selection(c: Vector2i) -> void:
 		card = _unit_card(unit)
 		var reach: Dictionary = state.reachable(unit)
 		map_view.set_highlights(reach.keys(), REACH_COLOR)
-		var builds := bool(data.unit_type(unit.type_id).get("builds", false))
+		var utype: Dictionary = data.unit_type(unit.type_id)
+		var builds := bool(utype.get("builds", false)) or bool(utype.get("builds_water", false))
 		if unit.type_id == "detachment":
 			_detachment_panel(unit, notes, actions)
 		elif unit.job != "":
@@ -632,13 +635,13 @@ func _show_selection(c: Vector2i) -> void:
 			var sites: Array = []
 			for t in reach.keys() + [unit.coord]:
 				for imp_id in data.improvements:
-					if state.improvement_city(0, imp_id, t) != null:
+					if data.unit_builds(unit.type_id, imp_id) and state.improvement_city(0, imp_id, t) != null:
 						sites.append(t)
 						break
 			map_view.add_highlights(sites, BUILD_COLOR)
 			if not sites.is_empty():
 				notes.append("Green tiles can be built on")
-			var clear := state.clearing_for(unit.coord)
+			var clear := state.clearing_for(unit.coord) if bool(utype.get("builds", false)) else {}
 			if not clear.is_empty():
 				var why := state.can_clear(unit)
 				var gain: Dictionary = clear.get("gain", {})
@@ -648,6 +651,8 @@ func _show_selection(c: Vector2i) -> void:
 					detail += " · gives %d wood, becomes %s" % [roundi(float(gain.get("wood", 0.0))), data.terrain_name(str(clear.get("becomes", ""))).to_lower()]
 				actions.append({"id": "clear", "label": str(clear.get("name", "Clear land")), "detail": detail, "enabled": why == "", "why": why})
 			for imp_id in data.improvements:
+				if not data.unit_builds(unit.type_id, imp_id):
+					continue
 				var imp: Dictionary = data.improvement(imp_id)
 				var why := state.can_build(unit, imp_id)
 				actions.append({"id": "build:" + imp_id, "label": "Build %s" % str(imp.get("name", imp_id)).to_lower(),
@@ -799,6 +804,8 @@ func _unit_card(unit) -> Dictionary:
 			what = "Founds a new city. Costs the city that trained it population."
 		elif bool(def.get("builds", false)):
 			what = "Builds farms, mines and districts for nearby cities, clears land and lays roads."
+		elif bool(def.get("builds_water", false)):
+			what = "Sails lakes and the sea. Builds docks, fisheries and pearl farms on water next to your cities."
 		elif bool(def.get("builds_camps", false)):
 			what = "Builds and repairs military camps and lays roads."
 		if what != "":
@@ -1269,7 +1276,7 @@ func _city_pages(city) -> Dictionary:
 	if city.training != "":
 		var tl := state.training_rounds_left(city)
 		now.append("Training %s: %d of %d work done, about %d turn%s left" % [data.unit_name(city.training), floori(city.training_progress),
-			roundi(state.train_work(city.training, city.training_tier)), tl, plural.call(tl)])
+			roundi(state.train_work(city.training, city.training_tier, city)), tl, plural.call(tl)])
 	for u in state.units:
 		if u.job != "" and u.job_city_id == city.id:
 			var jl := state.job_rounds_left(u)
@@ -1281,9 +1288,16 @@ func _city_pages(city) -> Dictionary:
 	production.append({"heading": "Available"})
 	production.append({"actions": _train_actions(city)})
 	var imps: PackedStringArray = []
+	var wet: PackedStringArray = []
 	for imp_id in data.improvements:
-		imps.append("%s (%d turns)" % [data.improvement_name(imp_id).to_lower(), state.build_rounds(imp_id, city)])
+		var line := "%s (%d turns)" % [data.improvement_name(imp_id).to_lower(), state.build_rounds(imp_id, city)]
+		if data.is_water_improvement(imp_id):
+			wet.append(line)
+		else:
+			imps.append(line)
 	production.append({"text": "Engineers build " + ", ".join(imps) + ". Select an Engineers unit on a green tile next to the city."})
+	if not wet.is_empty():
+		production.append({"text": "Worker boats build " + ", ".join(wet) + " on water next to the city. Three of the same district side by side merge into one bigger building; three docks in a row make a shipyard."})
 	production.append({"heading": "Work pace"})
 	production.append({"choice": "pace", "title": "Pace", "options": [["low", "Low"], ["normal", "Normal"], ["high", "High"]], "selected": city.pace})
 	var pace: Dictionary = data.pace(city.pace)
@@ -1396,20 +1410,35 @@ func _city_pages(city) -> Dictionary:
 	economics.append({"text": "\n".join(elines)})
 	economics.append({"heading": "Districts"})
 	var dlines: PackedStringArray = []
+	var merged_seen := {}
 	for c in state.map.tiles:
 		var t = state.map.get_tile(c)
 		if t.city_id != city.id or str(data.improvement(t.improvement).get("kind", "")) != "district":
 			continue
 		var imp: Dictionary = data.improvement(t.improvement)
+		var mult := data.merge_output(t.merged)
+		var count := 1
+		if t.merged != "":
+			# A merged building is listed once, with all three tiles' output.
+			if merged_seen.has(t.merge_key):
+				continue
+			merged_seen[t.merge_key] = true
+			count = 3
 		var gives: PackedStringArray = []
 		var y: Dictionary = imp.get("yields", {})
 		for k in y:
-			gives.append("%+d %s" % [roundi(float(y[k])), k])
-		if float(imp.get("production", 0.0)) > 0.0:
-			gives.append("%+d production" % roundi(float(imp["production"])))
+			gives.append("%s %s" % [UiStyle.signed(float(y[k]) * mult * count), k])
+		var prod_total := float(imp.get("production", 0.0)) * mult * count
+		var extra: Dictionary = data.merged_rule(t.merged).get("extra", {}) if t.merged != "" else {}
+		prod_total += float(extra.get("production", 0.0))
+		if prod_total > 0.0:
+			gives.append("%s production" % UiStyle.signed(prod_total))
 		if float(imp.get("morale", 0.0)) != 0.0:
-			gives.append("%+d morale" % roundi(float(imp["morale"])))
-		dlines.append("%s at (%d, %d): %s" % [str(imp.get("name", t.improvement)), c.x, c.y, ", ".join(gives)])
+			gives.append("%s morale" % UiStyle.signed(float(imp["morale"]) * mult * count))
+		if t.merged != "":
+			dlines.append("%s (3 %s merged, ×%s) at (%d, %d): %s" % [data.merged_name(t.merged), str(imp.get("name", t.improvement)).to_lower(), UiStyle.num(mult), t.merge_key.x, t.merge_key.y, ", ".join(gives)])
+		else:
+			dlines.append("%s at (%d, %d): %s" % [str(imp.get("name", t.improvement)), c.x, c.y, ", ".join(gives)])
 	if dlines.is_empty():
 		dlines.append("No districts yet. Engineers build markets (gold) and manufacturing (production) on land next to the city.")
 	else:
@@ -1861,6 +1890,8 @@ func _describe_tile(c: Vector2i) -> String:
 		lines.append("%s land%s" % [owner_name, (" (%s)" % home.city_name) if home != null else ""])
 	if tile.improvement != "":
 		lines.append(data.improvement_name(tile.improvement))
+		if tile.merged != "":
+			lines.append("Part of a %s: output ×%s" % [data.merged_name(tile.merged).to_lower(), UiStyle.num(data.merge_output(tile.merged))])
 	var home = state.get_city(tile.city_id)
 	if home != null and home.coord != c:
 		if str(data.improvement(tile.improvement).get("kind", "")) == "district":

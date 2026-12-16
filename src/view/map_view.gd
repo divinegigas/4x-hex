@@ -638,7 +638,7 @@ func _band_signature(band: TerrainBand, season: String) -> int:
 	var parts := PackedStringArray([season])
 	for c in band.coords:
 		var t = state.map.tiles[c]
-		parts.append("%s%d%s%d%d%d%d" % [t.terrain, t.owner_id, t.improvement, int(t.ravaged_seasons > 0), int(_city_owner.get(c, -1)) * 8 + int(_city_tier.get(c, 0)), t.road_owner, int(_camp_owner.get(c, -1))])
+		parts.append("%s%d%s%s%d%d%d%d" % [t.terrain, t.owner_id, t.improvement, t.merged, int(t.ravaged_seasons > 0), int(_city_owner.get(c, -1)) * 8 + int(_city_tier.get(c, 0)), t.road_owner, int(_camp_owner.get(c, -1))])
 	return "".join(parts).hash()
 
 
@@ -1397,8 +1397,16 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 			owner = int(_city_owner[c])
 		elif tile.improvement != "":
 			kind = tile.improvement
+		var building := ""
+		if kind != "" and tile.merged != "" and not _city_owner.has(c):
+			# Three merged tiles: one big building, drawn on the front-most tile.
+			var members: Array = state.merge_members(c)
+			building = art.merged_sprite(tile.merged, members, _faction_color(owner))
+			if building != "" and c != art.merge_anchor(members):
+				kind = ""
 		if kind != "":
-			var building := art.building_sprite(kind, _faction_color(owner))
+			if building == "":
+				building = art.building_sprite(kind, _faction_color(owner))
 			if building != "":
 				var off: Array = _cfg.get("building_offset", {}).get(tile.terrain, [0, 0])
 				var btint := _building_tint * season_tint
@@ -1559,8 +1567,9 @@ func _add_sprite(verts: PackedVector2Array, uvs: PackedVector2Array, cols: Packe
 	var sp: Dictionary = art.sprites[sprite_name]
 	var rect: Rect2 = sp["rect"]
 	var origin: Vector2 = sp["origin"]
-	var pos := at - origin / art.supersample
-	var size := rect.size / art.supersample
+	var ss: float = sp.get("supersample", art.supersample)
+	var pos := at - origin / ss
+	var size := rect.size / ss
 	var p := [pos, pos + Vector2(size.x, 0), pos + size, pos + Vector2(0, size.y)]
 	var u := [rect.position / _atlas_size, (rect.position + Vector2(rect.size.x, 0)) / _atlas_size,
 		rect.end / _atlas_size, (rect.position + Vector2(0, rect.size.y)) / _atlas_size]
@@ -1792,9 +1801,10 @@ func _draw_unit_sprite(canvas: CanvasItem, sprite: String, at: Vector2, banner: 
 	var sp: Dictionary = art.sprites[sprite]
 	var rect: Rect2 = sp["rect"]
 	var origin: Vector2 = sp["origin"]
-	var pos := at - origin * scale / art.supersample
+	var ss: float = sp.get("supersample", art.supersample)
+	var pos := at - origin * scale / ss
 	var figure := _cfg_color_in("unit_ring", "tint", Color.WHITE)
-	canvas.draw_texture_rect_region(atlas, Rect2(pos, rect.size * scale / art.supersample), rect, figure * tint)
+	canvas.draw_texture_rect_region(atlas, Rect2(pos, rect.size * scale / ss), rect, figure * tint)
 
 
 ## The march preview: a gold line through the route, a dot on each tile and,

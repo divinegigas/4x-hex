@@ -1,5 +1,5 @@
 {
-  "_notes": "Settings for tools/bake_tiles.gd, which renders the KayKit Medieval Hexagon models (tools/kaykit_source, CC0, Kay Lousberg) into the 2D sprite atlas the map draws (assets/tiles/kaykit_atlas.png + .json). The camera matches data/view.json: an orthographic view tilted so the ground squashes by iso_y_scale, at hex_size pixels from tile centre to corner. Re-run the bake after changing anything here (see CLAUDE.md). supersample: atlas pixels per world pixel (sharper when zoomed in). base_y_scale squashes the hex slab's height (KayKit slabs are thick; the map draws its own raised walls). building_scale shrinks buildings to fit a tile (a building's own scale replaces it). light/ambient: the dark fantasy lighting baked in (a cold moon from the back left, a low warm fill, dim violet ambient). grade: colour grading applied to every baked pixel (saturation 1 = unchanged; shadows and highlights are tinted toward their colours by the given amounts). winter: 'snow' bakes a winter copy where faces that point up turn to snow (land) or ice_color (water); 'none' keeps the summer art (ocean). palette_overrides repaints a cell [column, row] of KayKit's 8 x 4 gradient palette (top to bottom colours) before baking. tiles: sprite name -> list of models placed together (x, z in KayKit units from the tile centre, rot in degrees about the vertical axis, scale). rivers: river pieces baked in all 6 rotations; the bake records which hex sides each one's water reaches. coasts (optional, no longer used): KayKit shore pieces baked in 6 rotations like rivers. shores: settings for tools/make_shores.py, which builds one smooth shore tile for every pattern of land and water sides in Blender into tools/shore_source; the bake renders all 63 as shore_NN (NN = the mask of the water sides) with their vertex colours (see the _why inside). buildings: sprite name -> model, with {color} replaced by each of building_colors. Building props: extra models placed with the building (piles of stone, lumber, sacks, crates from the hex pack) so each improvement shows what it makes. characters: unit and lair sprites built from posed KayKit Skeletons and Adventurers characters (tools/kaykit_source/characters, CC0, Kay Lousberg) plus props. A part with 'character' names a .glb; 'anim' and 'time' pick the pose (one frame of that animation); 'show' lists the accessories to keep (the models carry every weapon and hat; all others are hidden); 'hold' puts separate weapon models in a hand slot ('bone', rotation rx/ry/rz, 'texture' = the image file the weapon uses). x, z, rot and scale work as for tiles. Character sprites have no ground; their origin is the feet. Re-run with -- --preview=name,... to look at a few without re-baking (see the script header). A character entry may set 'grade' to another grade block in this file (unit_grade keeps units a little brighter than the land) and 'outline' to a colour drawn around the figure. icons: the top-bar resource icons, each baked alone, fitted into a size x size square, outlined and saved as assets/ui/icons/<name>.png (run with -- --icons to bake only these). A part with 'own_texture' keeps its model's own texture (coin_stack_medium, sword_shield and plate_food_A come from KayKit Dungeon Remastered, CC0, Kay Lousberg).",
+  "_notes": "Settings for tools/bake_tiles.gd, which renders the KayKit Medieval Hexagon models (tools/kaykit_source, CC0, Kay Lousberg) into the 2D sprite atlas the map draws (assets/tiles/kaykit_atlas.png + .json). The camera matches data/view.json: an orthographic view tilted so the ground squashes by iso_y_scale, at hex_size pixels from tile centre to corner. Re-run the bake after changing anything here (see CLAUDE.md). supersample: atlas pixels per world pixel (sharper when zoomed in). base_y_scale squashes the hex slab's height (KayKit slabs are thick; the map draws its own raised walls). building_scale shrinks buildings to fit a tile (a building's own scale replaces it). light/ambient: the dark fantasy lighting baked in (a cold moon from the back left, a low warm fill, dim violet ambient). grade: colour grading applied to every baked pixel (saturation 1 = unchanged; shadows and highlights are tinted toward their colours by the given amounts). winter: 'snow' bakes a winter copy where faces that point up turn to snow (land) or ice_color (water); 'none' keeps the summer art (ocean). palette_overrides repaints a cell [column, row] of KayKit's 8 x 4 gradient palette (top to bottom colours) before baking. tiles: sprite name -> list of models placed together (x, z in KayKit units from the tile centre, rot in degrees about the vertical axis, scale). rivers: river pieces baked in all 6 rotations; the bake records which hex sides each one's water reaches. coasts (optional, no longer used): KayKit shore pieces baked in 6 rotations like rivers. shores: settings for tools/make_shores.py, which builds one smooth shore tile for every pattern of land and water sides in Blender into tools/shore_source; the bake renders all 63 as shore_NN (NN = the mask of the water sides) with their vertex colours (see the _why inside). buildings: sprite name -> model, with {color} replaced by each of building_colors. merged_buildings: the 3-tile buildings that replace three matching improvements (see its _why); each layout part sits on a member ('tile': index into the shape, or 'mid' for the middle of the three) and the whole is baked into one bigger frame per shape as <id>_<shape>. Building props: extra models placed with the building (piles of stone, lumber, sacks, crates from the hex pack) so each improvement shows what it makes. characters: unit and lair sprites built from posed KayKit Skeletons and Adventurers characters (tools/kaykit_source/characters, CC0, Kay Lousberg) plus props. A part with 'character' names a .glb; 'anim' and 'time' pick the pose (one frame of that animation); 'show' lists the accessories to keep (the models carry every weapon and hat; all others are hidden); 'hold' puts separate weapon models in a hand slot ('bone', rotation rx/ry/rz, 'texture' = the image file the weapon uses). x, z, rot and scale work as for tiles. Character sprites have no ground; their origin is the feet. Re-run with -- --preview=name,... to look at a few without re-baking (see the script header). A character entry may set 'grade' to another grade block in this file (unit_grade keeps units a little brighter than the land) and 'outline' to a colour drawn around the figure. icons: the top-bar resource icons, each baked alone, fitted into a size x size square, outlined and saved as assets/ui/icons/<name>.png (run with -- --icons to bake only these). A part with 'own_texture' keeps its model's own texture (coin_stack_medium, sword_shield and plate_food_A come from KayKit Dungeon Remastered, CC0, Kay Lousberg).",
   "supersample": 1.5,
   "base_y_scale": 0.3,
   "building_scale": 0.62,
@@ -593,6 +593,127 @@
           "rot": 60
         }
       ]
+    },
+    "dock": {
+      "_why": "Docks (Arlo Dec 15): a wooden pier with a rowing boat tied up.",
+      "model": "building_docks_{color}",
+      "scale": 0.7,
+      "props": [
+        {
+          "model": "boat",
+          "x": 0.25,
+          "z": 0.5,
+          "scale": 0.88,
+          "rot": 15
+        },
+        {
+          "model": "barrel",
+          "x": -0.55,
+          "z": -0.05,
+          "y": 0.18,
+          "scale": 0.9
+        }
+      ]
+    },
+    "fishery": {
+      "_why": "Fishery: a fishing boat beside a floating raft of nets and catch.",
+      "colorless": true,
+      "props": [
+        {
+          "model": "pallet",
+          "x": -0.3,
+          "z": 0.0,
+          "scale": 2.2,
+          "rot": 10
+        },
+        {
+          "model": "crate_open",
+          "x": -0.35,
+          "z": -0.05,
+          "y": 0.06,
+          "scale": 1.0,
+          "rot": -15
+        },
+        {
+          "model": "bucket_water",
+          "x": -0.05,
+          "z": 0.15,
+          "y": 0.06,
+          "scale": 1.4
+        },
+        {
+          "model": "boat",
+          "x": 0.38,
+          "z": 0.35,
+          "scale": 1.04,
+          "rot": -30
+        },
+        {
+          "model": "barrel",
+          "x": 0.55,
+          "z": -0.35,
+          "scale": 0.7
+        }
+      ]
+    },
+    "pearl_farm": {
+      "_why": "Pearl farm: rows of rafts with oyster lines held up by barrel floats, and a small boat.",
+      "colorless": true,
+      "props": [
+        {
+          "model": "pallet",
+          "x": -0.45,
+          "z": -0.3,
+          "scale": 1.8,
+          "rot": 0
+        },
+        {
+          "model": "pallet",
+          "x": 0.15,
+          "z": -0.35,
+          "scale": 1.8,
+          "rot": 0
+        },
+        {
+          "model": "pallet",
+          "x": -0.3,
+          "z": 0.25,
+          "scale": 1.8,
+          "rot": 0
+        },
+        {
+          "model": "barrel",
+          "x": -0.75,
+          "z": 0.0,
+          "scale": 0.6
+        },
+        {
+          "model": "barrel",
+          "x": 0.5,
+          "z": -0.05,
+          "scale": 0.6
+        },
+        {
+          "model": "barrel",
+          "x": 0.0,
+          "z": 0.55,
+          "scale": 0.6
+        },
+        {
+          "model": "bucket_water",
+          "x": 0.15,
+          "z": -0.35,
+          "y": 0.06,
+          "scale": 1.3
+        },
+        {
+          "model": "boat",
+          "x": 0.45,
+          "z": 0.4,
+          "scale": 0.88,
+          "rot": -40
+        }
+      ]
     }
   },
   "palette_overrides": [
@@ -1044,6 +1165,40 @@
           "rot": 60
         }
       ]
+    },
+    "unit_worker_boat": {
+      "_why": "Worker boat: a builder rowing a small boat with tools and a crate.",
+      "parts": [
+        {
+          "model": "boat",
+          "x": 0.0,
+          "z": 0.05,
+          "scale": 2.1,
+          "rot": -25
+        },
+        {
+          "character": "Barbarian",
+          "anim": "Idle",
+          "show": [
+            "Barbarian_Hat"
+          ],
+          "rot": -25,
+          "scale": 0.36,
+          "y": 0.06,
+          "x": 0.05,
+          "z": 0.05
+        },
+        {
+          "model": "crate_B_small",
+          "x": -0.15,
+          "z": -0.45,
+          "y": 0.06,
+          "scale": 0.8,
+          "rot": 10
+        }
+      ],
+      "grade": "unit_grade",
+      "outline": "#100c16cc"
     }
   },
   "unit_grade": {
@@ -1190,6 +1345,783 @@
           ]
         }
       ]
+    }
+  },
+  "merged_buildings": {
+    "_why": "Merged buildings (Arlo Dec 15: three of the same district side by side merge into one bigger building). shapes: the three member tiles of each shape as axial offsets [q, r] from the tile the sprite is drawn on (index 0, the front-most; the map draws the big sprite there and nothing on the other two). up = two in front, one behind; down = one in front, two behind; line_e / line_ne / line_nw = three in a row (shipyards). Each building's layouts list its parts per shape; a part's 'tile' is the member it stands on (0-2, or 'mid' for the middle of the three) and x, z are offsets from that tile's centre. Baked as <id>_<shape>_<color>. frame = [width, height, low] of the render (bigger than one tile) and supersample can be lower than the tiles' to keep the atlas small.",
+    "frame": [
+      760,
+      620,
+      0.3
+    ],
+    "supersample": 1.2,
+    "shapes": {
+      "up": [
+        [
+          0,
+          0
+        ],
+        [
+          -1,
+          0
+        ],
+        [
+          0,
+          -1
+        ]
+      ],
+      "down": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          -1
+        ],
+        [
+          1,
+          -1
+        ]
+      ],
+      "line_e": [
+        [
+          0,
+          0
+        ],
+        [
+          -1,
+          0
+        ],
+        [
+          -2,
+          0
+        ]
+      ],
+      "line_ne": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          -1
+        ],
+        [
+          2,
+          -2
+        ]
+      ],
+      "line_nw": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          -1
+        ],
+        [
+          0,
+          -2
+        ]
+      ]
+    },
+    "grand_market": {
+      "layouts": {
+        "up": [
+          {
+            "model": "building_market_{color}",
+            "tile": "mid",
+            "x": 0,
+            "z": -0.15,
+            "scale": 1.05
+          },
+          {
+            "model": "tent",
+            "tile": 1,
+            "x": -0.35,
+            "z": 0.25,
+            "scale": 0.81,
+            "rot": 20
+          },
+          {
+            "model": "tent",
+            "tile": 2,
+            "x": 0.35,
+            "z": -0.45,
+            "scale": 0.78,
+            "rot": -10
+          },
+          {
+            "model": "cart_merchant_{color}_full",
+            "tile": 0,
+            "x": 0.5,
+            "z": 0.25,
+            "scale": 0.5,
+            "rot": -35
+          },
+          {
+            "model": "building_well_{color}",
+            "tile": 1,
+            "x": 0.45,
+            "z": 0.55,
+            "scale": 0.4
+          },
+          {
+            "model": "crate_A_big",
+            "tile": 0,
+            "x": -0.25,
+            "z": 0.6,
+            "scale": 1.1,
+            "rot": 15
+          },
+          {
+            "model": "barrel",
+            "tile": 1,
+            "x": -0.75,
+            "z": 0.5,
+            "scale": 1.05
+          },
+          {
+            "model": "sack",
+            "tile": 0,
+            "x": 0.05,
+            "z": 0.7,
+            "scale": 2.0,
+            "rot": 40,
+            "y": 0.22
+          },
+          {
+            "model": "crate_B_small",
+            "tile": 2,
+            "x": -0.5,
+            "z": -0.2,
+            "scale": 1.1,
+            "rot": 30
+          }
+        ],
+        "down": [
+          {
+            "model": "building_market_{color}",
+            "tile": "mid",
+            "x": 0,
+            "z": 0.0,
+            "scale": 1.05
+          },
+          {
+            "model": "tent",
+            "tile": 1,
+            "x": -0.45,
+            "z": -0.05,
+            "scale": 0.81,
+            "rot": 15
+          },
+          {
+            "model": "tent",
+            "tile": 2,
+            "x": 0.5,
+            "z": -0.05,
+            "scale": 0.81,
+            "rot": -20
+          },
+          {
+            "model": "cart_merchant_{color}_full",
+            "tile": 0,
+            "x": 0.5,
+            "z": 0.3,
+            "scale": 0.5,
+            "rot": -30
+          },
+          {
+            "model": "building_well_{color}",
+            "tile": 0,
+            "x": -0.5,
+            "z": 0.35,
+            "scale": 0.4
+          },
+          {
+            "model": "crate_A_big",
+            "tile": 0,
+            "x": -0.05,
+            "z": 0.65,
+            "scale": 1.1,
+            "rot": 15
+          },
+          {
+            "model": "barrel",
+            "tile": 2,
+            "x": 0.8,
+            "z": 0.4,
+            "scale": 1.05
+          },
+          {
+            "model": "barrel",
+            "tile": 1,
+            "x": -0.85,
+            "z": 0.4,
+            "scale": 1.05
+          },
+          {
+            "model": "sack",
+            "tile": 0,
+            "x": 0.25,
+            "z": 0.75,
+            "scale": 2.0,
+            "rot": 60,
+            "y": 0.22
+          }
+        ]
+      }
+    },
+    "great_farm": {
+      "layouts": {
+        "up": [
+          {
+            "model": "building_grain",
+            "tile": 0,
+            "x": 0,
+            "z": 0,
+            "scale": 0.9
+          },
+          {
+            "model": "building_grain",
+            "tile": 1,
+            "x": 0,
+            "z": 0,
+            "scale": 0.9
+          },
+          {
+            "model": "building_home_A_{color}",
+            "tile": 2,
+            "x": -0.3,
+            "z": 0.0,
+            "scale": 0.68,
+            "rot": 20
+          },
+          {
+            "model": "building_windmill_{color}",
+            "tile": 2,
+            "x": 0.45,
+            "z": -0.3,
+            "scale": 0.62,
+            "rot": -15
+          },
+          {
+            "model": "haybale",
+            "tile": 2,
+            "x": 0.25,
+            "z": 0.55,
+            "scale": 1.6,
+            "rot": 30
+          },
+          {
+            "model": "haybale",
+            "tile": 2,
+            "x": -0.65,
+            "z": 0.5,
+            "scale": 1.5,
+            "rot": -20
+          },
+          {
+            "model": "wheelbarrow",
+            "tile": 2,
+            "x": 0.75,
+            "z": 0.35,
+            "scale": 1.2,
+            "rot": -40
+          }
+        ],
+        "down": [
+          {
+            "model": "building_grain",
+            "tile": 1,
+            "x": 0,
+            "z": 0,
+            "scale": 0.9
+          },
+          {
+            "model": "building_grain",
+            "tile": 2,
+            "x": 0,
+            "z": 0,
+            "scale": 0.9
+          },
+          {
+            "model": "building_home_A_{color}",
+            "tile": 0,
+            "x": -0.25,
+            "z": 0.0,
+            "scale": 0.68,
+            "rot": 20
+          },
+          {
+            "model": "building_windmill_{color}",
+            "tile": 0,
+            "x": 0.5,
+            "z": -0.25,
+            "scale": 0.62,
+            "rot": -15
+          },
+          {
+            "model": "haybale",
+            "tile": 0,
+            "x": 0.3,
+            "z": 0.55,
+            "scale": 1.6,
+            "rot": 30
+          },
+          {
+            "model": "haybale",
+            "tile": 0,
+            "x": -0.7,
+            "z": 0.45,
+            "scale": 1.5,
+            "rot": -20
+          },
+          {
+            "model": "wheelbarrow",
+            "tile": 0,
+            "x": 0.75,
+            "z": 0.4,
+            "scale": 1.2,
+            "rot": -40
+          }
+        ]
+      }
+    },
+    "great_works": {
+      "layouts": {
+        "up": [
+          {
+            "model": "building_workshop_{color}",
+            "tile": "mid",
+            "x": 0,
+            "z": -0.2,
+            "scale": 0.95
+          },
+          {
+            "model": "building_blacksmith_{color}",
+            "tile": 1,
+            "x": -0.15,
+            "z": 0.3,
+            "scale": 0.55,
+            "rot": 20
+          },
+          {
+            "model": "building_lumbermill_{color}",
+            "tile": 0,
+            "x": 0.2,
+            "z": 0.35,
+            "scale": 0.55,
+            "rot": -20
+          },
+          {
+            "model": "resource_lumber",
+            "tile": 2,
+            "x": 0.55,
+            "z": -0.35,
+            "scale": 1.0,
+            "rot": 20
+          },
+          {
+            "model": "resource_stone",
+            "tile": 2,
+            "x": -0.6,
+            "z": -0.2,
+            "scale": 1.0
+          },
+          {
+            "model": "crate_open",
+            "tile": 0,
+            "x": -0.55,
+            "z": 0.7,
+            "scale": 1.1,
+            "rot": -20
+          },
+          {
+            "model": "pallet",
+            "tile": 1,
+            "x": 0.6,
+            "z": 0.7,
+            "scale": 1.3,
+            "rot": 10
+          },
+          {
+            "model": "crate_long_B",
+            "tile": 1,
+            "x": 0.6,
+            "z": 0.7,
+            "scale": 1.0,
+            "rot": 10,
+            "y": 0.05
+          }
+        ],
+        "down": [
+          {
+            "model": "building_workshop_{color}",
+            "tile": "mid",
+            "x": 0,
+            "z": 0.0,
+            "scale": 0.95
+          },
+          {
+            "model": "building_blacksmith_{color}",
+            "tile": 1,
+            "x": -0.35,
+            "z": 0.05,
+            "scale": 0.55,
+            "rot": 20
+          },
+          {
+            "model": "building_lumbermill_{color}",
+            "tile": 2,
+            "x": 0.4,
+            "z": 0.05,
+            "scale": 0.55,
+            "rot": -20
+          },
+          {
+            "model": "crate_open",
+            "tile": 0,
+            "x": -0.4,
+            "z": 0.55,
+            "scale": 1.1,
+            "rot": -20
+          },
+          {
+            "model": "wheelbarrow",
+            "tile": 0,
+            "x": 0.45,
+            "z": 0.5,
+            "scale": 1.2,
+            "rot": -30
+          },
+          {
+            "model": "resource_stone",
+            "tile": 0,
+            "x": 0.0,
+            "z": 0.7,
+            "scale": 0.9
+          },
+          {
+            "model": "crate_long_B",
+            "tile": 0,
+            "x": 0.75,
+            "z": 0.2,
+            "scale": 1.0,
+            "rot": 60
+          }
+        ]
+      }
+    },
+    "shipyard": {
+      "layouts": {
+        "line_e": [
+          {
+            "model": "building_shipyard_{color}",
+            "tile": 1,
+            "x": 0,
+            "z": 0,
+            "scale": 0.85
+          },
+          {
+            "model": "building_docks_{color}",
+            "tile": 0,
+            "x": 0,
+            "z": 0,
+            "scale": 0.85
+          },
+          {
+            "model": "building_docks_{color}",
+            "tile": 2,
+            "x": 0,
+            "z": 0,
+            "scale": 0.85
+          },
+          {
+            "model": "ship_{color}_full",
+            "tile": 0,
+            "x": 0.1,
+            "z": 0.55,
+            "scale": 0.45,
+            "rot": 90
+          },
+          {
+            "model": "boat",
+            "tile": 2,
+            "x": 0.35,
+            "z": 0.5,
+            "scale": 0.88,
+            "rot": 20
+          },
+          {
+            "model": "boatrack",
+            "tile": 1,
+            "x": 0.75,
+            "z": 0.6,
+            "scale": 1.6
+          },
+          {
+            "model": "anchor",
+            "tile": 0,
+            "x": -0.7,
+            "z": 0.15,
+            "scale": 1.6,
+            "rot": 10,
+            "y": 0.15
+          }
+        ],
+        "line_ne": [
+          {
+            "model": "building_shipyard_{color}",
+            "tile": 1,
+            "x": 0,
+            "z": 0,
+            "scale": 0.85,
+            "rot": 60
+          },
+          {
+            "model": "building_docks_{color}",
+            "tile": 0,
+            "x": 0,
+            "z": 0,
+            "scale": 0.85,
+            "rot": 60
+          },
+          {
+            "model": "building_docks_{color}",
+            "tile": 2,
+            "x": 0,
+            "z": 0,
+            "scale": 0.85,
+            "rot": 60
+          },
+          {
+            "model": "ship_{color}_full",
+            "tile": 0,
+            "x": 0.1,
+            "z": 0.55,
+            "scale": 0.45,
+            "rot": 150
+          },
+          {
+            "model": "boat",
+            "tile": 2,
+            "x": 0.35,
+            "z": 0.5,
+            "scale": 0.88,
+            "rot": 80
+          },
+          {
+            "model": "boatrack",
+            "tile": 1,
+            "x": 0.75,
+            "z": 0.6,
+            "scale": 1.6,
+            "rot": 60
+          },
+          {
+            "model": "anchor",
+            "tile": 0,
+            "x": -0.7,
+            "z": 0.15,
+            "scale": 1.6,
+            "rot": 70,
+            "y": 0.15
+          }
+        ],
+        "line_nw": [
+          {
+            "model": "building_shipyard_{color}",
+            "tile": 1,
+            "x": 0,
+            "z": 0,
+            "scale": 0.85,
+            "rot": 120
+          },
+          {
+            "model": "building_docks_{color}",
+            "tile": 0,
+            "x": 0,
+            "z": 0,
+            "scale": 0.85,
+            "rot": 120
+          },
+          {
+            "model": "building_docks_{color}",
+            "tile": 2,
+            "x": 0,
+            "z": 0,
+            "scale": 0.85,
+            "rot": 120
+          },
+          {
+            "model": "ship_{color}_full",
+            "tile": 0,
+            "x": 0.1,
+            "z": 0.55,
+            "scale": 0.45,
+            "rot": 210
+          },
+          {
+            "model": "boat",
+            "tile": 2,
+            "x": 0.35,
+            "z": 0.5,
+            "scale": 0.88,
+            "rot": 140
+          },
+          {
+            "model": "boatrack",
+            "tile": 1,
+            "x": 0.75,
+            "z": 0.6,
+            "scale": 1.6,
+            "rot": 120
+          },
+          {
+            "model": "anchor",
+            "tile": 0,
+            "x": -0.7,
+            "z": 0.15,
+            "scale": 1.6,
+            "rot": 130,
+            "y": 0.15
+          }
+        ]
+      }
+    },
+    "festival_grounds": {
+      "layouts": {
+        "up": [
+          {
+            "model": "building_tavern_{color}",
+            "tile": "mid",
+            "x": 0,
+            "z": -0.2,
+            "scale": 0.8
+          },
+          {
+            "model": "tent",
+            "tile": 0,
+            "x": 0.35,
+            "z": 0.3,
+            "scale": 1.0,
+            "rot": -20
+          },
+          {
+            "model": "tent",
+            "tile": 1,
+            "x": -0.35,
+            "z": 0.3,
+            "scale": 1.0,
+            "rot": 20
+          },
+          {
+            "model": "tent",
+            "tile": 2,
+            "x": 0.55,
+            "z": -0.3,
+            "scale": 1.0,
+            "rot": 10
+          },
+          {
+            "model": "barrel",
+            "tile": 0,
+            "x": 0.85,
+            "z": 0.0,
+            "scale": 1.05
+          },
+          {
+            "model": "barrel",
+            "tile": 1,
+            "x": -0.85,
+            "z": 0.05,
+            "scale": 1.05
+          },
+          {
+            "model": "barrel",
+            "tile": 1,
+            "x": -0.65,
+            "z": 0.25,
+            "scale": 1.05,
+            "rot": 40
+          },
+          {
+            "model": "building_market_{color}",
+            "tile": 1,
+            "x": 0.1,
+            "z": 0.75,
+            "scale": 0.5,
+            "rot": 15
+          },
+          {
+            "model": "trough_long",
+            "tile": 2,
+            "x": -0.5,
+            "z": -0.15,
+            "scale": 1.0,
+            "rot": 30
+          }
+        ],
+        "down": [
+          {
+            "model": "building_tavern_{color}",
+            "tile": "mid",
+            "x": 0,
+            "z": 0.0,
+            "scale": 0.8
+          },
+          {
+            "model": "tent",
+            "tile": 1,
+            "x": -0.45,
+            "z": 0.0,
+            "scale": 1.0,
+            "rot": 15
+          },
+          {
+            "model": "tent",
+            "tile": 2,
+            "x": 0.5,
+            "z": 0.0,
+            "scale": 1.0,
+            "rot": -20
+          },
+          {
+            "model": "tent",
+            "tile": 0,
+            "x": 0.5,
+            "z": 0.45,
+            "scale": 1.0,
+            "rot": -10
+          },
+          {
+            "model": "barrel",
+            "tile": 0,
+            "x": -0.5,
+            "z": 0.5,
+            "scale": 1.05
+          },
+          {
+            "model": "barrel",
+            "tile": 0,
+            "x": -0.3,
+            "z": 0.7,
+            "scale": 1.05,
+            "rot": 40
+          },
+          {
+            "model": "building_market_{color}",
+            "tile": 0,
+            "x": 0.0,
+            "z": 0.85,
+            "scale": 0.5,
+            "rot": 15
+          }
+        ]
+      }
     }
   }
 }
