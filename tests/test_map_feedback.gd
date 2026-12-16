@@ -315,6 +315,53 @@ func test_no_single_tile_lakes() -> void:
 		check_eq(lone, 0, "seed %d has no lake on its own" % seed)
 
 
+func test_lakes_are_at_least_two_wide() -> void:
+	var data := GameData.new()
+	for seed in [3, 11, 27]:
+		var map := MapGenerator.generate(data, seed)
+		var assigned := {}
+		for c in map.tiles:
+			assigned[c] = map.get_tile(c).terrain
+		var lakes := 0
+		var thin := 0
+		for c in assigned:
+			if assigned[c] != "lake":
+				continue
+			lakes += 1
+			if MapGenerator._lake_is_thin(c, assigned):
+				thin += 1
+		check(lakes > 0, "seed %d still has lakes" % seed)
+		check_eq(thin, 0, "seed %d has no one-wide lake or neck" % seed)
+
+
+func test_a_one_wide_lake_line_gets_widened() -> void:
+	var coords: Array[Vector2i] = []
+	var assigned := {}
+	var elev := {}
+	for q in range(-4, 5):
+		for r in range(-4, 5):
+			var c := Vector2i(q, r)
+			coords.append(c)
+			assigned[c] = "grassland"
+			elev[c] = 0.5
+	# A straight line of three lake tiles, then two triangles joined at one tile (a neck).
+	for c in [Vector2i(-3, 0), Vector2i(-2, 0), Vector2i(-1, 0)]:
+		assigned[c] = "lake"
+	for c in [Vector2i(1, -2), Vector2i(2, -2), Vector2i(2, -1), Vector2i(2, 0), Vector2i(3, 0), Vector2i(3, -1)]:
+		assigned[c] = "lake"
+	check(MapGenerator._lake_is_thin(Vector2i(-2, 0), assigned), "the line is thin to start")
+	check(MapGenerator._lake_is_thin(Vector2i(2, -1), assigned), "the neck tile is thin to start")
+	MapGenerator._widen_lakes(coords, assigned, elev)
+	var line_left := 0
+	for c in coords:
+		if assigned[c] == "lake":
+			check(not MapGenerator._lake_is_thin(c, assigned), "lake tile %s is two wide" % str(c))
+	for c in [Vector2i(-3, 0), Vector2i(-2, 0), Vector2i(-1, 0)]:
+		if assigned[c] == "lake":
+			line_left += 1
+	check_eq(line_left, 3, "the line is widened, not removed")
+
+
 func _mist_vertices(view: MapView, season: String) -> int:
 	var coords: Array[Vector2i] = []
 	for c in view.geometry.order:

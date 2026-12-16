@@ -64,6 +64,7 @@ static func generate(data, map_seed: int, overrides: Dictionary = {}) -> HexMap:
 		_continents(coords, edge_dist, moist, gen, map_seed, width, height, assigned, elev)
 	else:
 		_noise_terrain(coords, raw_elev, moist, edge_dist, gen, assigned, elev)
+	_widen_lakes(coords, assigned, elev)
 	_drop_single_lakes(coords, assigned, elev)
 	var elev_rank := _ranks(coords, elev)
 
@@ -604,29 +605,129 @@ static func _touches(c: Vector2i, assigned: Dictionary, terrains: Array) -> bool
 	return false
 
 
+## Lakes are at least two tiles wide everywhere (Arlo, Dec 16: "Lakes should
+## have a minimum width of 2"). A lake tile is thin when no two side-by-side
+## neighbours are lake (it only sits in a one-wide line) or when its lake
+## neighbours form more than one run around it (a one-tile neck). A thin tile
+## is widened by turning the fewest land neighbours into lake (land that
+## doesn't touch the sea or a river), else it becomes land. Repeats until no
+## lake tile is thin; lone lakes left over are dropped after.
+static func _widen_lakes(coords: Array[Vector2i], assigned: Dictionary, elev: Dictionary) -> void:
+	for _pass in 12:
+		var changed := false
+		for c in coords:
+			if assigned.get(c, "") != "lake" or not _lake_is_thin(c, assigned):
+				continue
+			if not _thicken_lake(c, assigned, elev):
+				_make_land(c, assigned, elev)
+			changed = true
+		if not changed:
+			return
+	# Whatever is still thin after the passes becomes land.
+	for c in coords:
+		if assigned.get(c, "") == "lake" and _lake_is_thin(c, assigned):
+			_make_land(c, assigned, elev)
+
+
+## True when `c` (a lake) is in no triangle of lake tiles or pinches its lake into a neck.
+static func _lake_is_thin(c: Vector2i, assigned: Dictionary) -> bool:
+	var ring := Hex.neighbors(c)
+	var wet: Array[bool] = []
+	for nb in ring:
+		wet.append(assigned.get(nb, "") == "lake")
+	if not wet.has(true):
+		return false  # a lone lake: _drop_single_lakes handles it
+	var triangle := false
+	var runs := 0
+	for d in 6:
+		if wet[d] and wet[(d + 1) % 6]:
+			triangle = true
+		if wet[d] and not wet[(d + 5) % 6]:
+			runs += 1
+	return not triangle or runs > 1
+
+
+## Land a lake may spread onto: on the map, not water or river, not beside the sea.
+static func _lake_can_take(c: Vector2i, assigned: Dictionary) -> bool:
+	var t: String = assigned.get(c, "")
+	if t == "" or t == "ocean" or t == "coast" or t == "lake" or t == "river":
+		return false
+	return not _touches(c, assigned, SALT + ["river"])
+
+
+## Widens thin lake tile `c` with the fewest new lake tiles: for a neck, the
+## shorter gap between its lake runs; for a line, a neighbour beside a lake
+## neighbour. Returns false when no land around it can take the water.
+static func _thicken_lake(c: Vector2i, assigned: Dictionary, elev: Dictionary) -> bool:
+	var ring := Hex.neighbors(c)
+	var best: Array[Vector2i] = []
+	var found := false
+	# Every arc of the ring between two lake neighbours, filled in, joins them.
+	for a in 6:
+		if assigned.get(ring[a], "") != "lake":
+			continue
+		var fill: Array[Vector2i] = []
+		var ok := true
+		for step in range(1, 6):
+			var nb: Vector2i = ring[(a + step) % 6]
+			if assigned.get(nb, "") == "lake":
+				break
+			if not _lake_can_take(nb, assigned):
+				ok = false
+				break
+			fill.append(nb)
+		if ok and not fill.is_empty() and (not found or fill.size() < best.size()):
+			best = fill
+			found = true
+	if not found:
+		# A line with one lake neighbour: add the tile on either side of it.
+		for a in 6:
+			if assigned.get(ring[a], "") != "lake":
+				continue
+			for side in [1, 5]:
+				var nb: Vector2i = ring[(a + side) % 6]
+				if _lake_can_take(nb, assigned):
+					best = [nb]
+					found = true
+					break
+			if found:
+				break
+	if not found:
+		return false
+	for nb in best:
+		assigned[nb] = "lake"
+		elev[nb] = float(elev.get(c, 0.0))
+	return not _lake_is_thin(c, assigned)
+
+
+## Turns `c` into the land terrain most common around it (ties: the first side's),
+## at the height of the land around it.
+static func _make_land(c: Vector2i, assigned: Dictionary, elev: Dictionary) -> void:
+	var count := {}
+	var best := ""
+	var height := 0.0
+	var land := 0
+	for nb in Hex.neighbors(c):
+		var t: String = assigned.get(nb, "")
+		if t == "" or t == "ocean" or t == "coast" or t == "lake" or t == "river":
+			continue
+		count[t] = int(count.get(t, 0)) + 1
+		if best == "" or int(count[t]) > int(count[best]):
+			best = t
+		height += float(elev.get(nb, 0.0))
+		land += 1
+	assigned[c] = best if best != "" else "grassland"
+	if land > 0:
+		elev[c] = height / float(land)
+
+
 ## A lake with no other lake beside it (Arlo, Dec 15: "let's not allow single
 ## lake tiles") becomes the land terrain most common around it (ties: the first
 ## side's), at the height of the land around it.
 static func _drop_single_lakes(coords: Array[Vector2i], assigned: Dictionary, elev: Dictionary) -> void:
 	for c in coords:
-		if assigned.get(c, "") != "lake" or _touches(c, assigned, ["lake"]):
-			continue
-		var count := {}
-		var best := ""
-		var height := 0.0
-		var land := 0
-		for nb in Hex.neighbors(c):
-			var t: String = assigned.get(nb, "")
-			if t == "" or t == "ocean" or t == "coast" or t == "lake" or t == "river":
-				continue
-			count[t] = int(count.get(t, 0)) + 1
-			if best == "" or int(count[t]) > int(count[best]):
-				best = t
-			height += float(elev.get(nb, 0.0))
-			land += 1
-		assigned[c] = best if best != "" else "grassland"
-		if land > 0:
-			elev[c] = height / float(land)
+		if assigned.get(c, "") == "lake" and not _touches(c, assigned, ["lake"]):
+			_make_land(c, assigned, elev)
 
 
 ## All tiles of `terrain` connected to `start`.
