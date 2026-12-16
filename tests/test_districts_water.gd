@@ -82,6 +82,22 @@ func test_three_markets_that_touch_merge() -> void:
 	check(merged_event, "merge is announced")
 
 
+func test_three_lumber_camps_become_a_sawmill() -> void:
+	var state := _state(true)
+	for c in [Vector2i(-1, 0), Vector2i(-1, 1), Vector2i(-2, 1)]:
+		state.map.get_tile(c).terrain = "forest"
+	for c in [Vector2i(-1, 0), Vector2i(-1, 1), Vector2i(-2, 1)]:
+		check(_build(state, "lumber_camp", c), "lumber camp at %s" % c)
+	check_eq(state.map.get_tile(Vector2i(-2, 1)).merged, "sawmill")
+	check_eq(state.data.merged_name("sawmill"), "Sawmill")
+	check_eq(state.data.merged_name("great_farm"), "Large farm")
+	var ev := {}
+	for e in state.last_round_events:
+		if e.get("kind") == "merged":
+			ev = e
+	check_eq(ev.get("improvement"), "lumber_camp", "the event says what merged")
+
+
 func test_three_in_a_row_on_land_do_not_merge() -> void:
 	var state := _state(true)
 	for c in [Vector2i(-1, 0), Vector2i(-2, 0), Vector2i(-3, 0)]:

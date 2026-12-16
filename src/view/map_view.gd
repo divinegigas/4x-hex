@@ -56,6 +56,11 @@ var _route: Array = []
 var _route_rounds: Array = []
 ## Tiles marked with a small citizen figure (worked tiles on the citizens tab).
 var _citizen_marks: Array = []
+## Merge effects playing (Arlo, Dec 16: the three tiles dissolve to gold and
+## one larger building takes their place): {"members", "merged", "t", "swapped"}.
+var _merge_fx: Array = []
+## Tiles of a merge still showing their old buildings until the effect swaps them.
+var _merge_hold := {}
 var _citizen_color := Color.WHITE
 ## The tile under the mouse pointer (PC), outlined thinly.
 var hovered: Vector2i
@@ -428,6 +433,7 @@ func refresh() -> void:
 	if not dirty.is_empty():
 		_borders.mesh = _build_border_mesh()
 		_borders.queue_redraw()
+		_collect_merged_groups()
 	_overlay.queue_redraw()
 	for c in grew:
 		ripple(c)
@@ -600,6 +606,7 @@ var _wave_visible := 0
 
 func _process(delta: float) -> void:
 	_step_ripple(delta)
+	_step_merge_fx(delta)
 	var z := get_viewport().get_canvas_transform().get_scale().x
 	if absf(z - _last_zoom) > 0.002:
 		_last_zoom = z
@@ -638,7 +645,7 @@ func _band_signature(band: TerrainBand, season: String) -> int:
 	var parts := PackedStringArray([season])
 	for c in band.coords:
 		var t = state.map.tiles[c]
-		parts.append("%s%d%s%s%d%d%d%d" % [t.terrain, t.owner_id, t.improvement, t.merged, int(t.ravaged_seasons > 0), int(_city_owner.get(c, -1)) * 8 + int(_city_tier.get(c, 0)), t.road_owner, int(_camp_owner.get(c, -1))])
+		parts.append("%s%d%s%s%d%d%d%d%d" % [t.terrain, t.owner_id, t.improvement, t.merged, int(t.ravaged_seasons > 0), int(_city_owner.get(c, -1)) * 8 + int(_city_tier.get(c, 0)), t.road_owner, int(_camp_owner.get(c, -1)), int(_merge_hold.has(c))])
 	return "".join(parts).hash()
 
 
@@ -1381,9 +1388,16 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 		if _falls.has(c) or _foam.has(c) or _rapids.has(c):
 			_add_river_falls(verts, uvs, cols, c, _world_tint * season_tint, winter)
 		var top: PackedVector2Array = geometry.tops[c]
+		var joined := 0  # edges shared with the other tiles of its merged building
+		if tile.merged != "" and not _merge_hold.has(c):
+			for d in 6:
+				if _same_merge(tile, state.map.get_tile(c + Hex.DIRECTIONS[d])):
+					joined |= 1 << int(DIR_TO_EDGE[d])
+			_add_merge_ground(verts, uvs, cols, c, tile, joined, season_tint, white_uv)
 		if _grid_alpha > 0.0:
 			for i in 6:
-				_add_line_uv(verts, uvs, cols, top[i], top[(i + 1) % 6], 1.0, grid, white_uv)
+				if joined & (1 << i) == 0:
+					_add_line_uv(verts, uvs, cols, top[i], top[(i + 1) % 6], 1.0, grid, white_uv)
 		_add_road(verts, uvs, cols, c, tile, white_uv, winter)
 		if tile.savage_spawn:
 			var lair := art.lair_sprite(c)
@@ -1398,7 +1412,7 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 		elif tile.improvement != "":
 			kind = tile.improvement
 		var building := ""
-		if kind != "" and tile.merged != "" and not _city_owner.has(c):
+		if kind != "" and tile.merged != "" and not _city_owner.has(c) and not _merge_hold.has(c):
 			# Three merged tiles: one big building, drawn on the front-most tile.
 			var members: Array = state.merge_members(c)
 			building = art.merged_sprite(tile.merged, members, _faction_color(owner))
@@ -1735,6 +1749,8 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 	if supply_owner >= 0:
 		for c in _supply_cut:
 			_draw_cut_mark(canvas, c)
+	_draw_merged_labels(canvas, zoom)
+	_draw_merge_fx(canvas)
 	for city in state.cities:
 		if geometry.centers.has(city.coord):
 			_draw_city_banner(canvas, city, zoom)
@@ -2137,3 +2153,198 @@ func make_vignette_layer() -> CanvasLayer:
 ## The colour behind the map (data/view.json "background_color").
 func background_color() -> Color:
 	return _cfg_color("background_color", Color(0.03, 0.03, 0.05))
+
+
+# --- Merged buildings (Arlo, Dec 16): one larger tile, a name, and a gold merge ---
+
+## True when `b` is another tile of the same merged building as `a`.
+static func _same_merge(a, b) -> bool:
+	return a != null and b != null and a.merged != "" and b.merged == a.merged and b.merge_key == a.merge_key
+
+
+## The shared ground under a merged building: its kind's colour over all three
+## tiles (view.json merged_ground) and a rim around the outside of the three,
+## so they read as one larger tile. `joined` marks the edges inside the group.
+func _add_merge_ground(verts: PackedVector2Array, uvs: PackedVector2Array, cols: PackedColorArray, c: Vector2i, tile, joined: int, season_tint: Color, white_uv: Vector2) -> void:
+	var cfg: Dictionary = _cfg.get("merged_ground", {})
+	var colors: Dictionary = cfg.get("colors", {})
+	var ground := Color(str(colors.get(tile.merged, colors.get("default", "#6a5a44"))))
+	ground.a = float(cfg.get("alpha", 0.45))
+	var top: PackedVector2Array = geometry.tops[c]
+	_add_poly_uv(verts, uvs, cols, top, ground * season_tint, white_uv)
+	var rim := Color(str(cfg.get("rim", "#d9b45a")))
+	rim.a = float(cfg.get("rim_alpha", 0.8))
+	var width := float(cfg.get("rim_width", 2.5))
+	var center: Vector2 = geometry.centers[c]
+	var inset := float(cfg.get("rim_inset", 0.95))
+	for e in 6:
+		if joined & (1 << e) != 0:
+			continue
+		var a: Vector2 = center + (top[e] - center) * inset
+		var b: Vector2 = center + (top[(e + 1) % 6] - center) * inset
+		_add_line_uv(verts, uvs, cols, a, b, width + 2.0, Color(0, 0, 0, rim.a * 0.45), white_uv)
+		_add_line_uv(verts, uvs, cols, a, b, width, rim, white_uv)
+
+
+## Play the merge on the building that now covers `c`: the three tiles and their
+## old buildings dissolve to gold, then the larger building shows through as the
+## gold fades. Called by main.gd for each "merged" round event.
+func play_merge(c: Vector2i) -> void:
+	if state == null or not bool(_cfg.get("merge_fx", {}).get("enabled", true)):
+		return
+	var members: Array = state.merge_members(c)
+	if members.size() != 3:
+		return
+	var tile = state.map.get_tile(c)
+	for m in members:
+		_merge_hold[m] = true
+	_merge_fx.append({"members": members, "merged": tile.merged, "t": 0.0, "swapped": false})
+	refresh()
+
+
+func merge_fx_busy() -> bool:
+	return not _merge_fx.is_empty()
+
+
+func _step_merge_fx(delta: float) -> void:
+	if _merge_fx.is_empty():
+		return
+	var cfg: Dictionary = _cfg.get("merge_fx", {})
+	var dissolve := float(cfg.get("dissolve", 0.8))
+	var reveal := float(cfg.get("reveal", 1.0))
+	var swap := false
+	for fx in _merge_fx:
+		fx["t"] = float(fx["t"]) + delta
+		if not fx["swapped"] and float(fx["t"]) >= dissolve:
+			fx["swapped"] = true
+			for m in fx["members"]:
+				_merge_hold.erase(m)
+			swap = true
+	_merge_fx = _merge_fx.filter(func(fx) -> bool: return float(fx["t"]) < dissolve + reveal)
+	if swap:
+		refresh()
+	elif _overlay != null:
+		_overlay.queue_redraw()
+
+
+## One atlas sprite drawn on the overlay with a colour (the gold of the merge).
+func _draw_atlas_sprite(canvas: CanvasItem, sprite_name: String, at: Vector2, color: Color) -> void:
+	if atlas == null or not art.sprites.has(sprite_name):
+		return
+	var sp: Dictionary = art.sprites[sprite_name]
+	var rect: Rect2 = sp["rect"]
+	var origin: Vector2 = sp["origin"]
+	var ss: float = sp.get("supersample", art.supersample)
+	canvas.draw_texture_rect_region(atlas, Rect2(at - origin / ss, rect.size / ss), rect, color)
+
+
+func _building_at(c: Vector2i) -> Vector2:
+	var tile = state.map.get_tile(c)
+	var off: Array = _cfg.get("building_offset", {}).get(tile.terrain, [0, 0])
+	return geometry.centers[c] + Vector2(float(off[0]), float(off[1]))
+
+
+func _draw_merge_fx(canvas: CanvasItem) -> void:
+	if _merge_fx.is_empty():
+		return
+	var cfg: Dictionary = _cfg.get("merge_fx", {})
+	var dissolve := float(cfg.get("dissolve", 0.8))
+	var reveal := float(cfg.get("reveal", 1.0))
+	var gold := Color(str(cfg.get("color", "#f5c85c")))
+	var glow := Color(str(cfg.get("glow", "#fff1b8")))
+	for fx in _merge_fx:
+		var t := float(fx["t"])
+		var members: Array = fx["members"]
+		if not geometry.tops.has(members[0]):
+			continue
+		var owner: int = state.map.get_tile(members[0]).owner_id
+		var heat := 0.0  # how gold everything is, 0..1
+		if t < dissolve:
+			heat = smoothstep(0.0, 1.0, t / dissolve)
+		else:
+			heat = 1.0 - smoothstep(0.0, 1.0, (t - dissolve) / reveal)
+		# The tiles: a gold wash over each top.
+		for m in members:
+			var fill := gold
+			fill.a = 0.8 * heat
+			canvas.draw_colored_polygon(geometry.tops[m], fill)
+		# The buildings: the old ones turn to gold, then the new one comes out of it.
+		var tint := Color.WHITE.lerp(Color(2.2, 1.8, 0.8), heat)
+		tint.a = heat
+		if t < dissolve:
+			for m in members:
+				var name := art.building_sprite(state.map.get_tile(m).improvement, _faction_color(owner))
+				_draw_atlas_sprite(canvas, name, _building_at(m), tint)
+		else:
+			var anchor: Vector2i = art.merge_anchor(members)
+			_draw_atlas_sprite(canvas, art.merged_sprite(str(fx["merged"]), members, _faction_color(owner)), _building_at(anchor), tint)
+		# One rim around the three, brightest at the swap.
+		var ring := glow
+		ring.a = heat
+		for m in members:
+			var top: PackedVector2Array = geometry.tops[m]
+			for d in 6:
+				var n: Vector2i = m + Hex.DIRECTIONS[d]
+				if members.has(n):
+					continue
+				var e: int = DIR_TO_EDGE[d]
+				canvas.draw_line(top[e], top[(e + 1) % 6], ring, 2.0 + 4.0 * heat)
+		# Sparks rising off the tiles.
+		var sparks := int(cfg.get("sparks", 18))
+		for i in sparks:
+			var m: Vector2i = members[i % 3]
+			var top: PackedVector2Array = geometry.tops[m]
+			var ctr: Vector2 = geometry.centers[m]
+			var k := float(i) * 0.6180339
+			var p := ctr.lerp(top[i % 6], fmod(k, 1.0) * 0.85)
+			var life := fmod(t * 0.9 + fmod(k * 3.0, 1.0), 1.0)
+			var spark := glow
+			spark.a = heat * (1.0 - life)
+			canvas.draw_circle(p - Vector2(0, life * layout.size * 1.1), 1.2 + 1.8 * (1.0 - life), spark)
+
+
+## The name of each merged building on a small plate under it ("Large farm",
+## "Sawmill"), hidden when zoomed far out. Settings: view.json merged_label.
+func _draw_merged_labels(canvas: CanvasItem, zoom: float) -> void:
+	var cfg: Dictionary = _cfg.get("merged_label", {})
+	if not bool(cfg.get("enabled", true)) or zoom < float(cfg.get("hide_below_zoom", 0.45)):
+		return
+	var k := clampf(1.0 / maxf(zoom, 0.01), 1.0, float(cfg.get("max_scale", 1.6)))
+	var font := ThemeDB.fallback_font
+	var fs := int(round(float(cfg.get("font_px", 11)) * k))
+	var h := fs * 1.4
+	var gold := Color(str(cfg.get("color", "#e8c46a")))
+	for group in _merged_groups:
+		var members: Array = group[0]
+		if _merge_hold.has(members[0]) or not geometry.centers.has(members[0]):
+			continue
+		var low := -INF
+		var mid := Vector2.ZERO
+		for m in members:
+			var p: Vector2 = geometry.centers[m]
+			mid += p / 3.0
+			low = maxf(low, p.y)
+		var text := str(group[1])
+		var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var box := Rect2(Vector2(mid.x - tw * 0.5 - fs * 0.5, low + layout.size * layout.y_scale * float(cfg.get("drop", 0.35))), Vector2(tw + fs, h))
+		canvas.draw_rect(box.grow(1.0), Color(0, 0, 0, 0.45))
+		canvas.draw_rect(box, Color(0.07, 0.05, 0.04, 0.82))
+		canvas.draw_rect(box, Color(gold, 0.7), false, maxf(1.0, k * 0.8))
+		canvas.draw_string(font, Vector2(box.position.x + fs * 0.5, box.position.y + h * 0.5 + fs * 0.36), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, gold)
+
+
+## Every merged building on the map as [members, name], rebuilt on refresh.
+var _merged_groups: Array = []
+
+
+func _collect_merged_groups() -> void:
+	_merged_groups.clear()
+	var seen := {}
+	for c in state.map.tiles:
+		var t = state.map.tiles[c]
+		if t.merged == "" or seen.has(t.merge_key) or _city_owner.has(c):
+			continue
+		seen[t.merge_key] = true
+		var members: Array = state.merge_members(c)
+		if members.size() == 3:
+			_merged_groups.append([members, state.data.merged_name(t.merged)])

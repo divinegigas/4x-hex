@@ -1579,55 +1579,62 @@
         "up": [
           {
             "model": "building_grain",
-            "tile": 0,
-            "x": 0,
-            "z": 0,
-            "scale": 0.9
-          },
-          {
-            "model": "building_grain",
             "tile": 1,
             "x": 0,
             "z": 0,
-            "scale": 0.9
+            "scale": 1.13
+          },
+          {
+            "model": "building_grain",
+            "tile": 2,
+            "x": 0,
+            "z": 0,
+            "scale": 1.13
+          },
+          {
+            "model": "building_grain",
+            "tile": 0,
+            "x": 0,
+            "z": 0,
+            "scale": 1.13
           },
           {
             "model": "building_home_A_{color}",
-            "tile": 2,
-            "x": -0.3,
-            "z": 0.0,
-            "scale": 0.68,
+            "tile": "mid",
+            "x": -0.25,
+            "z": -0.05,
+            "scale": 0.8,
             "rot": 20
           },
           {
             "model": "building_windmill_{color}",
-            "tile": 2,
+            "tile": "mid",
             "x": 0.45,
-            "z": -0.3,
-            "scale": 0.62,
+            "z": -0.35,
+            "scale": 0.75,
             "rot": -15
           },
           {
             "model": "haybale",
-            "tile": 2,
-            "x": 0.25,
-            "z": 0.55,
-            "scale": 1.6,
+            "tile": "mid",
+            "x": 0.3,
+            "z": 0.35,
+            "scale": 1.7,
             "rot": 30
           },
           {
             "model": "haybale",
-            "tile": 2,
-            "x": -0.65,
-            "z": 0.5,
-            "scale": 1.5,
+            "tile": "mid",
+            "x": -0.55,
+            "z": 0.4,
+            "scale": 1.6,
             "rot": -20
           },
           {
             "model": "wheelbarrow",
-            "tile": 2,
+            "tile": "mid",
             "x": 0.75,
-            "z": 0.35,
+            "z": 0.2,
             "scale": 1.2,
             "rot": -40
           }
@@ -1638,52 +1645,59 @@
             "tile": 1,
             "x": 0,
             "z": 0,
-            "scale": 0.9
+            "scale": 1.13
           },
           {
             "model": "building_grain",
             "tile": 2,
             "x": 0,
             "z": 0,
-            "scale": 0.9
+            "scale": 1.13
+          },
+          {
+            "model": "building_grain",
+            "tile": 0,
+            "x": 0,
+            "z": 0,
+            "scale": 1.13
           },
           {
             "model": "building_home_A_{color}",
-            "tile": 0,
+            "tile": "mid",
             "x": -0.25,
-            "z": 0.0,
-            "scale": 0.68,
+            "z": -0.05,
+            "scale": 0.8,
             "rot": 20
           },
           {
             "model": "building_windmill_{color}",
-            "tile": 0,
-            "x": 0.5,
-            "z": -0.25,
-            "scale": 0.62,
+            "tile": "mid",
+            "x": 0.45,
+            "z": -0.35,
+            "scale": 0.75,
             "rot": -15
           },
           {
             "model": "haybale",
-            "tile": 0,
+            "tile": "mid",
             "x": 0.3,
-            "z": 0.55,
-            "scale": 1.6,
+            "z": 0.35,
+            "scale": 1.7,
             "rot": 30
           },
           {
             "model": "haybale",
-            "tile": 0,
-            "x": -0.7,
-            "z": 0.45,
-            "scale": 1.5,
+            "tile": "mid",
+            "x": -0.55,
+            "z": 0.4,
+            "scale": 1.6,
             "rot": -20
           },
           {
             "model": "wheelbarrow",
-            "tile": 0,
+            "tile": "mid",
             "x": 0.75,
-            "z": 0.4,
+            "z": 0.2,
             "scale": 1.2,
             "rot": -40
           }
@@ -2119,6 +2133,158 @@
             "z": 0.85,
             "scale": 0.5,
             "rot": 15
+          }
+        ]
+      }
+    },
+    "sawmill": {
+      "layouts": {
+        "up": [
+          {
+            "model": "trees_A_cut",
+            "tile": 1,
+            "x": -0.15,
+            "z": -0.25,
+            "scale": 0.95,
+            "rot": 25
+          },
+          {
+            "model": "trees_A_cut",
+            "tile": 2,
+            "x": 0.2,
+            "z": -0.3,
+            "scale": 0.9,
+            "rot": -30
+          },
+          {
+            "model": "building_lumbermill_{color}",
+            "tile": "mid",
+            "x": 0.0,
+            "z": -0.1,
+            "scale": 1.15,
+            "rot": -10
+          },
+          {
+            "model": "resource_lumber",
+            "tile": 0,
+            "x": -0.45,
+            "z": 0.35,
+            "scale": 1.15,
+            "rot": -30
+          },
+          {
+            "model": "resource_lumber",
+            "tile": 1,
+            "x": 0.35,
+            "z": 0.45,
+            "scale": 1.05,
+            "rot": 40
+          },
+          {
+            "model": "resource_lumber",
+            "tile": 2,
+            "x": -0.4,
+            "z": 0.3,
+            "scale": 1.0,
+            "rot": 15
+          },
+          {
+            "model": "crate_long_A",
+            "tile": 0,
+            "x": 0.5,
+            "z": 0.45,
+            "scale": 1.0,
+            "rot": 70
+          },
+          {
+            "model": "wheelbarrow",
+            "tile": 0,
+            "x": 0.05,
+            "z": 0.7,
+            "scale": 1.2,
+            "rot": -20
+          },
+          {
+            "model": "pallet",
+            "tile": 2,
+            "x": 0.55,
+            "z": 0.2,
+            "scale": 1.2,
+            "rot": 20
+          }
+        ],
+        "down": [
+          {
+            "model": "trees_A_cut",
+            "tile": 1,
+            "x": -0.15,
+            "z": -0.25,
+            "scale": 0.95,
+            "rot": 25
+          },
+          {
+            "model": "trees_A_cut",
+            "tile": 2,
+            "x": 0.2,
+            "z": -0.3,
+            "scale": 0.9,
+            "rot": -30
+          },
+          {
+            "model": "building_lumbermill_{color}",
+            "tile": "mid",
+            "x": 0.0,
+            "z": -0.1,
+            "scale": 1.15,
+            "rot": -10
+          },
+          {
+            "model": "resource_lumber",
+            "tile": 0,
+            "x": -0.45,
+            "z": 0.35,
+            "scale": 1.15,
+            "rot": -30
+          },
+          {
+            "model": "resource_lumber",
+            "tile": 1,
+            "x": 0.35,
+            "z": 0.45,
+            "scale": 1.05,
+            "rot": 40
+          },
+          {
+            "model": "resource_lumber",
+            "tile": 2,
+            "x": -0.4,
+            "z": 0.3,
+            "scale": 1.0,
+            "rot": 15
+          },
+          {
+            "model": "crate_long_A",
+            "tile": 0,
+            "x": 0.5,
+            "z": 0.45,
+            "scale": 1.0,
+            "rot": 70
+          },
+          {
+            "model": "wheelbarrow",
+            "tile": 0,
+            "x": 0.05,
+            "z": 0.7,
+            "scale": 1.2,
+            "rot": -20
+          },
+          {
+            "model": "pallet",
+            "tile": 2,
+            "x": 0.55,
+            "z": 0.2,
+            "scale": 1.2,
+            "rot": 20
           }
         ]
       }

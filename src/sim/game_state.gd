@@ -2578,7 +2578,7 @@ func _try_merge(at: Vector2i) -> String:
 		var t := map.get_tile(c)
 		t.merged = becomes
 		t.merge_key = best[0]
-	last_round_events.append({"kind": "merged", "merged": becomes, "coord": best[0], "city_id": tile.city_id})
+	last_round_events.append({"kind": "merged", "merged": becomes, "improvement": tile.improvement, "coord": best[0], "city_id": tile.city_id})
 	return becomes
 
 

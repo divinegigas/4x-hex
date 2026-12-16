@@ -456,6 +456,15 @@ Merged districts and water (Dec 16, Arlo; numbers in data/improvements.json `mer
   buildings when the sprite is missing). Docks, fisheries, pearl farms and the worker boat are plain
   entries. Extra models (docks, shipyard, workshop, ship, merchant cart, boat, haybale...) were copied
   from the Medieval Hexagon SOURCE pack on branch kaykit-hex-extra (CC0) into tools/kaykit_source.
+- Dec 16 follow-up (Arlo's screenshot): lumber camps merge too, into a sawmill; the great farm is
+  shown as "Large farm" (ids unchanged). A merged building reads as one larger tile: its three tiles
+  get one ground colour and a gold rim around the outside, with no grid lines between them
+  (`MapView._add_merge_ground`, view.json `merged_ground`), and its name on a small plate
+  (`_draw_merged_labels`, `merged_label`). The large farm's three fields overlap into one field.
+  When a merge happens main.gd calls `MapView.play_merge(coord)`: the old buildings stay
+  (`_merge_hold`) while the tiles and buildings turn gold, then the big building replaces them and
+  the gold fades off it (`merge_fx`: dissolve, reveal, sparks). The "merged" event names the
+  improvement that merged.
 - Tests: tests/test_districts_water.gd.
 
 Commit after each step works. Hooks for later steps are marked in code

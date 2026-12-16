@@ -444,6 +444,9 @@ func _select_next_unit(armies_only := false) -> void:
 
 func _on_end_round() -> void:
 	state.end_round()
+	for e in state.last_round_events:
+		if e["kind"] == "merged":
+			map_view.play_merge(e["coord"])  # the three tiles turn gold, then the larger building shows
 	_refresh_round()
 	if not state.last_round_events.any(func(e) -> bool: return e["kind"] == "season"):
 		season_fx.show_turn("Turn %d" % state.round_number)
@@ -469,7 +472,8 @@ func _on_end_round() -> void:
 		elif e["kind"] == "built":
 			news.append("%s finished for %s" % [data.improvement_name(str(e["improvement"])), where])
 		elif e["kind"] == "merged":
-			news.append("Three districts merged into a %s in %s (output ×%s)" % [data.merged_name(str(e["merged"])).to_lower(), where, UiStyle.num(data.merge_output(str(e["merged"])))])
+			var from := data.improvement_name(str(e.get("improvement", ""))).to_lower()
+			news.append("Three %ss in %s merged into a %s (output ×%s)" % [from.trim_suffix("s"), where, data.merged_name(str(e["merged"])).to_lower(), UiStyle.num(data.merge_output(str(e["merged"])))])
 		elif e["kind"] == "cleared":
 			var wood := roundi(float(e.get("gain", {}).get("wood", 0.0)))
 			news.append("Forest cleared into %s%s" % [data.terrain_name(str(e["terrain"])).to_lower(), (", +%d wood" % wood) if wood > 0 else ""])
@@ -1888,10 +1892,11 @@ func _describe_tile(c: Vector2i) -> String:
 		var owner_name := state.get_faction(tile.owner_id).faction_name
 		var home := state.get_city(tile.city_id)
 		lines.append("%s land%s" % [owner_name, (" (%s)" % home.city_name) if home != null else ""])
-	if tile.improvement != "":
+	if tile.merged != "":
+		lines.append("[b]%s[/b]: three %ss merged, output ×%s" % [data.merged_name(tile.merged), data.improvement_name(tile.improvement).to_lower().trim_suffix("s"),
+			UiStyle.num(data.merge_output(tile.merged))])
+	elif tile.improvement != "":
 		lines.append(data.improvement_name(tile.improvement))
-		if tile.merged != "":
-			lines.append("Part of a %s: output ×%s" % [data.merged_name(tile.merged).to_lower(), UiStyle.num(data.merge_output(tile.merged))])
 	var home = state.get_city(tile.city_id)
 	if home != null and home.coord != c:
 		if str(data.improvement(tile.improvement).get("kind", "")) == "district":
