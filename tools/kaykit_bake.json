@@ -1,5 +1,5 @@
 {
-  "_notes": "Settings for tools/bake_tiles.gd, which renders the KayKit Medieval Hexagon models (tools/kaykit_source, CC0, Kay Lousberg) into the 2D sprite atlas the map draws (assets/tiles/kaykit_atlas.png + .json). The camera matches data/view.json: an orthographic view tilted so the ground squashes by iso_y_scale, at hex_size pixels from tile centre to corner. Re-run the bake after changing anything here (see CLAUDE.md). supersample: atlas pixels per world pixel (sharper when zoomed in). base_y_scale squashes the hex slab's height (KayKit slabs are thick; the map draws its own raised walls). building_scale shrinks buildings to fit a tile (a building's own scale replaces it). light/ambient: the dark fantasy lighting baked in (a cold moon from the back left, a low warm fill, dim violet ambient). grade: colour grading applied to every baked pixel (saturation 1 = unchanged; shadows and highlights are tinted toward their colours by the given amounts). winter: 'snow' bakes a winter copy where faces that point up turn to snow (land) or ice_color (water); 'none' keeps the summer art (ocean). palette_overrides repaints a cell [column, row] of KayKit's 8 x 4 gradient palette (top to bottom colours) before baking. tiles: sprite name -> list of models placed together (x, z in KayKit units from the tile centre, rot in degrees about the vertical axis, scale). rivers: river pieces baked in all 6 rotations; the bake records which hex sides each one's water reaches. coasts (optional, no longer used): KayKit shore pieces baked in 6 rotations like rivers. shores: settings for tools/make_shores.py, which builds one smooth shore tile for every pattern of land and water sides in Blender into tools/shore_source; the bake renders all 63 as shore_NN (NN = the mask of the water sides) with their vertex colours (see the _why inside). buildings: sprite name -> model, with {color} replaced by each of building_colors. merged_buildings: the 3-tile buildings that replace three matching improvements (see its _why); each layout part sits on a member ('tile': index into the shape, or 'mid' for the middle of the three) and the whole is baked into one bigger frame per shape as <id>_<shape>. Building props: extra models placed with the building (piles of stone, lumber, sacks, crates from the hex pack) so each improvement shows what it makes. characters: unit and lair sprites built from posed KayKit Skeletons and Adventurers characters (tools/kaykit_source/characters, CC0, Kay Lousberg) plus props. A part with 'character' names a .glb; 'anim' and 'time' pick the pose (one frame of that animation); 'show' lists the accessories to keep (the models carry every weapon and hat; all others are hidden); 'hold' puts separate weapon models in a hand slot ('bone', rotation rx/ry/rz, 'texture' = the image file the weapon uses). x, z, rot and scale work as for tiles. Character sprites have no ground; their origin is the feet. Re-run with -- --preview=name,... to look at a few without re-baking (see the script header). A character entry may set 'grade' to another grade block in this file (unit_grade keeps units a little brighter than the land) and 'outline' to a colour drawn around the figure. icons: the top-bar resource icons, each baked alone, fitted into a size x size square, outlined and saved as assets/ui/icons/<name>.png (run with -- --icons to bake only these). A part with 'own_texture' keeps its model's own texture (coin_stack_medium, sword_shield and plate_food_A come from KayKit Dungeon Remastered, CC0, Kay Lousberg).",
+  "_notes": "Settings for tools/bake_tiles.gd, which renders the KayKit Medieval Hexagon models (tools/kaykit_source, CC0, Kay Lousberg) into the 2D sprite atlas the map draws (assets/tiles/kaykit_atlas.png + .json). The camera matches data/view.json: an orthographic view tilted so the ground squashes by iso_y_scale, at hex_size pixels from tile centre to corner. Re-run the bake after changing anything here (see CLAUDE.md). supersample: atlas pixels per world pixel (sharper when zoomed in). base_y_scale squashes the hex slab's height (KayKit slabs are thick; the map draws its own raised walls). building_scale shrinks buildings to fit a tile (a building's own scale replaces it). light/ambient: the dark fantasy lighting baked in (a cold moon from the back left, a low warm fill, dim violet ambient). grade: colour grading applied to every baked pixel (saturation 1 = unchanged; shadows and highlights are tinted toward their colours by the given amounts). winter: 'snow' bakes a winter copy where faces that point up turn to snow (land) or ice_color (water); 'none' keeps the summer art (ocean). palette_overrides repaints a cell [column, row] of KayKit's 8 x 4 gradient palette (top to bottom colours) before baking. tiles: sprite name -> list of models placed together (x, z in KayKit units from the tile centre, rot in degrees about the vertical axis, scale). rivers: river pieces baked in all 6 rotations; the bake records which hex sides each one's water reaches. coasts (optional, no longer used): KayKit shore pieces baked in 6 rotations like rivers. shores: settings for tools/make_shores.py, which builds one smooth shore tile for every pattern of land and water sides in Blender into tools/shore_source; the bake renders all 63 as shore_NN (NN = the mask of the water sides) with their vertex colours (see the _why inside). buildings: sprite name -> model, with {color} replaced by each of building_colors. merged_buildings: the 3-tile buildings that replace three matching improvements (see its _why); each layout part sits on a member ('tile': index into the shape, or 'mid' for the middle of the three) and the whole is baked into one bigger frame per shape as <id>_<shape>. Building props: extra models placed with the building (piles of stone, lumber, sacks, crates from the hex pack) so each improvement shows what it makes. characters: unit, savage band and lair sprites built from posed KayKit Skeletons and Adventurers characters (tools/kaykit_source/characters, CC0, Kay Lousberg) plus props. A part with 'character' names a .glb; 'anim' and 'time' pick the pose (one frame of that animation); 'show' lists the accessories to keep (the models carry every weapon and hat; all others are hidden); 'hold' puts separate weapon models in a hand slot ('bone', rotation rx/ry/rz, 'texture' = the image file the weapon uses). x, z, rot and scale work as for tiles. Character sprites have no ground; their origin is the feet. Re-run with -- --preview=name,... to look at a few without re-baking (see the script header). A character entry may set 'grade' to another grade block in this file (unit_grade keeps units a little brighter than the land) and 'outline' to a colour drawn around the figure. icons: the top-bar resource icons, each baked alone, fitted into a size x size square, outlined and saved as assets/ui/icons/<name>.png (run with -- --icons to bake only these). A part with 'own_texture' keeps its model's own texture (coin_stack_medium, sword_shield and plate_food_A come from KayKit Dungeon Remastered, CC0, Kay Lousberg).",
   "supersample": 1.5,
   "base_y_scale": 0.3,
   "building_scale": 0.62,
@@ -1195,6 +1195,80 @@
           "y": 0.06,
           "scale": 0.8,
           "rot": 10
+        }
+      ],
+      "grade": "unit_grade",
+      "outline": "#100c16cc"
+    },
+    "unit_savage_barbarian": {
+      "parts": [
+        {
+          "character": "Barbarian",
+          "anim": "Cheer",
+          "time": 0.35,
+          "show": [
+            "1H_Axe",
+            "1H_Axe_Offhand"
+          ],
+          "x": -0.08,
+          "z": 0.0,
+          "rot": -25,
+          "scale": 0.46
+        },
+        {
+          "character": "Skeleton_Minion",
+          "anim": "Idle_B",
+          "hold": [
+            {
+              "model": "Skeleton_Blade",
+              "bone": "handslot_r",
+              "texture": "skeleton_texture.png"
+            }
+          ],
+          "x": 0.3,
+          "z": -0.22,
+          "rot": -40,
+          "scale": 0.34
+        }
+      ],
+      "grade": "unit_grade",
+      "outline": "#100c16cc"
+    },
+    "unit_savage": {
+      "parts": [
+        {
+          "character": "Skeleton_Warrior",
+          "anim": "2H_Melee_Idle",
+          "show": [
+            "Skeleton_Warrior_Helmet",
+            "Skeleton_Warrior_Cloak"
+          ],
+          "hold": [
+            {
+              "model": "Skeleton_Axe",
+              "bone": "handslot_r",
+              "texture": "skeleton_texture.png"
+            }
+          ],
+          "x": -0.05,
+          "z": 0.0,
+          "rot": -25,
+          "scale": 0.46
+        },
+        {
+          "character": "Skeleton_Minion",
+          "anim": "Idle",
+          "hold": [
+            {
+              "model": "Skeleton_Crossbow",
+              "bone": "handslot_r",
+              "texture": "skeleton_texture.png"
+            }
+          ],
+          "x": 0.32,
+          "z": -0.22,
+          "rot": -45,
+          "scale": 0.34
         }
       ],
       "grade": "unit_grade",

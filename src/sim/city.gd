@@ -47,6 +47,9 @@ var worked: Array[Vector2i] = []
 var focus: String = "balanced"
 ## The Economy report from the last resolved round (empty before the first).
 var last_report: Dictionary = {}
+## The round savages last plundered this city (build step 9): they leave it
+## alone for savages.json plunder_cooldown rounds after.
+var plundered_round: int = -1000
 
 
 func _init(city_id: int = 0, display_name: String = "", owner: int = -1, at: Vector2i = Vector2i.ZERO) -> void:

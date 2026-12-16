@@ -20,6 +20,8 @@ var general_names_used: int = 0
 ## Lives off the land: its armies and garrisons need no supply and never
 ## starve (the debug raiders now; savages in build step 9).
 var forages: bool = false
+## The Savages faction (build step 9): bands from lairs and rebels.
+var is_savage: bool = false
 
 
 func _init(faction_id: int = 0, display_name: String = "", race: String = "", color: String = "#ffffff", player: bool = false) -> void:

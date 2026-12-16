@@ -20,6 +20,7 @@ const HexLayout = preload("res://src/view/hex_layout.gd")
 const IsoMapGeometry = preload("res://src/view/iso_map_geometry.gd")
 const TileArt = preload("res://src/view/tile_art.gd")
 const GameState = preload("res://src/sim/game_state.gd")
+const Savages = preload("res://src/sim/savages.gd")
 
 const VIEW_CONFIG_PATH := "res://data/view.json"
 const OUTLINE_COLOR := Color(0, 0, 0, 0.35)
@@ -1705,7 +1706,7 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 			_draw_citizen(canvas, geometry.centers[c], _citizen_color)
 
 	for camp in state.camps:
-		if geometry.centers.has(camp.coord):
+		if geometry.centers.has(camp.coord) and camp.lair_kind == "":  # lairs draw their own skeleton camp
 			_draw_camp(canvas, camp)
 
 	for city in state.cities:
@@ -1723,6 +1724,9 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 			at += Vector2(layout.size * 0.32, layout.size * 0.18)  # beside the keep or tent, not inside it
 		var banner := _faction_color(u.owner_id)
 		var sprite := art.unit_sprite(u.type_id, u.job != "")
+		var figure := Savages.band_figure(state, u)
+		if figure != "" and art.unit_sprite(figure) != "":
+			sprite = art.unit_sprite(figure)  # savage bands get their own figure
 		badges.append([u, at, role])
 		if u.type_id == "detachment" and not u.troops.is_empty():
 			# Reinforcements on the march: a smaller figure of their first unit.
