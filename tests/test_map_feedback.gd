@@ -332,34 +332,95 @@ func test_lakes_are_at_least_two_wide() -> void:
 				thin += 1
 		check(lakes > 0, "seed %d still has lakes" % seed)
 		check_eq(thin, 0, "seed %d has no one-wide lake or neck" % seed)
+		var strips := 0
+		var seen := {}
+		for c in assigned:
+			if assigned[c] != "lake" or seen.has(c):
+				continue
+			var body := MapGenerator._flood(c, assigned, "lake")
+			var basin := false
+			for g in body:
+				seen[g] = true
+				var ringed := true
+				for nb in Hex.neighbors(g):
+					if assigned.get(nb, "") != "lake":
+						ringed = false
+				if ringed:
+					basin = true
+			if not basin and not MapGenerator._is_pond(body, assigned):
+				strips += 1
+		check_eq(strips, 0, "seed %d has only basins and ponds, no strips" % seed)
 
 
-func test_a_one_wide_lake_line_gets_widened() -> void:
+func test_lakes_are_basins_and_thin_arms_become_land() -> void:
 	var coords: Array[Vector2i] = []
 	var assigned := {}
 	var elev := {}
-	for q in range(-4, 5):
-		for r in range(-4, 5):
+	for q in range(-8, 9):
+		for r in range(-8, 9):
 			var c := Vector2i(q, r)
 			coords.append(c)
 			assigned[c] = "grassland"
 			elev[c] = 0.5
-	# A straight line of three lake tiles, then two triangles joined at one tile (a neck).
-	for c in [Vector2i(-3, 0), Vector2i(-2, 0), Vector2i(-1, 0)]:
+	# A basin: a tile ringed by lake, plus a two-row arm running east from it.
+	var centre := Vector2i(-4, 0)
+	assigned[centre] = "lake"
+	elev[centre] = 0.1
+	for nb in Hex.neighbors(centre):
+		assigned[nb] = "lake"
+		elev[nb] = 0.1
+	var arm: Array[Vector2i] = []
+	for q in range(-2, 4):
+		arm.append(Vector2i(q, 0))
+		arm.append(Vector2i(q, -1))
+	for c in arm:
 		assigned[c] = "lake"
-	for c in [Vector2i(1, -2), Vector2i(2, -2), Vector2i(2, -1), Vector2i(2, 0), Vector2i(3, 0), Vector2i(3, -1)]:
+		elev[c] = 0.1
+	# A small pond of three tiles away from it all.
+	var pond: Array[Vector2i] = [Vector2i(2, 5), Vector2i(3, 5), Vector2i(2, 6)]
+	for c in pond:
 		assigned[c] = "lake"
-	check(MapGenerator._lake_is_thin(Vector2i(-2, 0), assigned), "the line is thin to start")
-	check(MapGenerator._lake_is_thin(Vector2i(2, -1), assigned), "the neck tile is thin to start")
-	MapGenerator._widen_lakes(coords, assigned, elev)
-	var line_left := 0
-	for c in coords:
+	MapGenerator._shape_lakes(coords, assigned, elev)
+	check_eq(assigned[centre], "lake", "the basin stays a lake")
+	for nb in Hex.neighbors(centre):
+		check_eq(assigned[nb], "lake", "the basin's rim %s stays a lake" % str(nb))
+	var arm_left := 0
+	for c in arm:
 		if assigned[c] == "lake":
-			check(not MapGenerator._lake_is_thin(c, assigned), "lake tile %s is two wide" % str(c))
-	for c in [Vector2i(-3, 0), Vector2i(-2, 0), Vector2i(-1, 0)]:
-		if assigned[c] == "lake":
-			line_left += 1
-	check_eq(line_left, 3, "the line is widened, not removed")
+			arm_left += 1
+	check_eq(arm_left, 0, "the thin arm is no longer lake")
+	check_eq(assigned[Vector2i(0, 0)], "grassland", "the arm is low land for a river")
+	check(float(elev[Vector2i(0, 0)]) <= 0.1, "and stays as low as the old lake bed")
+	for c in pond:
+		check_eq(assigned[c], "lake", "the compact pond stays")
+
+
+func test_a_thin_sea_inlet_becomes_a_river_valley() -> void:
+	var coords: Array[Vector2i] = []
+	var assigned := {}
+	var elev := {}
+	for q in range(-8, 9):
+		for r in range(-8, 9):
+			var c := Vector2i(q, r)
+			coords.append(c)
+			assigned[c] = "ocean" if q <= -3 else "grassland"
+			elev[c] = -1.0 if q <= -3 else 0.5
+	for r in range(-8, 9):
+		assigned[Vector2i(-3, r)] = "coast"
+	# A one-wide arm of sea winding four tiles into the land.
+	var arm: Array[Vector2i] = [Vector2i(-2, 0), Vector2i(-1, 0), Vector2i(0, 0), Vector2i(1, -1)]
+	for c in arm:
+		assigned[c] = "coast"
+		elev[c] = -1.0
+	var starts := MapGenerator._shape_inlets(coords, assigned, elev)
+	for c in arm:
+		check(not ["ocean", "coast"].has(assigned[c]), "the arm tile %s is land now" % str(c))
+		check(float(elev[c]) < 0.5, "and lower than the land around it")
+	check_eq(starts.size(), 1, "one river starts in the old arm")
+	if starts.size() == 1:
+		check_eq(starts[0], Vector2i(1, -1), "at its far end")
+	check_eq(assigned[Vector2i(-6, 0)], "ocean", "open sea stays")
+	check_eq(assigned[Vector2i(-3, 0)], "coast", "the sea beside the old arm is coast")
 
 
 func _mist_vertices(view: MapView, season: String) -> int:

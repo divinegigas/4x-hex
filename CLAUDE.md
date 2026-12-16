@@ -378,10 +378,12 @@ Presentation (Dec 13, after step 5):
 - Path finding: `GameState.find_path` uses a binary heap (`_path_heap_*`); ties break by the order
   tiles were reached, as the old scan did. Lakes next to the sea become coast until none are left
   (`map_generator.gd`).
-- Lakes two wide (Dec 16, Arlo: "Lakes should have a minimum width of 2"): `map_generator._widen_lakes`
-  runs before `_drop_single_lakes`. A lake tile is thin when it sits in no triangle of lake tiles or
-  its lake neighbours form more than one run around it (a neck); thin tiles take in the fewest land
-  neighbours (not beside the sea), else become land. Lakes cover about 45% more tiles than before.
+- Lakes and inlets (Dec 16, Arlo: "Lakes should have a minimum width of 2", then thin necks "should be
+  river tiles ... closer to real world topography"): every map type places lakes inland with lake
+  noise (`_inland_lake_spots`). `_shape_inlets` turns sea arms that aren't within one step of a
+  tile ringed by sea into low land and starts a river at each arm's far end; `_shape_lakes` keeps
+  only round basins (tiles within one step of a tile ringed by lake) and compact ponds (`_is_pond`),
+  and turns thin arms and necks into low land that the lake's river runs down.
 - No single-tile lakes (Dec 15, Arlo): `map_generator._drop_single_lakes` turns a lake with no
   lake beside it into its neighbours' most common land, at their average height (tested).
 

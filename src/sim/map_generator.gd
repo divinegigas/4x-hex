@@ -63,8 +63,9 @@ static func generate(data, map_seed: int, overrides: Dictionary = {}) -> HexMap:
 	if str(gen.get("script", "")) == "continents":
 		_continents(coords, edge_dist, moist, gen, map_seed, width, height, assigned, elev)
 	else:
-		_noise_terrain(coords, raw_elev, moist, edge_dist, gen, assigned, elev)
-	_widen_lakes(coords, assigned, elev)
+		_noise_terrain(coords, raw_elev, moist, edge_dist, gen, assigned, elev, map_seed)
+	var inlets := _shape_inlets(coords, assigned, elev)
+	_shape_lakes(coords, assigned, elev)
 	_drop_single_lakes(coords, assigned, elev)
 	var elev_rank := _ranks(coords, elev)
 
@@ -74,7 +75,7 @@ static func generate(data, map_seed: int, overrides: Dictionary = {}) -> HexMap:
 	# river_sources is set for a map of river_reference_tiles tiles; bigger maps get more.
 	var ref_tiles := maxf(1.0, float(gen.get("river_reference_tiles", n)))
 	var sources := roundi(float(gen.get("river_sources", 4)) * float(n) / ref_tiles)
-	_carve_rivers(coords, assigned, elev_rank, sources, rng)
+	_carve_rivers(coords, assigned, elev_rank, sources, rng, inlets)
 
 	for c in coords:
 		map.add_tile(Tile.new(c, str(assigned[c])))
@@ -88,7 +89,8 @@ static func generate(data, map_seed: int, overrides: Dictionary = {}) -> HexMap:
 ## elevation (pushed down near the edges), then land terrain by noise rank.
 ## Fills `assigned` (coord -> terrain) and `elev` (coord -> elevation used by the rivers).
 static func _noise_terrain(coords: Array[Vector2i], raw_elev: Dictionary, moist: Dictionary,
-		edge_dist: Dictionary, gen: Dictionary, assigned: Dictionary, elev: Dictionary) -> void:
+		edge_dist: Dictionary, gen: Dictionary, assigned: Dictionary, elev: Dictionary,
+		map_seed: int = 0) -> void:
 	var n := coords.size()
 	# Elevation as a rank in [0, 1], lowered near the edges so oceans ring the land.
 	var noise_rank := _ranks(coords, raw_elev)
@@ -118,13 +120,20 @@ static func _noise_terrain(coords: Array[Vector2i], raw_elev: Dictionary, moist:
 	var lake_n := int(land_n * float(gen.get("lake_fraction", 0.04)))
 	var mountain_n := int(land_n * float(gen.get("mountain_fraction", 0.08)))
 	var hills_n := int(land_n * float(gen.get("hills_fraction", 0.14)))
-	for i in mini(lake_n, land_n):
-		var c: Vector2i = land_by_elev[i]
-		assigned[c] = "coast" if _touches(c, assigned, SALT) else "lake"
+	# Lakes are basins inland (Arlo, Dec 16: closer to real-world topography),
+	# not the low strips along the shore.
+	var inland := _distance_to(coords, _matching(coords, assigned, SALT))
+	var lake_spots := _inland_lake_spots(land, inland, elev_rank, lake_n, gen, map_seed)
+	for c in lake_spots:
+		assigned[c] = "lake"
 	for i in mini(mountain_n, land_n):
-		assigned[land_by_elev[land_n - 1 - i]] = "mountains"
+		var m: Vector2i = land_by_elev[land_n - 1 - i]
+		if not assigned.has(m):
+			assigned[m] = "mountains"
 	for i in clampi(hills_n, 0, maxi(0, land_n - mountain_n)):
-		assigned[land_by_elev[land_n - 1 - mountain_n - i]] = "hills"
+		var h: Vector2i = land_by_elev[land_n - 1 - mountain_n - i]
+		if not assigned.has(h):
+			assigned[h] = "hills"
 	# Lakes that ended up touching a converted lake-coast join the coast too,
 	# repeated until none do (a chain of lake tiles can run back up the scan
 	# order; the 156 x 107 map showed this).
@@ -333,19 +342,9 @@ static func _continents(coords: Array[Vector2i], edge_dist: Dictionary, moist: D
 	var land_list := _unassigned(coords, assigned)
 	var land_count := land_list.size()
 	# Lakes inside the big land, at least lake_min_inland tiles from the sea.
-	var lake_noise := _make_noise(hash([map_seed, "lakes"]), float(gen.get("lake_noise_frequency", 0.11)))
-	var lake_score := {}
-	var lake_spots: Array[Vector2i] = []
-	for c in land_list:
-		if int(inland[c]) >= int(gen.get("lake_min_inland", 3)):
-			var p: Vector2 = pos[c]
-			lake_score[c] = lake_noise.get_noise_2d(p.x, p.y) - 0.3 * float(elev[c])
-			lake_spots.append(c)
-	var by_lake := _sorted_by(lake_spots, lake_score)
-	by_lake.reverse()
-	var lake_n := mini(int(land_count * float(gen.get("lake_fraction", 0.035))), by_lake.size())
-	for i in lake_n:
-		assigned[by_lake[i]] = "lake"
+	var lake_n := int(land_count * float(gen.get("lake_fraction", 0.035)))
+	for c in _inland_lake_spots(land_list, inland, elev, lake_n, gen, map_seed):
+		assigned[c] = "lake"
 
 	land_list = _unassigned(coords, assigned)
 	var by_elev := _sorted_by(land_list, elev)
@@ -466,7 +465,7 @@ static func _matching(coords: Array[Vector2i], assigned: Dictionary, terrains: A
 
 ## Lakes drain to the sea first, then extra rivers run from highland sources.
 static func _carve_rivers(coords: Array[Vector2i], assigned: Dictionary, elev_rank: Dictionary,
-		extra_sources: int, rng: RandomNumberGenerator) -> void:
+		extra_sources: int, rng: RandomNumberGenerator, inlets: Array[Vector2i] = []) -> void:
 	var has_salt := false
 	for c in coords:
 		if SALT.has(assigned[c]):
@@ -484,6 +483,13 @@ static func _carve_rivers(coords: Array[Vector2i], assigned: Dictionary, elev_ra
 		for g in group:
 			seen[g] = true
 		_carve_path(group, assigned, elev_rank, ["ocean", "coast", "river"])
+
+	# A river down each old sea inlet (_shape_inlets), from its far end to the sea.
+	for c in inlets:
+		if assigned[c] == "river" or SALT.has(assigned[c]) or assigned[c] == "lake":
+			continue
+		var start: Array[Vector2i] = [c]
+		_carve_path(start, assigned, elev_rank, ["ocean", "coast", "lake", "river"], true)
 
 	# Extra rivers from hills/mountains not already beside water, to the nearest water.
 	var sources: Array[Vector2i] = []
@@ -605,28 +611,179 @@ static func _touches(c: Vector2i, assigned: Dictionary, terrains: Array) -> bool
 	return false
 
 
-## Lakes are at least two tiles wide everywhere (Arlo, Dec 16: "Lakes should
-## have a minimum width of 2"). A lake tile is thin when no two side-by-side
-## neighbours are lake (it only sits in a one-wide line) or when its lake
-## neighbours form more than one run around it (a one-tile neck). A thin tile
-## is widened by turning the fewest land neighbours into lake (land that
-## doesn't touch the sea or a river), else it becomes land. Repeats until no
-## lake tile is thin; lone lakes left over are dropped after.
-static func _widen_lakes(coords: Array[Vector2i], assigned: Dictionary, elev: Dictionary) -> void:
-	for _pass in 12:
+## Narrow sea inlets become river valleys (Arlo, Dec 16: thin necks of water
+## "should be river tiles", "closer to real world topography"). Sea water keeps
+## every tile within one step of a tile ringed by sea (off the map counts as
+## sea); the rest (one- and two-wide arms winding into the land) becomes low
+## flat land, and the ocean beside it becomes coast. Returns, for each arm of
+## two or more tiles, its tile farthest from the sea, where _carve_rivers
+## starts a river that runs back down the old arm.
+static func _shape_inlets(coords: Array[Vector2i], assigned: Dictionary, elev: Dictionary) -> Array[Vector2i]:
+	var keep := {}
+	for c in coords:
+		if not SALT.has(assigned.get(c, "")):
+			continue
+		var ringed := true
+		for nb in Hex.neighbors(c):
+			if assigned.has(nb) and not SALT.has(assigned[nb]):
+				ringed = false
+				break
+		if ringed:
+			keep[c] = true
+			for nb in Hex.neighbors(c):
+				keep[nb] = true
+	var arm := {}
+	for c in coords:
+		if SALT.has(assigned.get(c, "")) and not keep.has(c):
+			arm[c] = true
+	var out: Array[Vector2i] = []
+	if arm.is_empty():
+		return out
+	for c in arm:
+		_make_lowland(c, assigned)
+	for c in coords:
+		if assigned.get(c, "") == "ocean":
+			for nb in Hex.neighbors(c):
+				if assigned.has(nb) and not SALT.has(assigned[nb]):
+					assigned[c] = "coast"
+					break
+	# One river start per arm: the tile farthest from the sea that is left.
+	var to_sea := _distance_to(coords, _matching(coords, assigned, SALT))
+	var seen := {}
+	for c in arm:
+		if seen.has(c):
+			continue
+		var group: Array[Vector2i] = [c]
+		seen[c] = true
+		var i := 0
+		while i < group.size():
+			for nb in Hex.neighbors(group[i]):
+				if arm.has(nb) and not seen.has(nb):
+					seen[nb] = true
+					group.append(nb)
+			i += 1
+		if group.size() < 2:
+			continue
+		var far: Vector2i = group[0]
+		for g in group:
+			if int(to_sea.get(g, 0)) > int(to_sea.get(far, 0)):
+				far = g
+		out.append(far)
+	return out
+
+
+## The `lake_n` land tiles where lakes go: at least lake_min_inland tiles from
+## the sea, where the lake noise is high and the land is low (`low`: 0 low .. 1
+## high), so lakes gather in round basins in the lowlands. Noise blobs are
+## lake_noise_frequency wide; _shape_lakes later trims what isn't a basin.
+static func _inland_lake_spots(land: Array[Vector2i], inland: Dictionary, low: Dictionary,
+		lake_n: int, gen: Dictionary, map_seed: int) -> Array[Vector2i]:
+	var lake_noise := _make_noise(hash([map_seed, "lakes"]), float(gen.get("lake_noise_frequency", 0.06)))
+	var score := {}
+	var spots: Array[Vector2i] = []
+	for c in land:
+		if int(inland.get(c, 0)) >= int(gen.get("lake_min_inland", 3)):
+			var off := Hex.axial_to_offset(c)
+			var p := Vector2(off.x + 0.5 * (off.y & 1), off.y * 0.866)
+			score[c] = lake_noise.get_noise_2d(p.x, p.y) - 0.3 * float(low.get(c, 0.0))
+			spots.append(c)
+	var ranked := _sorted_by(spots, score)
+	ranked.reverse()
+	var out: Array[Vector2i] = []
+	for i in mini(lake_n, ranked.size()):
+		out.append(ranked[i])
+	return out
+
+
+## Lakes are round basins, at least two tiles wide (Arlo, Dec 16: "Lakes should
+## have a minimum width of 2", then: the thin necks "should be river tiles ...
+## closer to real world topography"). A lake keeps every tile within one step of
+## a tile ringed by lake on all sides (a wide basin); a small lake with no such
+## tile stays only if it is a compact pond (fits around one tile and is two
+## wide). Every other lake tile (long strips, necks, narrow arms) becomes low
+## land along the old channel, so the lake's river (_carve_rivers) runs down it
+## to the sea, the way a river drains a real lake.
+static func _shape_lakes(coords: Array[Vector2i], assigned: Dictionary, elev: Dictionary) -> void:
+	var keep := {}
+	for c in coords:
+		if assigned.get(c, "") != "lake":
+			continue
+		var ringed := true
+		for nb in Hex.neighbors(c):
+			if assigned.get(nb, "") != "lake":
+				ringed = false
+				break
+		if ringed:
+			keep[c] = true
+			for nb in Hex.neighbors(c):
+				keep[nb] = true
+	# Small compact ponds with no ringed tile.
+	var seen := {}
+	for c in coords:
+		if assigned.get(c, "") != "lake" or seen.has(c):
+			continue
+		var body := _flood(c, assigned, "lake")
+		var has_core := false
+		for g in body:
+			seen[g] = true
+			if keep.has(g):
+				has_core = true
+		if has_core or not _is_pond(body, assigned):
+			continue
+		for g in body:
+			keep[g] = true
+	var channel: Array[Vector2i] = []
+	for c in coords:
+		if assigned.get(c, "") == "lake" and not keep.has(c):
+			channel.append(c)
+	for c in channel:
+		var low := float(elev.get(c, 0.0))
+		_make_lowland(c, assigned)
+		elev[c] = low
+	# Where two basins only touch at a corner, the pinch becomes land too.
+	for _pass in 6:
 		var changed := false
 		for c in coords:
-			if assigned.get(c, "") != "lake" or not _lake_is_thin(c, assigned):
-				continue
-			if not _thicken_lake(c, assigned, elev):
-				_make_land(c, assigned, elev)
-			changed = true
+			if assigned.get(c, "") == "lake" and _lake_is_thin(c, assigned):
+				var low := float(elev.get(c, 0.0))
+				_make_lowland(c, assigned)
+				elev[c] = low
+				changed = true
 		if not changed:
-			return
-	# Whatever is still thin after the passes becomes land.
-	for c in coords:
-		if assigned.get(c, "") == "lake" and _lake_is_thin(c, assigned):
-			_make_land(c, assigned, elev)
+			break
+
+
+## A pond: 3 to 7 lake tiles that all sit around one tile, with none thin.
+static func _is_pond(body: Array[Vector2i], assigned: Dictionary) -> bool:
+	if body.size() < 3 or body.size() > 7:
+		return false
+	for g in body:
+		if _lake_is_thin(g, assigned):
+			return false
+	for centre in body + Hex.neighbors(body[0]):
+		var fits := true
+		for g in body:
+			if Hex.distance(centre, g) > 1:
+				fits = false
+				break
+		if fits:
+			return true
+	return false
+
+
+## Turns lake tile `c` into the flat land most common around it (grassland when
+## there is none): the floor of an old channel, ready for a river.
+static func _make_lowland(c: Vector2i, assigned: Dictionary) -> void:
+	var count := {}
+	var best := ""
+	for nb in Hex.neighbors(c):
+		var t: String = assigned.get(nb, "")
+		if not ["grassland", "plains", "forest", "swamp", "desert"].has(t):
+			continue
+		count[t] = int(count.get(t, 0)) + 1
+		if best == "" or int(count[t]) > int(count[best]):
+			best = t
+	assigned[c] = best if best != "" else "grassland"
 
 
 ## True when `c` (a lake) is in no triangle of lake tiles or pinches its lake into a neck.
@@ -645,59 +802,6 @@ static func _lake_is_thin(c: Vector2i, assigned: Dictionary) -> bool:
 		if wet[d] and not wet[(d + 5) % 6]:
 			runs += 1
 	return not triangle or runs > 1
-
-
-## Land a lake may spread onto: on the map, not water or river, not beside the sea.
-static func _lake_can_take(c: Vector2i, assigned: Dictionary) -> bool:
-	var t: String = assigned.get(c, "")
-	if t == "" or t == "ocean" or t == "coast" or t == "lake" or t == "river":
-		return false
-	return not _touches(c, assigned, SALT + ["river"])
-
-
-## Widens thin lake tile `c` with the fewest new lake tiles: for a neck, the
-## shorter gap between its lake runs; for a line, a neighbour beside a lake
-## neighbour. Returns false when no land around it can take the water.
-static func _thicken_lake(c: Vector2i, assigned: Dictionary, elev: Dictionary) -> bool:
-	var ring := Hex.neighbors(c)
-	var best: Array[Vector2i] = []
-	var found := false
-	# Every arc of the ring between two lake neighbours, filled in, joins them.
-	for a in 6:
-		if assigned.get(ring[a], "") != "lake":
-			continue
-		var fill: Array[Vector2i] = []
-		var ok := true
-		for step in range(1, 6):
-			var nb: Vector2i = ring[(a + step) % 6]
-			if assigned.get(nb, "") == "lake":
-				break
-			if not _lake_can_take(nb, assigned):
-				ok = false
-				break
-			fill.append(nb)
-		if ok and not fill.is_empty() and (not found or fill.size() < best.size()):
-			best = fill
-			found = true
-	if not found:
-		# A line with one lake neighbour: add the tile on either side of it.
-		for a in 6:
-			if assigned.get(ring[a], "") != "lake":
-				continue
-			for side in [1, 5]:
-				var nb: Vector2i = ring[(a + side) % 6]
-				if _lake_can_take(nb, assigned):
-					best = [nb]
-					found = true
-					break
-			if found:
-				break
-	if not found:
-		return false
-	for nb in best:
-		assigned[nb] = "lake"
-		elev[nb] = float(elev.get(c, 0.0))
-	return not _lake_is_thin(c, assigned)
 
 
 ## Turns `c` into the land terrain most common around it (ties: the first side's),
