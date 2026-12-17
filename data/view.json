@@ -144,6 +144,18 @@
     "drop": 0.35,
     "color": "#e8c46a"
   },
+  "turn_button": {
+    "_why": "Arlo, Dec 17: a big next-turn button bottom right, a metal skull ringed with chains whose eyes burn on the computer's turn (src/ui/turn_button.gd; art baked by tools/bake_turn_button.gd). size: the skull and chains on screen in base pixels; min_burn: the eyes burn at least this many seconds even when the other sides are quick; spin: how fast the chain ring turns while they move (radians per second); idle_spin while you have units waiting; ember: the eyes' glow at rest (0-1); glow_radius: the eye glow in eye-socket radii; flame_amount: flame tongues per eye while they burn; eye_color and burn_color: resting ember and full burn.",
+    "size": 150,
+    "min_burn": 0.9,
+    "spin": 0.9,
+    "idle_spin": 0.12,
+    "ember": 0.35,
+    "glow_radius": 4.0,
+    "flame_amount": 14,
+    "eye_color": "#c8401a",
+    "burn_color": "#ff8a2a"
+  },
   "turn_transition": {
     "enabled": true,
     "darken": 0.16,

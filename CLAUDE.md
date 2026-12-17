@@ -14,7 +14,7 @@ data/        Tunable numbers (JSON): terrain, seasons, races, economy, condition
              improvements, map types, view. Balance changes go here, never in code.
 src/sim/     Game rules. Pure RefCounted scripts: no Nodes, no UI, no input.
 src/view/    Drawing and camera (Node2D / Camera2D). 2.5D isometric; settings in data/view.json.
-src/ui/      HUD controls, built in code.
+src/ui/      HUD, menus (menus.gd) and the skull turn button (turn_button.gd), built in code.
 src/main.gd  Wires sim -> view/ui. Only place that knows about all three.
 scenes/      main.tscn (just Main + script).
 tests/       Headless tests for src/sim (and pure view math).
@@ -50,7 +50,7 @@ tools/       Offline tools: bake_tiles.gd and its settings; kaykit_source/ holds
 - **PC first, touch kept working.** Landscape, `canvas_items` stretch from 1280x720.
   Mouse and keyboard (`camera_controller.gd`, `main._unhandled_input`): left click selects,
   right click moves the selected unit, left or middle drag and WASD/arrows pan, wheel and
-  +/- zoom, Enter or Space ends the turn, M mutes the music, Tab selects the next unit, Esc deselects, 1-9
+  +/- zoom, Enter or Space ends the turn (Shift+Enter skips the idle-unit reminder), M mutes the music, Tab selects the next unit waiting for orders, Esc deselects (or opens the menu when nothing is selected), 1-9
   press the numbered actions (on the open city tab when the city screen is up), Q/E switch city tabs. HUD buttons take no keyboard focus so keys reach the game.
   Touch still works for the Android port (tap selects, tap a blue tile moves, drag pans,
   pinch zooms); mouse events the engine makes up from touches are ignored.
@@ -354,7 +354,7 @@ Presentation (Dec 13, after step 5):
   afterwards (`_card_flip_step`, ~20 ms a band, so never all at once). Above `flip_max_tiles` it
   falls back to the band sweep (`band_season(i)`). Each season has a light
   effect (`view.json` `season_fx`: petals, sun rays via `sun_rays.gdshader`, leaves, snow) as
-  CPUParticles2D with procedural textures. Both can be switched off in Options.
+  CPUParticles2D with procedural textures. Both can be switched off in Settings.
 - End of turn (Dec 14): `SeasonFx.show_turn("Turn n")` dims the screen a little and shows the turn
   high up (`view.json` `turn_transition`); skipped on a season change, which has its own.
 - City ripple (Dec 14): `MapView.refresh` notes each city's model tier (`city_tier`); a new city or
@@ -382,7 +382,7 @@ Presentation (Dec 13, after step 5):
   Lake shores use their own low beach tiles (`make_shores.py --lake`, `lake_NN` sprites,
   `TileArt.coast_sprite(..., true)`), so the shore doesn't drop a layer. A lake's outlet river is
   capped at the lake's bank height all the way to the sea, so water only runs downhill from lakes.
-- Music: `src/audio/music.gd` loops `data/audio.json` `music.track` with a fade-in; Options has a
+- Music: `src/audio/music.gd` loops `data/audio.json` `music.track` with a fade-in; Settings has a
   volume slider and mute (M). The track is original, made by `tools/make_music.py` (rerun to remake).
   Settings are saved in `user://settings.cfg` by `main.gd`.
 - Path finding: `GameState.find_path` uses a binary heap (`_path_heap_*`); ties break by the order
@@ -566,6 +566,35 @@ Rival kingdoms (step 12, Dec 17; numbers in data/rivals.json, rules in its `_not
   city; close by (tests, debug spawn) they do.
 - Tests: tests/test_rivals.gd. `godot --headless -s res://tools/rival_sim.gd -- <seed> <rounds> [no_rivals] [probe]`
   runs the AI alone and prints timing.
+
+Menus and the skull turn button (Dec 17, Arlo: main menu, new game setup, settings, a big next-turn
+button bottom right that is a metal skull ringed with chains whose eyes burn on the computer's turn and
+that points you to idle units):
+- The game opens on the main menu (`src/ui/menus.gd`, CanvasLayer 5; HUD hidden until a game starts):
+  Resume (once a game runs; Esc with nothing selected or the Menu button brings it back), New game,
+  Settings, Quit (not on web). The emblem is a TurnButton in emblem mode with its eyes burning.
+- New game: map type, size (data/new_game.json `map_sizes`), seed (blank = random, New seed), Preview map
+  (`src/view/map_thumbnail.gd`, red dots = lairs; Start reuses the previewed map when type, size, seed and
+  savages still match), rival kingdoms 0-3, city states 0-12, savages None/Few/Normal/Many/Swarming.
+  `src/sim/game_options.gd` (pure): `normalized`, `apply` (a per-game `GameData.clone` with setup, rivals,
+  city_states and savages copied and changed: map size, lair count by area x level, rival and city state
+  spacing by sqrt(area), band timing by level), `start` (generate + GameSetup, `state.game_options`).
+- Settings (user://settings.cfg via main.gd `_load_settings`/`_on_setting_changed`): music volume and mute,
+  season effects, season change, "Turn N" banner, idle-unit reminder, debug buttons, full screen,
+  interface size (root `content_scale_factor`).
+- Turn button (`src/ui/turn_button.gd`, in hud.gd bottom right; the unit card sits left of it via
+  `UnitCard.right_gap`; hidden while the city screen is open). Art baked by `tools/bake_turn_button.gd`
+  (`tools/turn_button_bake.json`: KayKit skeleton head in iron + a torus-link chain ring) into
+  assets/ui/turn_button/ (skull.png, chains.png, turn_button.json with the eye sockets). Numbers in
+  view.json `turn_button`. The eyes smoulder at rest, pulse while units wait (label "N units waiting",
+  polled from `GameState.idle_units`), and burn with flames while the chains turn during the other
+  sides' turn. main.gd `_run_turn` runs `GameState.end_round_steps()` one step a frame (city states,
+  rivals, savages, mercenaries, the economy, the new round) so the animation runs, for at least
+  `min_burn` seconds; map clicks and keys wait meanwhile. `end_turn_now()` is the instant version.
+- Idle units (`GameState.idle_units`: yours, no job, moves left, not marching, laying road, holding or
+  skipped this round). With the reminder on, each End turn press first selects the next idle unit not yet
+  shown this turn; Shift ends at once. Unit card actions Skip this turn (`skip_unit`) and Hold here
+  (`hold_unit`, until any order). Tests: tests/test_new_game.gd.
 
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

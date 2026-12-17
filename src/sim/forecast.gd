@@ -1,7 +1,7 @@
 ## What the end of this turn will change for one faction (UI research changes 3
 ## and 4): the per-turn change of each top-bar resource and where it comes
 ## from, as lines that add up to the total. Pure: reads the state, changes
-## nothing. Follows GameState._resolve_end_of_round: city economy first
+## nothing. Follows GameState.end_round_steps: city economy first
 ## (Economy.project), then building and repairs, then supply (Supply.resolve),
 ## then road work that starts at the next turn's begin.
 ##

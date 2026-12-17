@@ -30,6 +30,9 @@ const NO_TILE := Vector2i(-99999, -99999)
 
 var data: GameData
 var map: HexMap
+## The New game choices this game was started with (GameOptions.normalized,
+## with the seed used); empty for games started straight from GameSetup.
+var game_options: Dictionary = {}
 ## 1-based. Every round is one month; a season is data.rounds_per_season
 ## months, so a year is 12 rounds.
 var round_number: int = 1
@@ -630,9 +633,30 @@ func move_unit(u: Unit, dest: Vector2i) -> bool:
 		return false
 	u.marching = false
 	u.laying_road = false
+	u.holding = false
 	u.coord = dest
 	u.moves_left = float(options[dest])
 	return true
+
+
+## `owner_id`'s pieces still waiting for orders this round, for the next-turn
+## button's prompt: on the map with moves left, no job, no march or road order,
+## not held and not skipped this round. Detachments take no orders. Sorted by id.
+func idle_units(owner_id: int) -> Array:
+	return units.filter(func(u) -> bool:
+		return u.owner_id == owner_id and u.job == "" and u.moves_left > 0.0 and u.type_id != "detachment" \
+			and not u.marching and not u.laying_road and not u.holding and u.skipped_round != round_number)
+
+
+## Leave a piece out of the idle-unit prompt for this round only.
+func skip_unit(u: Unit) -> void:
+	u.skipped_round = round_number
+
+
+## Hold a piece where it is (out of the idle-unit prompt) until it gets an order;
+## `on` false wakes it.
+func hold_unit(u: Unit, on: bool = true) -> void:
+	u.holding = on
 
 
 # --- Training (doc section 6: one unit at a time per city, over several rounds) ---
@@ -1569,6 +1593,7 @@ func order_march(u: Unit, dest: Vector2i) -> bool:
 		return false
 	u.marching = true
 	u.laying_road = false
+	u.holding = false
 	u.march_to = dest
 	_step_march(u)
 	return true
@@ -2855,6 +2880,7 @@ func attack(u: Unit, target: Vector2i) -> Dictionary:
 		move_unit(u, from)
 	u.marching = false
 	u.laying_road = false
+	u.holding = false
 	var eng: Dictionary = Battle.engagement(self, u, target)
 	var report := {"kind": eng["kind"], "target": target, "attacker_id": u.id, "attacker_owner": u.owner_id,
 		"defender_owner": int(eng["defender_owner"]), "round": round_number, "attacker_name": unit_label(u)}
@@ -3295,21 +3321,33 @@ func debug_spawn_enemy_town(near: Vector2i) -> City:
 ## season flip when the month moves into a new season).
 ## Faction turns (in Leader-stat order) slot in between from build step 5 onwards.
 func end_round() -> void:
-	_resolve_end_of_round()
-	round_number += 1
-	_begin_round()
+	for step in end_round_steps():
+		step.call()
+
+
+## The end of a round as steps run in order (end_round runs them all at once).
+## main.gd runs one a frame, so the screen keeps drawing (the next-turn
+## skull's eyes burn) while the computer's sides play. Same results either way.
+func end_round_steps() -> Array[Callable]:
+	return [
+		func() -> void:
+			last_round_events.clear()
+			# Build step 11: city states act first (src/sim/city_states.gd).
+			CityStates.take_turn(self),
+		# Build step 12: rival kingdoms act right after (src/sim/rivals.gd).
+		func() -> void: Rivals.take_turn(self),
+		# Build step 9: savage bands act before the round resolves (src/sim/savages.gd).
+		func() -> void: Savages.take_turn(self),
+		# Build step 10: free mercenary companies hunt bounties (src/sim/mercenaries.gd).
+		func() -> void: Mercenaries.take_turn(self),
+		_resolve_end_of_round,
+		func() -> void:
+			round_number += 1
+			_begin_round(),
+	]
 
 
 func _resolve_end_of_round() -> void:
-	last_round_events.clear()
-	# Build step 11: city states act first (src/sim/city_states.gd).
-	CityStates.take_turn(self)
-	# Build step 12: rival kingdoms act right after (src/sim/rivals.gd).
-	Rivals.take_turn(self)
-	# Build step 9: savage bands act before the round resolves (src/sim/savages.gd).
-	Savages.take_turn(self)
-	# Build step 10: free mercenary companies hunt bounties (src/sim/mercenaries.gd).
-	Mercenaries.take_turn(self)
 	# Food production and consumption use the season of the round just played.
 	# Stamina, morale and rebellion rolls resolve here too (doc section 8).
 	# Production rates are taken before anything changes, so this round's

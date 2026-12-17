@@ -18,6 +18,9 @@
 ## each becomes an icon button with its 1-9 key on a corner badge.
 extends PanelContainer
 
+## Room kept free at the right for the skull next-turn button (hud.gd).
+var right_gap := 0.0
+
 const UiStyle = preload("res://src/ui/ui_style.gd")
 
 signal action_pressed(action_id: String)
@@ -93,6 +96,8 @@ func hide_card() -> void:
 func _relayout() -> void:
 	reset_size()
 	set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
+	offset_left -= right_gap
+	offset_right -= right_gap
 
 
 func _header(card: Dictionary, role_col: Color) -> Control:

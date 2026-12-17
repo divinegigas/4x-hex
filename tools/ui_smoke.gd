@@ -23,6 +23,20 @@ func _initialize() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	steps = [
+		["main_menu", func() -> void: pass],
+		["new_game", func() -> void: main.menus.show_screen("new_game")],
+		["new_game_preview", func() -> void:
+			main.menus.opts["seed"] = int(main.data.setup.get("seed", 0))
+			main.menus._load_opts_to_controls()
+			main.menus._make_preview()],
+		["settings", func() -> void: main.menus.show_screen("settings")],
+		["game_start", func() -> void: main.menus._on_start()],
+		["skull_idle", _skull_idle],
+		["skull_burning", func() -> void:
+			main.hud.set_turn_busy(true)],
+		["menu_in_game", func() -> void:
+			main.hud.set_turn_busy(false)
+			main.menus.show_screen("main")],
 		["city", _city],
 		["settler", _settler],
 		["engineer", _engineer],
@@ -74,7 +88,13 @@ func _unit_of(type_id: String):
 	return null
 
 
+func _skull_idle() -> void:
+	main._deselect()
+	main._on_end_round()  # the idle-unit reminder selects the first waiting unit
+
+
 func _city() -> void:
+	main.menus.hide_menus()
 	var c = main.state.cities[0]
 	main._select(c.coord, false)
 	if not main.hud.city_screen_open():
@@ -291,7 +311,7 @@ func _rival_spawn() -> void:
 
 func _rival_war() -> void:
 	for i in 6:
-		main._on_end_round()
+		main.end_turn_now()
 	print("after 6 turns: ", main.hud._message_label.text)
 
 
