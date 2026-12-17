@@ -492,6 +492,16 @@ Players pay gold into a shared bounty purse and name targets. Anyone who kills t
 - Executing a high-level commander could raise bounties against you (open question).
 - Ravaging cities could anger city states into funding bounties (open question).
 
+### Built in step 10 (Dec 17, placeholder numbers in data/bounties.json and data/mercenaries.json)
+
+- Bounties go on a faction, one of its generals or one of its cities. Each target has one pot that any funder adds to (25 or 100 gold at a time, 20 to open one).
+- Each enemy unit killed pays 10% of the pot, x1.5 per tier above 1. Wiping out a target general's army pays the general's whole pot. Taking or plundering a target city pays its whole pot; any city of a faction with a faction bounty pays 30%. Ravaging a target faction's improvement pays 5%. A pot under 2 gold closes.
+- Funders, the target's own side and savages can't claim. Funders are public. When a target is gone, the rest goes back to the funders.
+- Mercenaries: 3 war camps away from cities and lairs send out companies of 3 units (growing to 6) from turn 6. Free companies hunt the richest bounty they can reach, ravage, and plunder cities instead of taking them.
+- Any side can hire a free company within 3 tiles of its city or army: 20 gold per unit (more for higher tiers and captains), 12 turns, 1 gold per unit each turn. Unpaid or out of contract, they leave. Hired companies keep to themselves (no splitting or swapping units) and don't use supply.
+- Rebel bands become free companies after their turns as savages, keeping their units and tiers.
+- Not yet: anonymous funders, payouts per district destroyed, AI sides posting bounties.
+
 ## 13. Tech tree
 
 Research advances every turn along a Civ-style tree. Branches are known from the systems above; specific techs are still to be designed.
@@ -621,8 +631,8 @@ Tick these off as they are decided.
 
 **Factions**
 
-- [ ] Rebellion: how many turns as savages before becoming mercenaries? Do rebels keep their units and tiers? Can the original owner reclaim them?
-- [ ] Can players hire mercenaries directly?
+- [ ] Rebellion: how many turns as savages before becoming mercenaries? Do rebels keep their units and tiers? Can the original owner reclaim them? (Step 10 placeholder: savage_rounds turns, they keep units and tiers, and the old owner can hire them like any company.)
+- [ ] Can players hire mercenaries directly? (Step 10 placeholder: yes, near your city or army, for a contract.)
 - [ ] City-state diplomacy and trade rules
 - [ ] Do savage spawns change with the seasons (e.g. werewolves in winter)?
 - [ ] With three months per season: how much should per-month morale drift, food storage and commander pool growth be? Should the player get any warning of a long winter?

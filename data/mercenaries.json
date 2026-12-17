@@ -1,0 +1,46 @@
+{
+  "_notes": "Mercenaries (design doc section 4 factions table and section 12, build step 10). All numbers are placeholders. The Mercenaries faction holds war_camps.count war camps, placed at setup on open land at least min_city_distance tiles from any city and min_lair_distance from any savage lair, and min_spacing from each other (camp.health walls, camp.guards garrison). From first_muster_round on, every muster_every rounds each camp with fewer than companies_per_camp companies out sends one out (max_companies on the whole map), company_size units growing by one every grow_every rounds up to company_size_max. companies: the kinds of free company and their unit mix (existing combat unit types); a camp's kind is picked by its coordinate. Each company is led by its kind's captain, a general raised in level until it can lead the company; figure is the map sprite (data/view.json tile_art.units). names: company names handed out in order, then \"Company N\". A free company (not under contract) hunts: it goes for the richest bounty (data/bounties.json) whose target it can reach within hunt_range tiles, weighing pot / (1 + distance); with nothing to hunt it waits within wander_range of its camp. While its camp is standing and the Mercenaries' treasury holds recruit_cost gold, a company at or next to its camp buys one more unit (up to company_size_max) with bounty gold. A company that beats a city plunders it like savages (savages.json plunder rules) instead of taking it. hire: a faction hires a free company that stands within hire.range tiles of one of its cities or armies, for hire.gold_per_unit gold per unit, x hire.tier_growth for each tier above 1, x (1 + hire.level_share x (captain level - 1)). The company is then that faction's for hire.contract_rounds rounds and costs hire.upkeep_per_unit gold per unit every round (x the same tier growth); it lives off the land (no food from supply). If the treasury can't pay the upkeep, or the contract runs out, the company leaves and goes back to hunting. Extending a contract adds hire.extend_rounds for hire.extend_share of the hire price. A hired company keeps to itself: units can't move between it and your armies, reserves or camps, and it can't take lieutenants, split or join. rebels: rebel bands (savages.json rebels) that last out their savage_rounds become free companies named rebels.name_prefix + a name, keeping their units, tiers and leader.",
+  "faction_name": "Mercenaries",
+  "color": "#b08a4a",
+  "race": "humans",
+  "enabled": true,
+  "war_camps": {
+    "count": 3,
+    "min_city_distance": 9,
+    "min_lair_distance": 5,
+    "min_spacing": 14,
+    "health": 200,
+    "guards": ["infantry", "ranged", "cavalry"]
+  },
+  "first_muster_round": 6,
+  "muster_every": 8,
+  "companies_per_camp": 2,
+  "max_companies": 8,
+  "company_size": 3,
+  "company_size_max": 6,
+  "grow_every": 24,
+  "hunt_range": 14,
+  "wander_range": 2,
+  "recruit_cost": 40,
+  "companies": {
+    "sellswords": {"name": "Sellswords", "captain": "Sellsword captain", "camp": "Sellsword war camp", "units": ["infantry", "infantry", "ranged"], "figure": "unit_knight"},
+    "crossbows": {"name": "Crossbows", "captain": "Crossbow captain", "camp": "Crossbow war camp", "units": ["ranged", "infantry", "ranged"], "figure": "unit_rogue"},
+    "lances": {"name": "Free lances", "captain": "Lance captain", "camp": "Lancers' war camp", "units": ["cavalry", "infantry", "cavalry"], "figure": "unit_knight"}
+  },
+  "camp_kinds": ["sellswords", "crossbows", "lances"],
+  "names": ["Iron Wolves", "Ashen Banner", "Grey Lances", "Salt Knives", "Bitter Oaks", "Lantern Men", "Rust Shields", "Crows of Hollin", "Gallows Kin", "Tallow Blades", "Ninefold Spears", "Mire Hounds"],
+  "hire": {
+    "range": 3,
+    "gold_per_unit": 20,
+    "tier_growth": 1.5,
+    "level_share": 0.1,
+    "contract_rounds": 12,
+    "upkeep_per_unit": 1,
+    "extend_rounds": 12,
+    "extend_share": 0.5
+  },
+  "rebels": {
+    "name_prefix": "Free ",
+    "figure": "unit_rogue"
+  }
+}

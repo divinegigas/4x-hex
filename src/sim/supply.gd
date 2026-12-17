@@ -213,8 +213,8 @@ static func resolve(state) -> void:
 		var net := network(state, owner_id)
 		_note_connections(state, owner_id, net)
 		for u in state.units.duplicate():
-			if u.owner_id == owner_id and u.type_id == "army":
-				_feed_army(state, u, net)
+			if u.owner_id == owner_id and u.type_id == "army" and u.merc_kind == "":
+				_feed_army(state, u, net)  # hired mercenaries live off their pay (step 10)
 		for camp in state.camps:
 			if camp.owner_id == owner_id:
 				_feed_garrison(state, camp, net)

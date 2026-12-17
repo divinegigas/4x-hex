@@ -22,6 +22,8 @@ var general_names_used: int = 0
 var forages: bool = false
 ## The Savages faction (build step 9): bands from lairs and rebels.
 var is_savage: bool = false
+## The Mercenaries faction (build step 10): war camps and free companies.
+var is_mercenary: bool = false
 
 
 func _init(faction_id: int = 0, display_name: String = "", race: String = "", color: String = "#ffffff", player: bool = false) -> void:

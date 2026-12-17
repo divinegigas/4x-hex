@@ -13,6 +13,7 @@
 extends RefCounted
 
 const Supply = preload("res://src/sim/supply.gd")
+const Mercenaries = preload("res://src/sim/mercenaries.gd")
 
 const KEYS := ["gold", "wood", "stone", "food", "manpower"]
 
@@ -80,7 +81,7 @@ static func turn_changes(state, owner_id: int) -> Dictionary:
 			camp_food[camp.id] = camp.food
 		var eaten := {}  # city id -> food armies and garrisons take from it
 		for u in state.units:
-			if u.owner_id != owner_id or u.type_id != "army":
+			if u.owner_id != owner_id or u.type_id != "army" or u.merc_kind != "":
 				continue
 			var need := Supply.upkeep(state, u.troops.size())
 			var src := Supply.source_at(state, owner_id, u.coord, net)
@@ -115,6 +116,19 @@ static func turn_changes(state, owner_id: int) -> Dictionary:
 				_add(out, "food", "Armies and garrisons", -float(eaten[city.id]), "fed from %s (1 food per unit)" % city.city_name)
 			if float(refills.get(city.id, 0.0)) > 0.0001:
 				_add(out, "food", "Camp stores refilled", -float(refills[city.id]), "sent from %s along the roads" % city.city_name)
+
+	# Hired mercenaries take their pay after the cities' economy (Mercenaries.pay_upkeep).
+	var gold_left := float(faction.treasury.get("gold", 0.0)) + float(out["gold"]["total"]) if faction != null else 0.0
+	var hired: Array = state.units.filter(func(u) -> bool: return u.owner_id == owner_id and u.merc_kind != "")
+	hired.sort_custom(func(a, b) -> bool: return a.id < b.id)
+	for u in hired:
+		var cost := Mercenaries.upkeep(state, u)
+		if gold_left < cost - 0.0001:
+			_add(out, "gold", u.merc_name, 0.0, "can't be paid: they leave at the end of the turn")
+			continue
+		gold_left -= cost
+		var left: int = u.contract_rounds - 1
+		_add(out, "gold", u.merc_name, -cost, "mercenary pay; %s" % ("the contract ends this turn" if left <= 0 else "%d more turn%s on the contract" % [left, "" if left == 1 else "s"]))
 
 	# Road work: engineers laying a road start their next tile when the turn begins.
 	for u in state.units:

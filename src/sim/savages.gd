@@ -220,8 +220,11 @@ static func take_turn(state) -> void:
 		if u.band_kind == "rebels":
 			u.band_rounds -= 1
 			if u.band_rounds <= 0:
-				state.last_round_events.append({"kind": "rebels_gone", "coord": u.coord})
-				state._army_destroyed(u)
+				# Step 10: rebels that last out their time turn mercenary
+				# (Mercenaries.turn_rebels); with mercenaries off they disband.
+				if not state.rebels_turn_mercenary(u):
+					state.last_round_events.append({"kind": "rebels_gone", "coord": u.coord})
+					state._army_destroyed(u)
 				continue
 		u.moves_left = state.unit_max_moves(u)
 		# 1. Attack the nearest thing in reach.
