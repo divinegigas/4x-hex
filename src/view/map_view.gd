@@ -1789,6 +1789,8 @@ func _border_color(faction_id: int) -> Color:
 	var f = state.get_faction(faction_id)
 	if f == null:
 		return Color.WHITE
+	if f.border_html != "":
+		return Color.html(f.border_html)
 	return Color.html(state.data.race_border_color(f.race_id))
 
 

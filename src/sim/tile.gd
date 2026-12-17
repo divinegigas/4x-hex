@@ -10,7 +10,14 @@ var terrain: String
 ## Faction id; -1 means unclaimed.
 var owner_id: int = -1
 ## Id of the city this tile belongs to and yields for; -1 when none.
-var city_id: int = -1
+## Any change of any tile's city bumps claims_version, so Economy can keep each
+## city's tile list between changes instead of scanning the whole map.
+var city_id: int = -1:
+	set(v):
+		if v != city_id:
+			claims_version += 1
+		city_id = v
+static var claims_version: int = 0
 ## "" or "city", or an id from improvements.json ("farm", "mine", "lumber_camp",
 ## "market", ...). Camps and roads join in steps 5-6.
 var improvement: String = ""

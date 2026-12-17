@@ -38,6 +38,9 @@ func _initialize() -> void:
 		["merc_card", _merc_card],
 		["merc_hired", _merc_hired],
 		["bounty_purse", _bounty_purse],
+		["city_state_card", _city_state_card],
+		["city_state_friendly", _city_state_friendly],
+		["city_state_military", _city_state_military],
 	]
 
 
@@ -226,6 +229,42 @@ func _bounty_purse() -> void:
 	main.state.get_faction(0).treasury["gold"] = 2000.0
 	main._on_action("bounty:faction:%d:100" % raiders.id)
 	print("bounties: ", main.state.bounties.size())
+	var c = main.state.cities[0]
+	main._select(c.coord, false)
+	if not main.hud.city_screen_open():
+		main._select(c.coord, true)
+	main.hud.open_city_tab("military")
+
+
+var cs = null
+
+
+func _city_state_card() -> void:
+	main.hud.hide_city_screen()
+	var s = main.state
+	cs = main.CityStates.debug_spawn(s, s.cities[0].coord)
+	if cs == null:
+		print("no room for a city state")
+		return
+	main.map_view.refresh()
+	var home = main.CityStates.home(s, cs)
+	var cam_at = main.map_view.world_pos_of(home.coord)
+	main.camera.position = cam_at
+	main._select(home.coord, false)
+	print("city state card shown: ", main.hud.card_shown())
+
+
+func _city_state_friendly() -> void:
+	if cs == null:
+		return
+	main.state.get_faction(0).treasury["gold"] = 2000.0
+	main._on_action("cs_gift:%d:100" % cs.id)
+	main._on_action("cs_pact:%d" % cs.id)
+	print("pact: ", main.CityStates.has_pact(cs, 0), " attitude ", main.CityStates.attitude(main.state, cs, 0))
+	main._select(main.CityStates.home(main.state, cs).coord, false)
+
+
+func _city_state_military() -> void:
 	var c = main.state.cities[0]
 	main._select(c.coord, false)
 	if not main.hud.city_screen_open():

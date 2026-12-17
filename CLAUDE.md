@@ -108,7 +108,9 @@ CI (`.github/workflows/tests.yml`) runs the same tests on every push.
    (src/sim/mercenaries.gd + data/mercenaries.json, src/sim/bounties.gd + data/bounties.json, tests/test_mercenaries.gd
    and tests/test_bounties.gd; built Dec 17 with placeholder numbers. Not yet: anonymous funders (espionage tech),
    payouts per district destroyed, AI factions posting bounties (steps 11-12), own mercenary figures)
-11. [ ] City states (mini-AI)
+11. [x] City states (mini-AI)
+   (src/sim/city_states.gd + data/city_states.json, tests/test_city_states.gd; built Dec 17 with placeholder numbers.
+   Not yet: city states trading with each other, wars between city states, spending their savings, own town models)
 12. [ ] Rival player AI
 13. [ ] Tech tree depth and victory conditions
 14. [ ] Art, audio and polish (first pass Dec 12: KayKit tiles, buildings, dark lighting, fog; then unit figures, skeleton lairs, resource props)
@@ -517,6 +519,25 @@ Mercenaries and bounties (step 10, Dec 17; numbers in data/mercenaries.json and 
   (Extend, Dismiss), `_contract_chip`, the Military tab's Mercenaries and Bounty purse lists, `_mercenary_news`.
   Map figure from `Mercenaries.company_figure`. Debug buttons "+ Mercs" and "+ Bounty".
 - Tests: tests/test_mercenaries.gd, tests/test_bounties.gd.
+
+City states (step 11, Dec 17; numbers in data/city_states.json, rules in its `_notes`):
+- Each city state is its own faction (`Faction.is_city_state`, `cs_kind`, `border_html`, `attitude`, `pacts`,
+  `bounty_rounds`) with one city. `CityStates.place_city_states` runs in GameSetup after the lairs and before the war
+  camps; `CityStates.found` takes kinds from `kind_order` in turn. `CityStates.debug_spawn` backs the "+ City state"
+  debug button.
+- `CityStates.take_turn` runs first in `GameState._resolve_end_of_round`: moods drift, pacts pay or break, a hostile
+  city state posts a faction bounty, then `_train` (garrison, else one engineer), `_engineers` (builds its kind's
+  list next to the city) and `_defend` (the warden forms an army against threats within defend_range, chases up to
+  chase_range, then disbands back into the reserve). It is the stepping stone for step 12's rival AI.
+- Attitude hooks: `GameState.attack` calls `CityStates.on_battle`, `_after_win` calls `on_city_fall`, clearing a lair
+  calls `on_lair_cleared`, `pillage_road` calls `on_pillage`. Changes are `city_state_mood` / `city_state_standing`
+  events; main.gd `_city_state_news` writes the news lines and `_mood_text` adds the mood change to attack messages.
+- City states don't wake savage lairs (`wakes_lairs`, checked in `Savages.is_awake`).
+- Pact income shows in `Forecast` as gold and food lines. UI: `_city_state_actions` (Gift 25/100, Trade pact,
+  End pact) on the foreign city card, the Military tab's City states list, map borders in the city state's colour.
+- Economy keeps each city's tile list between claims (`Economy.owned_tiles`, invalidated by `Tile.claims_version`,
+  which the `Tile.city_id` setter bumps); seven cities rescanning the 191x131 map several times each slowed turns.
+- Tests: tests/test_city_states.gd.
 
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

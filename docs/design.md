@@ -102,6 +102,17 @@ Rebellion feeds the neutral factions instead of being a plain penalty.
 
 City-state AI is player AI minus founding cities and diplomacy. Build it first as a stepping stone to the full rival AI.
 
+### Built in step 11 (Dec 17, placeholder numbers in data/city_states.json)
+
+- Six city states are placed at the start, at least 12 tiles from your capital, 14 from each other and 7 from lairs. They take turns being a trade town (gold focus), war town (materials) or farm town (food), and start with 4 people, a small garrison and a warden (a level 3 general).
+- Each turn a city state keeps a garrison of 2 + 1 per 4 people (up to 6 units), keeps one engineer building its kind's farms, mines, markets and so on next to the city, and never trains settlers.
+- Its warden leads the reserve out against savages, free mercenaries or a side it hates within 4 tiles, chases up to 6 tiles from the city, then comes home.
+- Attitude toward you runs from -100 to 100 and drifts 1 a turn back to 0. Attacking it: -40. Taking or plundering any city state: -25 with the others. Tearing up a road near it: -10. Clearing a lair near it: +15. Beating savages or mercenaries near it: +10. Gifts: 0.4 per gold (Gift 25 or Gift 100).
+- Standings: Hostile under -50, Wary, Neutral from -10, Friendly from 30, Allied from 70. A hostile city state attacks your armies and pieces near it and puts half its gold (up to 100) on your head as a bounty, at most once every 12 turns.
+- Trade pact: at Friendly with one of your cities within 14 tiles. You get 3 gold and 2 food a turn (to your nearest city), it gets 2 gold, and its attitude rises 1 a turn. It ends under 10 attitude or if you attack it.
+- City states don't wake savage lairs; bands that are already awake still raid them.
+- Not yet: city states trading or fighting each other, spending their savings, their own town models.
+
 ## 5. Races
 
 Version 1 ships with Humans only. Every race is defined as data (stat modifiers, unit list, starting setup, resource rules), so adding one means adding a config file, not new code.

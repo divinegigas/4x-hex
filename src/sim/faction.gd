@@ -32,3 +32,16 @@ func _init(faction_id: int = 0, display_name: String = "", race: String = "", co
 	race_id = race
 	color_html = color
 	is_player = player
+## A city state (build step 11): a neutral town with its own mini-AI
+## (src/sim/city_states.gd). Its kind is a city_states.json kinds key.
+var is_city_state: bool = false
+var cs_kind: String = ""
+## Border colour on the map ("" = the race's border colour). City states each
+## have their own.
+var border_html: String = ""
+## City states: how they feel about each other side (faction id -> -100..100).
+var attitude: Dictionary = {}
+## City states: sides with a trade pact (faction id -> the round it was signed).
+var pacts: Dictionary = {}
+## City states: the round they last put a bounty on a side (faction id -> round).
+var bounty_rounds: Dictionary = {}

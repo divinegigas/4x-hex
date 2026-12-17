@@ -34,6 +34,8 @@ var savages: Dictionary = {}
 var mercenaries: Dictionary = {}
 ## bounties.json: the bounty purse (build step 10).
 var bounties: Dictionary = {}
+## city_states.json: neutral towns with a mini-AI (build step 11).
+var city_states: Dictionary = {}
 ## City improvements (improvements.json "improvements").
 var improvements: Dictionary = {}
 ## The whole improvements.json (its "clearing" block too).
@@ -67,6 +69,7 @@ func _init(data_dir: String = "res://data") -> void:
 	savages = _load_json(data_dir.path_join("savages.json"))
 	mercenaries = _load_json(data_dir.path_join("mercenaries.json"))
 	bounties = _load_json(data_dir.path_join("bounties.json"))
+	city_states = _load_json(data_dir.path_join("city_states.json"))
 	improvement_doc = _load_json(data_dir.path_join("improvements.json"))
 	improvements = improvement_doc.get("improvements", {})
 	_validate()
@@ -319,6 +322,48 @@ func _validate_savages(errors: Array) -> void:
 
 ## mercenaries.json and bounties.json (build step 10): company mixes are
 ## combat units, camp kinds name companies, and the numbers make sense.
+func _validate_city_states(errors: Array) -> void:
+	if city_states.is_empty():
+		errors.append("city_states.json: missing or empty")
+		return
+	for key in ["setup", "kinds", "kind_order", "ai", "defence", "attitude", "standings", "hostile_below", "bounty", "pact", "names", "colors"]:
+		if not city_states.has(key):
+			errors.append("city_states.json: missing '%s'" % key)
+	if not races.has(str(city_states.get("race", ""))):
+		errors.append("city_states.json: race '%s' is not in races.json" % city_states.get("race", ""))
+	var kinds: Dictionary = city_states.get("kinds", {})
+	var focus: Dictionary = economy.get("citizens", {}).get("focus", {})
+	for k in kinds:
+		var def: Dictionary = kinds[k]
+		if not focus.has(str(def.get("focus", ""))):
+			errors.append("city_states.json: kind '%s' has focus '%s', which is not in economy.json citizens.focus" % [k, def.get("focus", "")])
+		for imp in def.get("builds", []):
+			if not improvements.has(str(imp)):
+				errors.append("city_states.json: kind '%s' builds '%s', which is not an improvement" % [k, imp])
+		for key in ["train", "garrison"]:
+			if (def.get(key, []) as Array).is_empty() and key == "train":
+				errors.append("city_states.json: kind '%s' trains nothing" % k)
+			for t in def.get(key, []):
+				if not is_combat_unit(str(t)):
+					errors.append("city_states.json: kind '%s' %s '%s', which is not a combat unit" % [k, key, t])
+	for k in city_states.get("kind_order", []):
+		if not kinds.has(str(k)):
+			errors.append("city_states.json: kind_order has '%s', which is not a kind" % k)
+	for c in city_states.get("colors", []):
+		if not Color.html_is_valid(str(c)):
+			errors.append("city_states.json: colour '%s' is not valid" % c)
+	if (city_states.get("colors", []) as Array).is_empty():
+		errors.append("city_states.json: colors is empty")
+	var last := -1000.0
+	for s in city_states.get("standings", []):
+		if float(s.get("min", 0.0)) <= last:
+			errors.append("city_states.json: standings must go up by min")
+		last = float(s.get("min", 0.0))
+	var pact: Dictionary = city_states.get("pact", {})
+	if float(pact.get("break_below", 0.0)) > float(pact.get("min_attitude", 0.0)):
+		errors.append("city_states.json: pact.break_below is above pact.min_attitude")
+
+
 func _validate_mercenaries(errors: Array) -> void:
 	if mercenaries.is_empty():
 		errors.append("mercenaries.json: missing or empty")
@@ -499,6 +544,7 @@ func _validate() -> void:
 		errors.append("battle.json: exchanges must be at least 1")
 	_validate_savages(errors)
 	_validate_mercenaries(errors)
+	_validate_city_states(errors)
 	if float(battle.get("break_share", 0.4)) < 0.0 or float(battle.get("break_share", 0.4)) >= 1.0:
 		errors.append("battle.json: break_share must be from 0 up to (not including) 1")
 	for side in battle.get("season", {}):

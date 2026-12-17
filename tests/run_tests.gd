@@ -17,6 +17,7 @@ const TEST_FILES := [
 	"res://tests/test_savages.gd",
 	"res://tests/test_mercenaries.gd",
 	"res://tests/test_bounties.gd",
+	"res://tests/test_city_states.gd",
 	"res://tests/test_borders.gd",
 	"res://tests/test_map_feedback.gd",
 	"res://tests/test_citizens.gd",
