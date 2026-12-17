@@ -41,6 +41,10 @@ func _initialize() -> void:
 		["city_state_card", _city_state_card],
 		["city_state_friendly", _city_state_friendly],
 		["city_state_military", _city_state_military],
+		["rival_spawn", _rival_spawn],
+		["rival_military", _city_state_military],
+		["rival_war", _rival_war],
+		["rival_watch", _rival_watch],
 	]
 
 
@@ -270,3 +274,26 @@ func _city_state_military() -> void:
 	if not main.hud.city_screen_open():
 		main._select(c.coord, true)
 	main.hud.open_city_tab("military")
+
+
+func _rival_spawn() -> void:
+	main.hud.hide_city_screen()
+	main._select(main.state.cities[0].coord, false)
+	main._on_debug_enemy("rival")
+	var rv = main.Rivals.all(main.state)
+	print("rivals: ", rv.size())
+	var f = rv[rv.size() - 1]
+	var home = main.Rivals.cities_of(main.state, f)[0]
+	main.camera.position = main.map_view.world_pos_of(home.coord)
+	main._select(home.coord, false)
+	print("rival card shown: ", main.hud.card_shown())
+
+
+func _rival_war() -> void:
+	for i in 6:
+		main._on_end_round()
+	print("after 6 turns: ", main.hud._message_label.text)
+
+
+func _rival_watch() -> void:
+	main._on_debug_enemy("watch_rival")

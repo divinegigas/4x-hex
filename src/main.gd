@@ -14,6 +14,7 @@ const Savages = preload("res://src/sim/savages.gd")
 const Mercenaries = preload("res://src/sim/mercenaries.gd")
 const Bounties = preload("res://src/sim/bounties.gd")
 const CityStates = preload("res://src/sim/city_states.gd")
+const Rivals = preload("res://src/sim/rivals.gd")
 const SeasonFx = preload("res://src/view/season_fx.gd")
 const Music = preload("res://src/audio/music.gd")
 const UiStyle = preload("res://src/ui/ui_style.gd")
@@ -31,6 +32,7 @@ var music: Music
 var map_type: String
 ## Selected player unit (its reach is highlighted; right-click moves it).
 var selected_unit_id: int = -1
+var _watch_index := -1  # debug Watch rivals: which rival piece was shown last
 ## The actions shown for the current selection, so number keys can press them.
 var _actions: Array = []
 ## When a unit stands in one of your cities, the first click shows the unit and
@@ -572,6 +574,8 @@ func _on_end_round() -> void:
 				line = _mercenary_news(e)
 			if line == "":
 				line = _city_state_news(e)
+			if line == "":
+				line = _rival_news(e)
 			if line != "":
 				news.insert(0, line)
 	if not news.is_empty():
@@ -1244,6 +1248,8 @@ func _foreign_card(c: Vector2i, notes: PackedStringArray, actions: Array) -> Dic
 			notes.append("Hire them while they stand within %d tiles of your city or army. They hunt [url=term:bounty]bounties[/url] while free." % int(data.mercenaries.get("hire", {}).get("range", 3)))
 		elif Mercenaries.is_hired(state, unit):
 			card["subtitle"] = "Mercenaries hired by %s" % (f.faction_name if f != null else "another side")
+		elif f != null and f.is_rival:
+			card["subtitle"] = "%s · [url=term:rival]rival[/url] · %s" % [f.faction_name, _rival_standing(f)]
 		else:
 			card["subtitle"] = f.faction_name if f != null else "Enemy"
 		if g != null:
@@ -1264,6 +1270,12 @@ func _foreign_card(c: Vector2i, notes: PackedStringArray, actions: Array) -> Dic
 				_troop_summary(city.reserve) if not city.reserve.is_empty() else "none",
 				("  ·  its warden is out with %d" % army.troops.size()) if army != null else ""]]
 			_city_state_actions(f, notes, actions)
+		elif f != null and f.is_rival:
+			card["subtitle"] = "%s · [url=term:rival]rival[/url] · %s" % [f.faction_name, _rival_standing(f)]
+			card["lines"] = ["{population %s}  ·  defenders: %s" % [UiStyle.num(city.population),
+				_troop_summary(city.reserve) if not city.reserve.is_empty() else "none"]]
+			if not Rivals.at_war(state, f):
+				notes.append("Attacking %s before turn %d starts their war at once." % [f.faction_name, Rivals.war_round(state, f)])
 		_bounty_actions("city", city.id, city.city_name, actions)
 		if f != null:
 			_bounty_actions("faction", f.id, f.faction_name, actions)
@@ -1341,6 +1353,70 @@ func _city_state_news(e: Dictionary) -> String:
 				return "%s's warden beat %s" % [f.faction_name, str(r.get("defender_name", "your army"))]
 			return "%s's warden attacked %s and was beaten back" % [f.faction_name, str(r.get("defender_name", "your army"))]
 	return ""
+
+
+## Build step 12: a line of news about the rival kingdoms, or "".
+func _rival_news(e: Dictionary) -> String:
+	var f = state.get_faction(int(e.get("faction_id", -1)))
+	if f == null or not f.is_rival:
+		return ""
+	match str(e["kind"]):
+		"rival_war":
+			if int(e.get("provoked_by", -1)) == 0:
+				return "%s are at war with you: you attacked them" % f.faction_name
+			return "The %s's peace is over: they are at war with you, the other kingdoms and the city states" % f.faction_name
+		"rival_city":
+			var c = state.get_city(int(e.get("city_id", -1)))
+			var near = _nearest_own_city(c.coord) if c != null else null
+			if c != null and near != null and Hex.distance(c.coord, near.coord) <= 16:
+				return "%s founded %s, %d tiles from %s" % [f.faction_name, c.city_name, Hex.distance(c.coord, near.coord), near.city_name]
+		"rival_attack":
+			var r: Dictionary = e["report"]
+			if int(r.get("defender_owner", -1)) != 0:
+				return ""
+			var foe := str(r.get("defender_name", "your army"))
+			if r.get("captured", false):
+				return "%s took %s!" % [f.faction_name, foe]
+			if r.has("taken") and not r.has("exchanges"):
+				return "%s caught and killed your %s" % [f.faction_name, str(r["taken"]).to_lower()]
+			if r["winner"] == "attacker":
+				return "%s beat %s" % [f.faction_name, foe]
+			return "%s attacked %s and were beaten back" % [f.faction_name, foe]
+		"rival_bounty":
+			if int(e.get("other_id", -1)) == 0:
+				return "%s put %d gold on your head for taking their city" % [f.faction_name, roundi(float(e["amount"]))]
+		"rival_fallen":
+			return "%s have fallen: their last city is gone" % f.faction_name
+	return ""
+
+
+## The player's city nearest to `c` (null when there is none).
+func _nearest_own_city(c: Vector2i):
+	var best = null
+	for city in state.cities:
+		if city.owner_id == 0 and (best == null or Hex.distance(city.coord, c) < Hex.distance(best.coord, c)):
+			best = city
+	return best
+
+
+## What an action just did with the rivals, as " · ..." (or ""): a war it
+## started, a bounty for a city taken.
+func _rival_text(since: int) -> String:
+	var parts: PackedStringArray = []
+	for i in range(since, state.last_round_events.size()):
+		var e: Dictionary = state.last_round_events[i]
+		if e["kind"] in ["rival_war", "rival_bounty"]:
+			var line := _rival_news(e)
+			if line != "":
+				parts.append(line)
+	return (" · " + " · ".join(parts)) if not parts.is_empty() else ""
+
+
+## Build step 12: "at war with you" or "at peace until turn N", for cards.
+func _rival_standing(f) -> String:
+	if Rivals.at_war(state, f):
+		return "at war"
+	return "at peace until turn %d" % Rivals.war_round(state, f)
 
 
 ## The Military tab: generals, the reserve and combat-unit training.
@@ -1430,8 +1506,32 @@ func _military_page(city) -> Array:
 		lines2.append("Tiers %d to %d need military tech, which isn't in the game yet." % [data.unlocked_tier() + 1, data.max_tier()])
 	lines2.append("Infantry beats cavalry, cavalry beats ranged, ranged beats infantry. Siege is strong against walls and camps and weak against units. Hover a button for stats.")
 	page.append({"text": "\n".join(lines2)})
+	page.append_array(_rivals_page(city))
 	page.append_array(_bounty_page())
 	return page
+
+
+## Build step 12: the rival kingdoms, for the Military tab.
+func _rivals_page(city) -> Array:
+	var list: Array = Rivals.all(state)
+	if list.is_empty():
+		return []
+	var lines: PackedStringArray = []
+	for f in list:
+		if bool(f.ai.get("fallen", false)):
+			lines.append("%s: fallen" % f.faction_name)
+			continue
+		var theirs: Array = Rivals.cities_of(state, f)
+		var nearest := -1
+		for c in theirs:
+			var d := Hex.distance(c.coord, city.coord)
+			if nearest < 0 or d < nearest:
+				nearest = d
+		var armies := Rivals.units_of(state, f, "army").size()
+		lines.append("%s: %s · %d cit%s, nearest %d tiles from %s · %d arm%s in the field" % [f.faction_name, _rival_standing(f),
+			theirs.size(), "y" if theirs.size() == 1 else "ies", nearest, city.city_name, armies, "y" if armies == 1 else "ies"])
+	lines.append("Rivals keep the peace for a while, then march on the weakest city they can reach. Attacking one starts its war at once.")
+	return [{"heading": "Rivals"}, {"text": "\n".join(lines)}]
 
 
 ## Build step 10: the bounty purse on the Military tab, and your hired companies.
@@ -1775,7 +1875,7 @@ func _on_action(action_id: String) -> void:
 			if report.is_empty():
 				hud.show_message(state.can_attack(unit, target))
 			else:
-				hud.show_message(_battle_text(report) + _mood_text(seen))
+				hud.show_message(_battle_text(report) + _mood_text(seen) + _rival_text(seen))
 			_refresh_round()
 			map_view.refresh()
 			if state.get_unit(unit.id) != null:
@@ -2222,6 +2322,16 @@ func _on_debug_enemy(kind: String) -> void:
 		if map_view.has_selection:
 			_show_selection(map_view.selected)
 		return
+	if kind == "rival":
+		var made_rv = Rivals.debug_spawn(state, near)
+		hud.show_message(("%s founded %s nearby: their war starts on turn %d" % [made_rv.faction_name, Rivals.cities_of(state, made_rv)[0].city_name, Rivals.war_round(state, made_rv)]) if made_rv != null else "No room nearby for a rival")
+		map_view.refresh()
+		if map_view.has_selection:
+			_show_selection(map_view.selected)
+		return
+	if kind == "watch_rival":
+		_watch_next_rival()
+		return
 	if kind == "bounty":
 		var raiders = state.debug_raiders()
 		raiders.treasury["gold"] = float(raiders.treasury.get("gold", 0.0)) + 100.0
@@ -2244,6 +2354,37 @@ func _on_debug_enemy(kind: String) -> void:
 	map_view.refresh()
 	if map_view.has_selection:
 		_show_selection(map_view.selected)
+
+
+## Debug: centre on the next rival army (or rival city when none is out) and
+## select it, with a line on what that rival is doing.
+func _watch_next_rival() -> void:
+	var spots: Array = []
+	for f in Rivals.alive(state):
+		for u in Rivals.units_of(state, f, "army"):
+			spots.append({"coord": u.coord, "faction": f, "army": u})
+	if spots.is_empty():
+		for f in Rivals.alive(state):
+			for c in Rivals.cities_of(state, f):
+				spots.append({"coord": c.coord, "faction": f, "army": null})
+	if spots.is_empty():
+		hud.show_message("No rivals in the game")
+		return
+	_watch_index = (_watch_index + 1) % spots.size()
+	var pick: Dictionary = spots[_watch_index]
+	camera.position = map_view.world_pos_of(pick["coord"])
+	_select(pick["coord"], false)
+	var f = pick["faction"]
+	var what := "%s (%s)" % [f.faction_name, _rival_standing(f)]
+	if pick["army"] != null:
+		var goal = (f.ai.get("targets", {}) as Dictionary).get(pick["army"].id)
+		var gcity = state.city_at(goal) if goal != null else null
+		if gcity != null and gcity.owner_id == f.id:
+			gcity = null  # already theirs
+		var gcamp = state.camp_at(goal) if goal != null else null
+		var aim: String = (" marching on %s" % gcity.city_name) if gcity != null else ((" heading for %s" % gcamp.camp_name) if gcamp != null else "")
+		what += ": %s with %d unit%s%s" % [state.unit_label(pick["army"]), pick["army"].troops.size(), "" if pick["army"].troops.size() == 1 else "s", aim]
+	hud.show_message("%s · %d of %d" % [what, _watch_index + 1, spots.size()])
 
 
 func _refresh_round() -> void:
@@ -2335,6 +2476,9 @@ func _describe_tile(c: Vector2i) -> String:
 		if cf != null and cf.is_city_state:
 			var ca := CityStates.attitude(state, cf, 0)
 			lines.append("%s  ·  [url=term:city state]city state[/url]  ·  %s toward you (%d)  ·  defenders: %s" % [CityStates.kind_name(state, cf), CityStates.standing(state, ca), roundi(ca),
+				_troop_summary(city.reserve) if not city.reserve.is_empty() else "none"])
+		elif cf != null and cf.is_rival:
+			lines.append("%s  ·  [url=term:rival]rival[/url], %s  ·  defenders: %s" % [cf.faction_name, _rival_standing(cf),
 				_troop_summary(city.reserve) if not city.reserve.is_empty() else "none"])
 		elif city.owner_id != 0:
 			lines.append("%s  ·  defenders: %s" % [state.get_faction(city.owner_id).faction_name,

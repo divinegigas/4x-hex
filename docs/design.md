@@ -113,6 +113,20 @@ City-state AI is player AI minus founding cities and diplomacy. Build it first a
 - City states don't wake savage lairs; bands that are already awake still raid them.
 - Not yet: city states trading or fighting each other, spending their savings, their own town models.
 
+### Built in step 12 (Dec 17, placeholder numbers in data/rivals.json)
+
+Rival AI only (tech, victory, art and audio come later).
+
+- Three rival kingdoms start in each game: Elves, Orcs and Dwarves, all on the Human rules until step 15 gives each race its own. Each is placed about 24 tiles from your capital (at least 18), 20 from each other and 6 from lairs, and starts like you: a capital of 5 people, a settler, an engineer and a general.
+- A rival plays the same game you do, with the same economy, units, generals, armies, supply and battles. Each turn it hires a general once war is near (up to 3, keeping 30 gold spare), and each city trains one thing: units when an enemy army is near, a garrison of 1 + 1 per 4 people (up to 4), a settler (up to 6 cities, from 6 people, to the best site within 9 tiles), an engineer per city (farm, lumber camp, mine, farm, market, manufacturing within 3 tiles), then a field army of 4 units per general (up to 12) where a general waits.
+- Peace for the first 24 turns, then war on you, the other rivals and the city states. Attacking a rival starts its war at once. From 8 turns before the war it hires generals and trains the field army.
+- Armies of at least 3 units (leaving 1 home) march on the enemy city with the best score within 16 tiles of their cities: nearer is better, each defending unit counts as 2 tiles, a city state as 4 more. Before each attack the AI plays the fight out 24 times and attacks when it wins at least 60%, or 40% near its own cities. Lone pieces are always fair game.
+- An army goes home to refill when it falls under 3 units, half health or 60 morale, unless it can still take the city it marches on. Before the war, and when no city is in reach, armies clear awake lairs within 7 tiles of their cities. A waiting general leads the reserve out against enemy armies within 5 tiles of a city.
+- Take one of a rival's cities and it puts 30% of its gold (at least 30, at most 80) on your head. A rival with no cities and no settler has fallen.
+- UI: news when a rival's war starts, it founds a city within 16 tiles of yours, attacks or takes your pieces and cities, posts a bounty or falls; rival cards show "at peace until turn N" or "at war"; the Military tab lists the rivals. Debug: "+ Rival" puts one a few tiles away with 4 units and 3 turns of peace; "Watch rivals" steps the view through their armies.
+- Known gap: on the usual 20 to 30 tile march, savage bands often wear rival armies down, so in AI-only test games they rarely take a city. Close by they do.
+- Not yet: diplomacy, rivals building camps and roads, hiring mercenaries, posting bounties other than for a lost city, tech and race rules.
+
 ## 5. Races
 
 Version 1 ships with Humans only. Every race is defined as data (stat modifiers, unit list, starting setup, resource rules), so adding one means adding a config file, not new code.

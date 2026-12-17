@@ -7,6 +7,7 @@ const GameState = preload("res://src/sim/game_state.gd")
 const Savages = preload("res://src/sim/savages.gd")
 const Mercenaries = preload("res://src/sim/mercenaries.gd")
 const CityStates = preload("res://src/sim/city_states.gd")
+const Rivals = preload("res://src/sim/rivals.gd")
 
 
 static func start(data, map) -> GameState:
@@ -34,6 +35,8 @@ static func start(data, map) -> GameState:
 	state.setup_generals(faction, city)
 	# Build step 9: a savage lair on every spawn tile.
 	Savages.place_lairs(state)
+	# Build step 12: rival kingdoms, far from the player, each other and the lairs.
+	Rivals.place_rivals(state)
 	# Build step 11: city states, far from the player and the lairs.
 	CityStates.place_city_states(state)
 	# Build step 10: mercenary war camps, far from cities and lairs.

@@ -36,6 +36,8 @@ var mercenaries: Dictionary = {}
 var bounties: Dictionary = {}
 ## city_states.json: neutral towns with a mini-AI (build step 11).
 var city_states: Dictionary = {}
+## rivals.json: rival kingdoms with the full AI (build step 12).
+var rivals: Dictionary = {}
 ## City improvements (improvements.json "improvements").
 var improvements: Dictionary = {}
 ## The whole improvements.json (its "clearing" block too).
@@ -70,6 +72,7 @@ func _init(data_dir: String = "res://data") -> void:
 	mercenaries = _load_json(data_dir.path_join("mercenaries.json"))
 	bounties = _load_json(data_dir.path_join("bounties.json"))
 	city_states = _load_json(data_dir.path_join("city_states.json"))
+	rivals = _load_json(data_dir.path_join("rivals.json"))
 	improvement_doc = _load_json(data_dir.path_join("improvements.json"))
 	improvements = improvement_doc.get("improvements", {})
 	_validate()
@@ -364,6 +367,49 @@ func _validate_city_states(errors: Array) -> void:
 		errors.append("city_states.json: pact.break_below is above pact.min_attitude")
 
 
+## rivals.json (build step 12): races exist, unit and improvement lists name
+## real ones, and the chances make sense.
+func _validate_rivals(errors: Array) -> void:
+	if rivals.is_empty():
+		errors.append("rivals.json: missing or empty")
+		return
+	for key in ["setup", "races", "ai", "war", "defence", "bounty"]:
+		if not rivals.has(key):
+			errors.append("rivals.json: missing '%s'" % key)
+	var race_list: Array = rivals.get("races", [])
+	if race_list.is_empty():
+		errors.append("rivals.json: races is empty")
+	for r in race_list:
+		if not races.has(str(r)):
+			errors.append("rivals.json: race '%s' is not in races.json" % r)
+	var ai: Dictionary = rivals.get("ai", {})
+	var mix: Array = ai.get("army_units", [])
+	if mix.is_empty():
+		errors.append("rivals.json: ai.army_units is empty")
+	for t in mix:
+		if not is_combat_unit(str(t)):
+			errors.append("rivals.json: ai.army_units has '%s', which is not a combat unit" % t)
+	for t in (rivals.get("debug", {}) as Dictionary).get("head_start_units", []):
+		if not is_combat_unit(str(t)):
+			errors.append("rivals.json: debug.head_start_units has '%s', which is not a combat unit" % t)
+	for imp in ai.get("builds", []):
+		if not improvements.has(str(imp)):
+			errors.append("rivals.json: ai.builds has '%s', which is not an improvement" % imp)
+	for t in (ai.get("site_values", {}) as Dictionary).keys():
+		if not terrains.has(str(t)):
+			errors.append("rivals.json: ai.site_values has '%s', which is not a terrain" % t)
+	var war: Dictionary = rivals.get("war", {})
+	for key in ["attack_win_chance"]:
+		var p := float(war.get(key, 0.5))
+		if p < 0.0 or p > 1.0:
+			errors.append("rivals.json: war.%s must be between 0 and 1" % key)
+	var dwin := float((rivals.get("defence", {}) as Dictionary).get("defend_win_chance", 0.4))
+	if dwin < 0.0 or dwin > 1.0:
+		errors.append("rivals.json: defence.defend_win_chance must be between 0 and 1")
+	if int(war.get("battle_samples", 24)) < 1:
+		errors.append("rivals.json: war.battle_samples must be at least 1")
+
+
 func _validate_mercenaries(errors: Array) -> void:
 	if mercenaries.is_empty():
 		errors.append("mercenaries.json: missing or empty")
@@ -545,6 +591,7 @@ func _validate() -> void:
 	_validate_savages(errors)
 	_validate_mercenaries(errors)
 	_validate_city_states(errors)
+	_validate_rivals(errors)
 	if float(battle.get("break_share", 0.4)) < 0.0 or float(battle.get("break_share", 0.4)) >= 1.0:
 		errors.append("battle.json: break_share must be from 0 up to (not including) 1")
 	for side in battle.get("season", {}):
