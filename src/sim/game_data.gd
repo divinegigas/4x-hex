@@ -30,6 +30,10 @@ var supply: Dictionary = {}
 var battle: Dictionary = {}
 ## savages.json: lairs, savage bands and rebels (build step 9).
 var savages: Dictionary = {}
+## mercenaries.json: war camps, free companies and hiring (build step 10).
+var mercenaries: Dictionary = {}
+## bounties.json: the bounty purse (build step 10).
+var bounties: Dictionary = {}
 ## City improvements (improvements.json "improvements").
 var improvements: Dictionary = {}
 ## The whole improvements.json (its "clearing" block too).
@@ -61,6 +65,8 @@ func _init(data_dir: String = "res://data") -> void:
 	supply = _load_json(data_dir.path_join("supply.json"))
 	battle = _load_json(data_dir.path_join("battle.json"))
 	savages = _load_json(data_dir.path_join("savages.json"))
+	mercenaries = _load_json(data_dir.path_join("mercenaries.json"))
+	bounties = _load_json(data_dir.path_join("bounties.json"))
 	improvement_doc = _load_json(data_dir.path_join("improvements.json"))
 	improvements = improvement_doc.get("improvements", {})
 	_validate()
@@ -311,6 +317,53 @@ func _validate_savages(errors: Array) -> void:
 			errors.append("savages.json: lair guard '%s' is not a unit" % t)
 
 
+## mercenaries.json and bounties.json (build step 10): company mixes are
+## combat units, camp kinds name companies, and the numbers make sense.
+func _validate_mercenaries(errors: Array) -> void:
+	if mercenaries.is_empty():
+		errors.append("mercenaries.json: missing or empty")
+	else:
+		var kinds: Dictionary = mercenaries.get("companies", {})
+		if kinds.is_empty():
+			errors.append("mercenaries.json: no companies defined")
+		for k in kinds:
+			var mix: Array = kinds[k].get("units", [])
+			if mix.is_empty():
+				errors.append("mercenaries.json: company '%s' has no units" % k)
+			for t in mix:
+				if not is_combat_unit(str(t)):
+					errors.append("mercenaries.json: company '%s' uses '%s', which is not a combat unit" % [k, t])
+		for k in mercenaries.get("camp_kinds", []):
+			if not kinds.has(str(k)):
+				errors.append("mercenaries.json: camp kind '%s' is not a company" % k)
+		for t in (mercenaries.get("war_camps", {}) as Dictionary).get("guards", []):
+			if not units.has(str(t)):
+				errors.append("mercenaries.json: war camp guard '%s' is not a unit" % t)
+		if not Color.html_is_valid(str(mercenaries.get("color", ""))):
+			errors.append("mercenaries.json: color is not a valid colour")
+		var hire: Dictionary = mercenaries.get("hire", {})
+		for key in ["range", "gold_per_unit", "tier_growth", "contract_rounds", "upkeep_per_unit", "extend_rounds", "extend_share"]:
+			if not hire.has(key):
+				errors.append("mercenaries.json: hire is missing '%s'" % key)
+		if int(hire.get("contract_rounds", 1)) < 1:
+			errors.append("mercenaries.json: hire.contract_rounds must be at least 1")
+		if int(mercenaries.get("company_size", 1)) > int(mercenaries.get("company_size_max", 1)):
+			errors.append("mercenaries.json: company_size is above company_size_max")
+	if bounties.is_empty():
+		errors.append("bounties.json: missing or empty")
+	else:
+		for key in ["min_post", "post_amounts", "kill_share", "tier_growth", "city_share", "ravage_share", "close_below"]:
+			if not bounties.has(key):
+				errors.append("bounties.json: missing '%s'" % key)
+		for key in ["kill_share", "city_share", "ravage_share"]:
+			var v := float(bounties.get(key, 0.0))
+			if v < 0.0 or v > 1.0:
+				errors.append("bounties.json: %s must be between 0 and 1" % key)
+		for a in bounties.get("post_amounts", []):
+			if float(a) <= 0.0:
+				errors.append("bounties.json: post_amounts must be above 0")
+
+
 func _load_json(path: String) -> Dictionary:
 	if not FileAccess.file_exists(path):
 		errors.append("Missing data file: %s" % path)
@@ -445,6 +498,7 @@ func _validate() -> void:
 	if int(battle.get("exchanges", 1)) < 1:
 		errors.append("battle.json: exchanges must be at least 1")
 	_validate_savages(errors)
+	_validate_mercenaries(errors)
 	if float(battle.get("break_share", 0.4)) < 0.0 or float(battle.get("break_share", 0.4)) >= 1.0:
 		errors.append("battle.json: break_share must be from 0 up to (not including) 1")
 	for side in battle.get("season", {}):

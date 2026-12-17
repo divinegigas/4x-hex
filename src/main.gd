@@ -11,6 +11,8 @@ const Hud = preload("res://src/ui/hud.gd")
 const Hex = preload("res://src/sim/hex.gd")
 const Supply = preload("res://src/sim/supply.gd")
 const Savages = preload("res://src/sim/savages.gd")
+const Mercenaries = preload("res://src/sim/mercenaries.gd")
+const Bounties = preload("res://src/sim/bounties.gd")
 const SeasonFx = preload("res://src/view/season_fx.gd")
 const Music = preload("res://src/audio/music.gd")
 const UiStyle = preload("res://src/ui/ui_style.gd")
@@ -563,6 +565,8 @@ func _on_end_round() -> void:
 			news.append("%s's border took in another tile" % where)
 		else:
 			var line := _savage_news(e, where)
+			if line == "":
+				line = _mercenary_news(e)
 			if line != "":
 				news.insert(0, line)
 	if not news.is_empty():
@@ -671,6 +675,8 @@ func _show_selection(c: Vector2i) -> void:
 	else:
 		selected_unit_id = -1
 		_road_pick = false
+		if not show_city:
+			card = _foreign_card(c, notes, actions)
 	_update_supply_view()
 
 	if show_city:
@@ -708,6 +714,7 @@ const ACTION_LOOK := {
 	"hire_general": ["general", ""], "form_army": ["army", ""], "reinforce": ["march", ""], "garrison": ["camp", ""],
 	"split": ["army", ""], "join": ["add", ""], "appoint": ["general", ""],
 	"work": ["population", ""], "unwork": ["population", ""], "buy_border": ["gold", ""], "reassign": ["population", ""],
+	"merc_hire": ["gold", "Hire"], "merc_extend": ["turns", "Extend"], "merc_dismiss": ["disband", "Dismiss"], "bounty": ["gold", ""],
 }
 
 
@@ -792,7 +799,10 @@ func _unit_card(unit) -> Dictionary:
 		chips.append({"icon": "army", "text": "%d / %d units" % [unit.troops.size(), cap], "color": "general",
 			"tip": "[b]Units[/b]\n%s\n%s can lead up to %d. [url=term:reinforcements]Reinforcements[/url] fill the gaps." % [
 				_troop_summary(unit.troops), g.general_name if g != null else "The general", cap]})
-		chips.append(_supply_chip(unit))
+		if Mercenaries.is_company(unit) and unit.owner_id == 0:
+			chips.append(_contract_chip(unit))
+		elif unit.owner_id == 0:
+			chips.append(_supply_chip(unit))
 		chips.append({"icon": "morale", "text": "%d" % roundi(unit.morale),
 			"tip": "[b]Morale[/b]   {morale %d}\n%s" % [roundi(unit.morale), str(UiStyle.glossary().get("morale", {}).get("text", ""))]})
 		card["chips"] = chips
@@ -1125,6 +1135,9 @@ func _army_panel(army, notes: PackedStringArray, actions: Array) -> void:
 		var pwhy := state.can_pillage(army)
 		actions.append({"id": "pillage", "label": "Pillage the road", "detail": "tears up the enemy road here, uses the rest of the turn",
 			"enabled": pwhy == "", "why": pwhy})
+	if Mercenaries.is_company(army):
+		_company_panel(army, notes, actions)
+		return
 	var camp = state.camp_near(army.owner_id, army.coord)
 	if camp != null:
 		notes.append("%s: %d / %d stationed%s" % [camp.camp_name, camp.garrison.size(), state.garrison_cap(camp),
@@ -1159,6 +1172,90 @@ func _army_panel(army, notes: PackedStringArray, actions: Array) -> void:
 	var why := state.can_disband_army(army)
 	actions.append({"id": "army_disband", "label": "Disband the army",
 		"detail": "units go to %s's reserve, %s waits there" % [city.city_name, g.general_name if g != null else "the general"], "enabled": why == "", "why": why})
+
+
+## Build step 10: a hired mercenary company's contract as a card chip.
+func _contract_chip(u) -> Dictionary:
+	var n: int = u.contract_rounds
+	var tip := "[b][url=term:contract]Contract[/url][/b]\n%d turn%s left. They take {gold %s} a turn at the end of every turn and live off their pay, not your [url=term:supply]supply[/url]." % [
+		n, "" if n == 1 else "s", UiStyle.num(Mercenaries.upkeep(state, u))]
+	return {"icon": "turns", "text": "%d turn%s" % [n, "" if n == 1 else "s"], "color": UiStyle.WARN if n <= 2 else UiStyle.color_of("gold"), "tip": tip}
+
+
+## A hired company's own orders: extend the contract or dismiss them.
+func _company_panel(u, notes: PackedStringArray, actions: Array) -> void:
+	notes.append("Hired %s: they fight for you but keep to their own company, so units can't move in or out." % ("rebels" if u.merc_kind == "rebels" else "mercenaries"))
+	var why := Mercenaries.can_extend(state, u)
+	actions.append({"id": "merc_extend", "label": "Extend the contract", "short": "Extend",
+		"detail": "%d gold for %d more turns" % [roundi(Mercenaries.extend_price(state, u)), int(data.mercenaries.get("hire", {}).get("extend_rounds", 12))],
+		"enabled": why == "", "why": why})
+	actions.append({"id": "merc_dismiss", "label": "Dismiss the company", "short": "Dismiss",
+		"detail": "they leave at once and go back to hunting bounties"})
+
+
+## Bounty buttons for one target: one per bounties.json post_amounts.
+func _bounty_actions(kind: String, target_id: int, what: String, actions: Array) -> void:
+	var open := Bounties.find(state, kind, target_id)
+	for amount in data.bounties.get("post_amounts", [25, 100]):
+		var a := float(amount)
+		var why := Bounties.can_post(state, 0, kind, target_id, a)
+		var label := ("Add %d gold to the bounty on %s" if not open.is_empty() else "Put a %d gold bounty on %s") % [roundi(a), what]
+		actions.append({"id": "bounty:%s:%d:%d" % [kind, target_id, roundi(a)], "label": label, "short": "+%d on %s" % [roundi(a), {"general": "general", "city": "city"}.get(kind, what.get_slice(" ", 0))],
+			"detail": ("pot %d gold" % roundi(float(open["pot"]))) if not open.is_empty() else "paid to whoever kills its units", "enabled": why == "", "why": why})
+
+
+## One line about an open bounty: target, pot and who put the gold in.
+func _bounty_line(b: Dictionary) -> String:
+	var funders: Array = []
+	for k in b["funders"]:
+		var f = state.get_faction(int(k))
+		funders.append("you" if int(k) == 0 else (f.faction_name if f != null else "?"))
+	var what := {"faction": "", "general": "general ", "city": "city of "}
+	return "%s%s  {gold %d}  ·  from %s" % [what.get(str(b["kind"]), ""), Bounties.bounty_name(state, b), roundi(float(b["pot"])), ", ".join(funders)]
+
+
+## Card for something that isn't yours: another side's army (a free company
+## can be hired here) or city, with bounty buttons. {} for anything else.
+func _foreign_card(c: Vector2i, notes: PackedStringArray, actions: Array) -> Dictionary:
+	var unit = state.unit_at(c)
+	var city = state.city_at(c)
+	if unit != null and unit.owner_id != 0 and unit.type_id == "army":
+		var card := _unit_card(unit)
+		card.erase("moves")
+		var f = state.get_faction(unit.owner_id)
+		var g = state.army_general(unit)
+		if Mercenaries.is_free(state, unit):
+			card["subtitle"] = "Free company · for hire"
+			var price := Mercenaries.hire_price(state, unit)
+			var why := Mercenaries.can_hire(state, 0, unit)
+			var turns := int(data.mercenaries.get("hire", {}).get("contract_rounds", 12))
+			actions.append({"id": "merc_hire:%d" % unit.id, "label": "Hire the %s" % unit.merc_name, "short": "Hire",
+				"detail": "%d gold now, then %s gold a turn for %d turns" % [roundi(price), UiStyle.num(Mercenaries.upkeep(state, unit)), turns],
+				"enabled": why == "", "why": why})
+			notes.append("Hire them while they stand within %d tiles of your city or army. They hunt [url=term:bounty]bounties[/url] while free." % int(data.mercenaries.get("hire", {}).get("range", 3)))
+		elif Mercenaries.is_hired(state, unit):
+			card["subtitle"] = "Mercenaries hired by %s" % (f.faction_name if f != null else "another side")
+		else:
+			card["subtitle"] = f.faction_name if f != null else "Enemy"
+		if g != null:
+			_bounty_actions("general", g.id, g.general_name, actions)
+		if f != null and not f.is_mercenary:
+			_bounty_actions("faction", f.id, f.faction_name, actions)
+		var open := Bounties.find(state, "general", g.id) if g != null else {}
+		if not open.is_empty():
+			notes.append("Bounty: " + _bounty_line(open))
+		return card
+	if city != null and city.owner_id != 0:
+		var f = state.get_faction(city.owner_id)
+		var card := {"title": city.city_name, "role": "civilian", "icon": "walls", "subtitle": f.faction_name if f != null else "Enemy city"}
+		_bounty_actions("city", city.id, city.city_name, actions)
+		if f != null:
+			_bounty_actions("faction", f.id, f.faction_name, actions)
+		var open := Bounties.find(state, "city", city.id)
+		if not open.is_empty():
+			notes.append("Bounty: " + _bounty_line(open))
+		return card
+	return {}
 
 
 ## The Military tab: generals, the reserve and combat-unit training.
@@ -1204,7 +1301,7 @@ func _military_page(city) -> Array:
 		"enabled": hire_why == "", "why": hire_why})
 	page.append({"actions": gen_actions})
 	page.append({"text": "A general leads up to 2 units at level 1, one more each level, 6 at level 5. Generals gain experience every turn. Select an army on the map to add or send back units while it is in or next to one of your cities. %d more general%s can be hired." % [f.general_pool.size() if f != null else 0, "" if f != null and f.general_pool.size() == 1 else "s"]})
-	var armies: Array = state.units.filter(func(u) -> bool: return u.type_id == "army" and u.owner_id == city.owner_id)
+	var armies: Array = state.units.filter(func(u) -> bool: return u.type_id == "army" and u.owner_id == city.owner_id and u.merc_kind == "")
 	var my_camps: Array = state.camps.filter(func(cp) -> bool: return cp.owner_id == city.owner_id)
 	if not armies.is_empty() or not my_camps.is_empty() or not city.reserve.is_empty():
 		page.append({"heading": "Reinforcements"})
@@ -1248,6 +1345,30 @@ func _military_page(city) -> Array:
 		lines2.append("Tiers %d to %d need military tech, which isn't in the game yet." % [data.unlocked_tier() + 1, data.max_tier()])
 	lines2.append("Infantry beats cavalry, cavalry beats ranged, ranged beats infantry. Siege is strong against walls and camps and weak against units. Hover a button for stats.")
 	page.append({"text": "\n".join(lines2)})
+	page.append_array(_bounty_page())
+	return page
+
+
+## Build step 10: the bounty purse on the Military tab, and your hired companies.
+func _bounty_page() -> Array:
+	var page: Array = []
+	var hired: Array = state.units.filter(func(u) -> bool: return u.owner_id == 0 and Mercenaries.is_company(u))
+	if not hired.is_empty():
+		page.append({"heading": "Mercenaries (%d)" % hired.size()})
+		page.append({"text": "\n".join(hired.map(func(u) -> String: return "%s  ·  %d units  ·  {turns %d} left  ·  {gold %s} a turn" % [
+			u.merc_name, u.troops.size(), u.contract_rounds, UiStyle.num(Mercenaries.upkeep(state, u))]))})
+	page.append({"heading": "Bounty purse"})
+	var lines: PackedStringArray = []
+	var mine: Array = state.bounties.filter(func(b) -> bool: return (b["funders"] as Dictionary).has(0))
+	var on_me: Array = state.bounties.filter(func(b) -> bool: return Bounties.target_owner(state, str(b["kind"]), int(b["target_id"])) == 0)
+	for b in mine:
+		lines.append("Yours: " + _bounty_line(b))
+	for b in on_me:
+		lines.append("[color=#%s]On you: %s[/color]" % [UiStyle.BAD.to_html(false), _bounty_line(b)])
+	if lines.is_empty():
+		lines.append("No bounties open.")
+	lines.append("Select another side's army or city on the map to put a [url=term:bounty]bounty[/url] on it. Whoever kills its units collects, free [url=term:mercenaries]mercenaries[/url] first among them; damage alone pays nothing.")
+	page.append({"text": "\n".join(lines)})
 	return page
 
 
@@ -1564,7 +1685,35 @@ func _on_action(action_id: String) -> void:
 		map_view.refresh()
 		_show_selection(c)
 		return
-	if action_id == "pillage":
+	if action_id.begins_with("merc_hire:"):
+		var company = state.get_unit(int(action_id.get_slice(":", 1)))
+		if company != null:
+			var price := Mercenaries.hire_price(state, company)
+			if Mercenaries.hire(state, 0, company):
+				hud.show_message("The %s are yours for %d turns (%d gold)" % [company.merc_name, company.contract_rounds, roundi(price)])
+				_refresh_round()
+				map_view.refresh()
+				_select(company.coord, false)
+				return
+			hud.show_message(Mercenaries.can_hire(state, 0, company))
+	elif action_id.begins_with("bounty:"):
+		var kind := action_id.get_slice(":", 1)
+		var target := int(action_id.get_slice(":", 2))
+		var amount := float(action_id.get_slice(":", 3))
+		var b := Bounties.post(state, 0, kind, target, amount)
+		if b.is_empty():
+			hud.show_message(Bounties.can_post(state, 0, kind, target, amount))
+		else:
+			hud.show_message("Bounty on %s: the pot is %d gold" % [Bounties.bounty_name(state, b), roundi(float(b["pot"]))])
+	elif action_id == "merc_extend":
+		if unit != null and Mercenaries.extend(state, unit):
+			hud.show_message("The %s signed on for %d turns in all" % [unit.merc_name, unit.contract_rounds])
+	elif action_id == "merc_dismiss":
+		if unit != null and Mercenaries.is_hired(state, unit):
+			Mercenaries.release(state, unit, "dismissed")
+			hud.show_message("The %s are dismissed and go back to hunting bounties" % unit.merc_name)
+			selected_unit_id = -1
+	elif action_id == "pillage":
 		if unit != null and state.pillage_road(unit):
 			hud.show_message("Road pillaged")
 	elif action_id == "found":
@@ -1805,7 +1954,8 @@ func _savage_news(e: Dictionary, where: String) -> String:
 		"ravaged":
 			if int(e.get("owner_id", -1)) == 0:
 				var t = state.map.get_tile(e["coord"])
-				return "Savages ravaged a %s" % data.improvement_name(t.improvement).to_lower() if t != null and t.improvement != "" else "Savages ravaged your land"
+				var who := "Mercenaries" if str(e.get("by", "")) == "mercenaries" else "Savages"
+				return "%s ravaged a %s" % [who, data.improvement_name(t.improvement).to_lower()] if t != null and t.improvement != "" else "%s ravaged your land" % who
 		"savage_attack":
 			var r: Dictionary = e["report"]
 			if int(r["defender_owner"]) != 0:
@@ -1823,6 +1973,56 @@ func _savage_news(e: Dictionary, where: String) -> String:
 				return "%s beat %s" % [them, str(r.get("defender_name", "your army"))]
 			return "%s attacked %s and were beaten back" % [them, str(r.get("defender_name", "your army"))]
 	return ""
+
+
+## A line of news about mercenaries and bounties that touches the player, or "".
+func _mercenary_news(e: Dictionary) -> String:
+	match str(e["kind"]):
+		"bounty_paid":
+			var amount := roundi(float(e["amount"]))
+			var target := str(e["target"])
+			if int(e["claimer"]) == 0:
+				return "You collected %d gold of the bounty on %s" % [amount, target]
+			if (e.get("funders", []) as Array).has(0):
+				var who = state.get_faction(int(e["claimer"]))
+				return "%s collected %d gold of your bounty on %s%s" % [who.faction_name if who != null else "Someone", amount, target, " (paid out)" if bool(e.get("closed", false)) else ""]
+		"bounty_refunded":
+			if (e.get("funders", []) as Array).has(0):
+				return "Your bounty on %s was closed: %d gold went back to its funders" % [str(e["target"]) if str(e["target"]) != "" else "a target that is gone", roundi(float(e["amount"]))]
+		"company_left":
+			if int(e["owner_id"]) == 0:
+				match str(e["why"]):
+					"unpaid":
+						return "The %s left: the treasury couldn't pay them" % str(e["name"])
+					"contract_over":
+						return "The %s's contract ran out and they left" % str(e["name"])
+		"contract_ending":
+			var u = state.get_unit(int(e["unit_id"]))
+			if u != null and u.owner_id == 0:
+				return "The %s's contract ends next turn: extend it to keep them" % u.merc_name
+		"rebels_mercenary":
+			return "Rebels who left your cities became a free company, the %s, and can be hired" % str(e["name"]) if _near_player(e["coord"]) else ""
+		"company_mustered":
+			return "A free company, %s, came out of the %s" % [state.unit_label(state.get_unit(int(e["unit_id"]))), str(e.get("camp", "war camp")).to_lower()] if _near_player(e["coord"]) else ""
+		"mercenary_attack":
+			var r: Dictionary = e["report"]
+			if int(r["defender_owner"]) != 0:
+				return ""
+			var them := str(r.get("attacker_name", "Mercenaries"))
+			if r.get("plundered", false):
+				return "%s plundered %s for a bounty: %d gold taken" % [them, str(r.get("defender_name", "a city")), roundi(float(r.get("gold_taken", 0.0)))]
+			if r["winner"] == "attacker":
+				return "Bounty hunters, the %s, beat %s" % [them, str(r.get("defender_name", "your army"))]
+			return "Bounty hunters, the %s, attacked %s and were beaten back" % [them, str(r.get("defender_name", "your army"))]
+	return ""
+
+
+## Is `c` within 12 tiles of one of the player's cities?
+func _near_player(c: Vector2i) -> bool:
+	for city in state.cities:
+		if city.owner_id == 0 and Hex.distance(city.coord, c) <= 12:
+			return true
+	return false
 
 
 ## One or two sentences on how a battle went.
@@ -1881,6 +2081,27 @@ func _on_debug_enemy(kind: String) -> void:
 			(" and has a lieutenant, %s" % state.get_general(sg.lieutenant_id).general_name) if sg.lieutenant_id >= 0 else ""])
 		map_view.refresh()
 		_show_selection(map_view.selected)
+		return
+	if kind == "mercs":
+		var kinds: Array = (data.mercenaries.get("companies", {}) as Dictionary).keys()
+		kinds.sort()
+		var made_co = Mercenaries.spawn_company(state, str(kinds[state.rng.randi_range(0, kinds.size() - 1)]), near, Mercenaries.company_size(state), near)
+		if made_co != null:
+			made_co.moves_left = state.unit_max_moves(made_co)
+		hud.show_message(("The %s are nearby, ready to hire" % made_co.merc_name) if made_co != null else "No room nearby for a company")
+		map_view.refresh()
+		if map_view.has_selection:
+			_show_selection(map_view.selected)
+		return
+	if kind == "bounty":
+		var raiders = state.debug_raiders()
+		raiders.treasury["gold"] = float(raiders.treasury.get("gold", 0.0)) + 100.0
+		var why := Bounties.can_post(state, raiders.id, "faction", 0, 100.0)
+		if why == "":
+			Bounties.post(state, raiders.id, "faction", 0, 100.0)
+		hud.show_message("The raiders put 100 gold on your head" if why == "" else why)
+		if map_view.has_selection:
+			_show_selection(map_view.selected)
 		return
 	var made: Variant = null
 	match kind:
@@ -1962,6 +2183,10 @@ func _describe_tile(c: Vector2i) -> String:
 		lines.append("Sends out %s while a city is within %d tiles. Clear it for good to take %d gold." % [
 			str(Savages.band_def(state, camp.lair_kind).get("name", "bands")).to_lower(),
 			int(data.savages.get("lair", {}).get("wake_range", 14)), int(data.savages.get("clear_reward", {}).get("gold", 0))])
+	elif camp != null and camp.war_kind != "":
+		lines.append("%s  ·  mercenary war camp  ·  {health %d / %d}  ·  guards: %s" % [camp.camp_name, roundi(camp.health), roundi(camp.max_health),
+			_troop_summary(camp.garrison) if not camp.garrison.is_empty() else "none"])
+		lines.append("Sends out free %s for hire. See [url=term:war camp]war camps[/url]." % str(Mercenaries.company_def(state, camp.war_kind).get("name", "companies")).to_lower())
 	elif camp != null:
 		lines.append("%s  ·  {health %d / %d}  ·  garrison %d / %d" % [camp.camp_name, roundi(camp.health), roundi(camp.max_health), camp.garrison.size(), state.garrison_cap(camp)])
 		var net: Dictionary = state.supply_network(camp.owner_id)

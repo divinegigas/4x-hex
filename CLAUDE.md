@@ -102,9 +102,12 @@ CI (`.github/workflows/tests.yml`) runs the same tests on every push.
    Built Dec 15 with placeholder numbers, tests/test_commanders.gd. Not yet: ransom/execute/interrogate of captured
    generals, skills that hide morale or stamina from previews, units rising a tier (waits for military tech, step 13))
 9. [x] Savages and lair spawning
-   (src/sim/savages.gd + data/savages.json, tests/test_savages.gd; built Dec 16 with placeholder numbers. Not yet: bands
-   turning into mercenaries (step 10), savage AI beyond attack/march/ravage/wander, real werewolf/ogre/goblin models)
-10. [ ] Mercenaries and the bounty purse
+   (src/sim/savages.gd + data/savages.json, tests/test_savages.gd; built Dec 16 with placeholder numbers. Not yet:
+   savage AI beyond attack/march/ravage/wander, real werewolf/ogre/goblin models)
+10. [x] Mercenaries and the bounty purse
+   (src/sim/mercenaries.gd + data/mercenaries.json, src/sim/bounties.gd + data/bounties.json, tests/test_mercenaries.gd
+   and tests/test_bounties.gd; built Dec 17 with placeholder numbers. Not yet: anonymous funders (espionage tech),
+   payouts per district destroyed, AI factions posting bounties (steps 11-12), own mercenary figures)
 11. [ ] City states (mini-AI)
 12. [ ] Rival player AI
 13. [ ] Tech tree depth and victory conditions
@@ -491,6 +494,29 @@ Savages (step 9, Dec 16; numbers in data/savages.json, rules in its `_notes`):
 - Art: `unit_savage_barbarian` and `unit_savage` figures in kaykit_bake.json characters; lairs draw
   no camp tent (the map's skeleton lair props stand in). main.gd `_savage_news` writes the news lines.
 - Tests: tests/test_savages.gd.
+
+Mercenaries and bounties (step 10, Dec 17; numbers in data/mercenaries.json and data/bounties.json, rules in their `_notes`):
+- The Mercenaries are one extra faction (`GameState.mercenary_faction()`, `Faction.is_mercenary`). At setup
+  `Mercenaries.place_war_camps` puts war camps (`Camp.war_kind`) on open land away from cities, lairs and each other.
+- Companies are armies with `Unit.merc_kind`, `merc_name`, `merc_home` and `contract_rounds`, led by their kind's
+  captain. `Mercenaries.muster` (after savage spawns) sends them out; `Mercenaries.take_turn` (after
+  `Savages.take_turn`) makes free companies recruit at camp, hunt the best bounty (`Bounties.hunt_spots`), ravage
+  or attack, else wait near home. A free company that beats a city plunders it like savages.
+- Hiring: `Mercenaries.can_hire/hire` set the company's owner (units, troops and captain chain);
+  `pay_upkeep` (after generals advance, before Supply.resolve) charges gold each round and `release`s the company
+  when unpaid or the contract ends; `extend` adds turns. Hired companies skip supply (`Supply.resolve`) and the
+  food forecast; their pay shows as gold lines in `Forecast`. `GameState.MERC_RULE` blocks split, join, lieutenants,
+  reserve and garrison moves, reinforcements and disbanding.
+- Rebels: `Savages` calls `GameState.rebels_turn_mercenary` when a rebel band's savage_rounds run out; it becomes a
+  free company ("Free ..."), keeping units and tiers.
+- Bounties: `state.bounties` is an array of dicts {id, kind faction|general|city, target_id, pot, funders, posted_round}.
+  `Bounties.post` adds to the one pot per target. `GameState.attack` and `_after_win` call `Bounties.on_kills`,
+  `on_army_destroyed` and `on_city_fall`; ravaging calls `on_ravage`; `tidy` refunds pots whose target is gone.
+  Payouts and refunds are `bounty_paid` / `bounty_refunded` events.
+- UI (main.gd): `_foreign_card` for other sides' armies and cities (Hire, bounty buttons), `_company_panel`
+  (Extend, Dismiss), `_contract_chip`, the Military tab's Mercenaries and Bounty purse lists, `_mercenary_news`.
+  Map figure from `Mercenaries.company_figure`. Debug buttons "+ Mercs" and "+ Bounty".
+- Tests: tests/test_mercenaries.gd, tests/test_bounties.gd.
 
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

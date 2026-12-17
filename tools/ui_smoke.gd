@@ -35,6 +35,9 @@ func _initialize() -> void:
 		["battle", _battle],
 		["message", _message],
 		["city_military", _city_military],
+		["merc_card", _merc_card],
+		["merc_hired", _merc_hired],
+		["bounty_purse", _bounty_purse],
 	]
 
 
@@ -186,6 +189,43 @@ func _message() -> void:
 
 
 func _city_military() -> void:
+	var c = main.state.cities[0]
+	main._select(c.coord, false)
+	if not main.hud.city_screen_open():
+		main._select(c.coord, true)
+	main.hud.open_city_tab("military")
+
+
+var merc = null
+
+
+func _merc_card() -> void:
+	main.hud.hide_city_screen()
+	var s = main.state
+	merc = main.Mercenaries.spawn_company(s, "sellswords", s.cities[0].coord, 4, s.cities[0].coord)
+	if merc == null:
+		print("no room for a company")
+		return
+	main.map_view.refresh()
+	main._select(merc.coord, false)
+	print("merc card shown: ", main.hud.card_shown())
+
+
+func _merc_hired() -> void:
+	if merc == null:
+		return
+	main.state.get_faction(0).treasury["gold"] = 2000.0
+	main._on_action("merc_hire:%d" % merc.id)
+	print("hired: ", merc.owner_id == 0, " contract ", merc.contract_rounds)
+	main._select(merc.coord, false)
+
+
+func _bounty_purse() -> void:
+	main._on_debug_enemy("bounty")
+	var raiders = main.state.debug_raiders()
+	main.state.get_faction(0).treasury["gold"] = 2000.0
+	main._on_action("bounty:faction:%d:100" % raiders.id)
+	print("bounties: ", main.state.bounties.size())
 	var c = main.state.cities[0]
 	main._select(c.coord, false)
 	if not main.hud.city_screen_open():

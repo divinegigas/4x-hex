@@ -20,6 +20,8 @@ const Camp = preload("res://src/sim/camp.gd")
 const Supply = preload("res://src/sim/supply.gd")
 const Battle = preload("res://src/sim/battle.gd")
 const Savages = preload("res://src/sim/savages.gd")
+const Mercenaries = preload("res://src/sim/mercenaries.gd")
+const Bounties = preload("res://src/sim/bounties.gd")
 
 ## "No tile" for functions that return a coordinate.
 const NO_TILE := Vector2i(-99999, -99999)
@@ -42,6 +44,11 @@ var _next_general_id: int = 0
 ## Military camps on the map (Camp).
 var camps: Array = []
 var _next_camp_id: int = 0
+## The bounty purse (build step 10, src/sim/bounties.gd): open bounties.
+var bounties: Array = []
+var _next_bounty_id: int = 0
+## How many mercenaries.json company names have been handed out.
+var merc_names_used: int = 0
 ## What finished in the last end_round, for the HUD: dictionaries
 ## {"kind": "trained", "unit_id", "city_id"} (a civilian on the map) and
 ## {"kind": "trained", "troop_id", "type_id", "city_id"} (a combat unit in the reserve) and
@@ -775,6 +782,10 @@ func _add_general(owner_id: int, display_name: String, city: City) -> General:
 	return g
 
 
+## Why a hired mercenary company refuses to swap units with your own.
+const MERC_RULE := "Mercenaries keep to their own company"
+
+
 # --- General bonuses and lieutenants (build step 8; design doc section 11) ---
 
 ## The bonus type ids in generals.json bonus_types, sorted.
@@ -947,6 +958,8 @@ func split_tile(u: Unit) -> Variant:
 func can_split_army(u: Unit, troop_ids: Array) -> String:
 	if u == null or u.type_id != "army":
 		return "Only an army can split"
+	if u.merc_kind != "":
+		return "%s: they can't split" % MERC_RULE
 	var g := army_general(u)
 	var lt := get_general(g.lieutenant_id) if g != null and g.lieutenant_id >= 0 else null
 	if lt == null:
@@ -1023,7 +1036,7 @@ func join_targets(u: Unit) -> Array:
 		return out
 	for c in Hex.ring(u.coord, 1):
 		var other := unit_at(c)
-		if other != null and other != u and other.type_id == "army" and other.owner_id == u.owner_id:
+		if other != null and other != u and other.type_id == "army" and other.owner_id == u.owner_id and other.merc_kind == "" and u.merc_kind == "":
 			out.append(other)
 	return out
 
@@ -1031,6 +1044,8 @@ func join_targets(u: Unit) -> Array:
 func can_join_army(u: Unit, into: Unit) -> String:
 	if u == null or into == null or u.type_id != "army" or into.type_id != "army" or u.owner_id != into.owner_id or u == into:
 		return "Pick another of your armies"
+	if u.merc_kind != "" or into.merc_kind != "":
+		return MERC_RULE
 	if Hex.distance(u.coord, into.coord) != 1:
 		return "The armies must stand next to each other"
 	if u.job != "" or into.job != "":
@@ -1095,6 +1110,8 @@ func join_army(u: Unit, into: Unit) -> bool:
 
 ## Generals waiting in the army's city who could fill its chain's open place.
 func can_appoint_lieutenant(u: Unit, general_id: int) -> String:
+	if u != null and u.merc_kind != "":
+		return MERC_RULE
 	var city := army_city(u)
 	if city == null:
 		return "The army must be in or next to one of your cities"
@@ -1209,6 +1226,8 @@ func army_city(u: Unit) -> City:
 
 ## Display name of a map piece: "Aldric Vane's army", or the unit type's name.
 func unit_label(u: Unit) -> String:
+	if u.merc_name != "":
+		return u.merc_name
 	if u.band_kind != "":
 		return Savages.band_name(self, u)
 	if u.type_id == "army":
@@ -1290,6 +1309,8 @@ func default_army_troops(city: City, g: General) -> Array:
 
 
 func can_add_to_army(u: Unit, troop_id: int) -> String:
+	if u != null and u.merc_kind != "":
+		return MERC_RULE
 	var city := army_city(u)
 	if city == null:
 		return "The army must be in or next to one of your cities"
@@ -1315,6 +1336,8 @@ func add_to_army(u: Unit, troop_id: int) -> bool:
 
 
 func can_return_to_reserve(u: Unit, troop_id: int) -> String:
+	if u != null and u.merc_kind != "":
+		return MERC_RULE
 	if army_city(u) == null:
 		return "The army must be in or next to one of your cities"
 	if u.troops.size() <= 1:
@@ -1338,6 +1361,8 @@ func return_to_reserve(u: Unit, troop_id: int) -> bool:
 
 
 func can_disband_army(u: Unit) -> String:
+	if u != null and u.merc_kind != "":
+		return "Mercenaries aren't yours to disband: dismiss them instead"
 	if army_city(u) == null:
 		return "The army must be in or next to one of your cities"
 	return ""
@@ -1737,8 +1762,10 @@ func _break_up_army(u: Unit) -> City:
 	for city in cities:
 		if city.owner_id == u.owner_id and (home == null or Hex.distance(city.coord, u.coord) < Hex.distance(home.coord, u.coord)):
 			home = city
+	if u.merc_kind != "":
+		home = null  # a mercenary captain has no city to go home to
 	if g != null:
-		if home == null and is_savage(u.owner_id):
+		if u.merc_kind != "" or (home == null and is_savage(u.owner_id)):
 			for m in general_chain(g):
 				generals.erase(m)
 		else:
@@ -1752,6 +1779,8 @@ func _break_up_army(u: Unit) -> City:
 func can_send_reinforcements(city: City, army: Unit, troop_ids: Array) -> String:
 	if army == null or army.type_id != "army" or army.owner_id != city.owner_id:
 		return "Pick one of your armies"
+	if army.merc_kind != "":
+		return MERC_RULE
 	if troop_ids.is_empty():
 		return "The reserve is empty: train units in the Military tab first"
 	if army_room(army) <= 0:
@@ -2076,6 +2105,8 @@ func damage_camp(camp: Camp, amount: float) -> void:
 
 
 func can_station(army: Unit, troop_id: int) -> String:
+	if army.merc_kind != "":
+		return MERC_RULE
 	var camp := camp_near(army.owner_id, army.coord)
 	if camp == null:
 		return "The army must be on or next to one of your camps"
@@ -2103,6 +2134,8 @@ func station_troop(army: Unit, troop_id: int) -> bool:
 
 
 func can_take_from_garrison(army: Unit, troop_id: int) -> String:
+	if army.merc_kind != "":
+		return MERC_RULE
 	var camp := camp_near(army.owner_id, army.coord)
 	if camp == null:
 		return "The army must be on or next to one of your camps"
@@ -2813,6 +2846,13 @@ func attack(u: Unit, target: Vector2i) -> Dictionary:
 	report["defender_dealt"] = r["defender_dealt"]
 	report["attacker_lost"] = _apply_health(eng["attacker"]["fighters"], r["attacker_health"])
 	report["defender_lost"] = _apply_health(eng["defender"]["fighters"], r["defender_health"])
+	# Build step 10: bounties pay per kill, both ways (src/sim/bounties.gd).
+	var defender_owner := int(eng["defender_owner"])
+	var att_gens := chain_ids(u)
+	var def_gens := chain_ids(eng["unit"])
+	var city_id: int = eng["city"].id if eng["city"] != null else -1
+	report["bounty_won"] = Bounties.on_kills(self, u.owner_id, _dead_troops(eng["defender"]["fighters"]), defender_owner, def_gens, city_id)
+	report["bounty_lost"] = Bounties.on_kills(self, defender_owner, _dead_troops(eng["attacker"]["fighters"]), u.owner_id, att_gens)
 	_bury(u, eng)
 	u.moves_left = 0.0
 	var won: bool = r["winner"] == "attacker"
@@ -2827,6 +2867,7 @@ func attack(u: Unit, target: Vector2i) -> Dictionary:
 		report["wall_damage"] = r["wall_damage"]
 	if u.troops.is_empty():
 		report["attacker_fate"] = "lost"
+		report["bounty_lost"] = float(report["bounty_lost"]) + Bounties.on_army_destroyed(self, defender_owner, att_gens)
 		_army_destroyed(u)
 	if won:
 		_after_win(u, eng, report)
@@ -2909,16 +2950,20 @@ func _battle_morale(u: Unit, won: bool, dead: int) -> void:
 ## a camp is raided.
 func _after_win(u: Unit, eng: Dictionary, report: Dictionary) -> void:
 	var defender: Unit = eng["unit"]
+	var def_gens := chain_ids(defender)
 	if defender != null:
 		if defender.troops.is_empty():
 			report["defender_fate"] = "lost"
+			report["bounty_won"] = float(report.get("bounty_won", 0.0)) + Bounties.on_army_destroyed(self, u.owner_id, def_gens)
 			_army_destroyed(defender)
 		else:
 			var back: Variant = retreat_tile(defender, u.coord)
 			if back == null:
 				report["defender_fate"] = "surrounded"
 				report["defender_lost"].append_array(defender.troops.map(func(t) -> String: return t.type_id))
+				report["bounty_won"] = float(report.get("bounty_won", 0.0)) + Bounties.on_kills(self, u.owner_id, defender.troops.duplicate(), defender.owner_id, def_gens)
 				defender.troops.clear()
+				report["bounty_won"] = float(report["bounty_won"]) + Bounties.on_army_destroyed(self, u.owner_id, def_gens)
 				_army_destroyed(defender)
 			else:
 				report["defender_fate"] = "fell back"
@@ -2929,7 +2974,9 @@ func _after_win(u: Unit, eng: Dictionary, report: Dictionary) -> void:
 		report["taken"] = data.unit_name(other.type_id)
 		remove_unit(other)
 	var city: City = eng["city"]
-	if city != null and is_savage(u.owner_id):
+	if city != null:
+		report["bounty_won"] = float(report.get("bounty_won", 0.0)) + Bounties.on_city_fall(self, u.owner_id, city)
+	if city != null and (is_savage(u.owner_id) or Mercenaries.is_free(self, u)):
 		Savages.plunder(self, u, city, report)
 		city = null
 	if city != null:
@@ -2953,6 +3000,23 @@ func _after_win(u: Unit, eng: Dictionary, report: Dictionary) -> void:
 			if camp.lair_kind != "":
 				Savages.clear_lair(self, camp, u.owner_id, report)
 			destroy_camp(camp)
+
+
+## Ids of the general and lieutenants leading `u` ([] for none).
+func chain_ids(u: Unit) -> Array:
+	if u == null:
+		return []
+	var g := army_general(u)
+	return general_chain(g).map(func(m) -> int: return m.id) if g != null else []
+
+
+## The units that died in a fight (Troop), from Battle fighters after _apply_health.
+func _dead_troops(fighters: Array) -> Array:
+	var out: Array = []
+	for f in fighters:
+		if f["troop"].health <= 0.0001:
+			out.append(f["troop"])
+	return out
 
 
 ## Where a beaten army falls back: a free, walkable tile next to it, not next
@@ -3064,6 +3128,31 @@ func savage_faction() -> Faction:
 	return f
 
 
+## The Mercenaries faction (build step 10), made on first use: it forages,
+## never takes a player's turn, and its free companies act in
+## Mercenaries.take_turn.
+func mercenary_faction() -> Faction:
+	for f in factions:
+		if f.is_mercenary:
+			return f
+	var m: Dictionary = data.mercenaries
+	var f := add_faction(str(m.get("faction_name", "Mercenaries")), str(m.get("race", "humans")), str(m.get("color", "#b08a4a")), false)
+	f.forages = true
+	f.is_mercenary = true
+	return f
+
+
+## A rebel band's savage rounds are over: it becomes a free company (false
+## when mercenaries are switched off in data/mercenaries.json).
+func rebels_turn_mercenary(u: Unit) -> bool:
+	return Mercenaries.turn_rebels(self, u)
+
+
+func is_mercenary(owner_id: int) -> bool:
+	var f := get_faction(owner_id)
+	return f != null and f.is_mercenary
+
+
 func is_savage(owner_id: int) -> bool:
 	var f := get_faction(owner_id)
 	return f != null and f.is_savage
@@ -3168,6 +3257,8 @@ func _resolve_end_of_round() -> void:
 	last_round_events.clear()
 	# Build step 9: savage bands act before the round resolves (src/sim/savages.gd).
 	Savages.take_turn(self)
+	# Build step 10: free mercenary companies hunt bounties (src/sim/mercenaries.gd).
+	Mercenaries.take_turn(self)
 	# Food production and consumption use the season of the round just played.
 	# Stamina, morale and rebellion rolls resolve here too (doc section 8).
 	# Production rates are taken before anything changes, so this round's
@@ -3185,11 +3276,15 @@ func _resolve_end_of_round() -> void:
 	_advance_training(rates)
 	_advance_detachments()
 	_advance_generals()
+	# Hired companies count down their contracts and take their pay.
+	Mercenaries.pay_upkeep(self)
 	# Build step 6: supply connectivity, feeding and starvation (src/sim/supply.gd).
 	Supply.resolve(self)
 	if Savages.enabled(self):
 		Savages.spawn_rebels(self)
 		Savages.spawn_from_lairs(self)
+	Mercenaries.muster(self)
+	Bounties.tidy(self)
 
 
 func _begin_round() -> void:

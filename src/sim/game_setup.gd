@@ -5,6 +5,7 @@ extends RefCounted
 const Hex = preload("res://src/sim/hex.gd")
 const GameState = preload("res://src/sim/game_state.gd")
 const Savages = preload("res://src/sim/savages.gd")
+const Mercenaries = preload("res://src/sim/mercenaries.gd")
 
 
 static func start(data, map) -> GameState:
@@ -32,6 +33,8 @@ static func start(data, map) -> GameState:
 	state.setup_generals(faction, city)
 	# Build step 9: a savage lair on every spawn tile.
 	Savages.place_lairs(state)
+	# Build step 10: mercenary war camps, far from cities and lairs.
+	Mercenaries.place_war_camps(state)
 	return state
 
 

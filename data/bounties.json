@@ -1,0 +1,10 @@
+{
+  "_notes": "The bounty purse (design doc section 12, build step 10). All numbers are placeholders. A faction puts gold on a target: another faction (kind faction), one of its generals (kind general) or one of its cities (kind city); post_amounts are the sums the game offers to add at a time, min_post the least that opens a bounty. Gold from every funder of the same target goes into one pot. Funders are public (anonymity is a later tech). Payouts go to whoever does the deed, except the target's own faction, the pot's funders and savages: each enemy unit killed pays kill_share of the pot, x tier_growth for each tier above 1; a target general's army wiped out (lost, not just beaten back) pays the general's whole pot; a target city taken or plundered pays its whole pot, and a city of a faction with a faction bounty pays city_share of that pot; an improved tile of a target faction ravaged pays ravage_share of that pot. Damage alone pays nothing. A pot below close_below is closed and its rest goes to the last claimer. When a target is gone (the general or city no longer exists, or a funder takes the city) what is left goes back to the funders in proportion to what they put in.",
+  "min_post": 20,
+  "post_amounts": [25, 100],
+  "kill_share": 0.1,
+  "tier_growth": 1.5,
+  "city_share": 0.3,
+  "ravage_share": 0.05,
+  "close_below": 2
+}

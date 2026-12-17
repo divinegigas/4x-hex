@@ -21,6 +21,7 @@ const IsoMapGeometry = preload("res://src/view/iso_map_geometry.gd")
 const TileArt = preload("res://src/view/tile_art.gd")
 const GameState = preload("res://src/sim/game_state.gd")
 const Savages = preload("res://src/sim/savages.gd")
+const Mercenaries = preload("res://src/sim/mercenaries.gd")
 
 const VIEW_CONFIG_PATH := "res://data/view.json"
 const OUTLINE_COLOR := Color(0, 0, 0, 0.35)
@@ -1725,8 +1726,10 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 		var banner := _faction_color(u.owner_id)
 		var sprite := art.unit_sprite(u.type_id, u.job != "")
 		var figure := Savages.band_figure(state, u)
+		if figure == "":
+			figure = Mercenaries.company_figure(state, u)
 		if figure != "" and art.unit_sprite(figure) != "":
-			sprite = art.unit_sprite(figure)  # savage bands get their own figure
+			sprite = art.unit_sprite(figure)  # savage bands and mercenary companies get their own figure
 		badges.append([u, at, role])
 		if u.type_id == "detachment" and not u.troops.is_empty():
 			# Reinforcements on the march: a smaller figure of their first unit.
@@ -1926,6 +1929,8 @@ func _zoom(canvas: CanvasItem) -> float:
 ## What a piece's name plate says: its name, or for an army its general and
 ## units (held / most it can lead), for reinforcements how many are on the way.
 func unit_badge_text(u) -> String:
+	if u.type_id == "army" and u.merc_kind != "":
+		return "%s  %d" % [u.merc_name, u.troops.size()]
 	if u.type_id == "army":
 		var g = state.army_general(u)
 		if g != null:

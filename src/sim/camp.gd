@@ -21,6 +21,9 @@ var ever_connected: bool = false
 ## the savages.json band kind it sends out ("" for an ordinary camp).
 var lair_kind: String = ""
 var last_spawn_round: int = -1000
+## Mercenary war camps (build step 10) are camps of the Mercenaries faction:
+## war_kind is the mercenaries.json company kind it musters ("" otherwise).
+var war_kind: String = ""
 
 
 func _init(camp_id: int = 0, display_name: String = "", owner: int = -1, at: Vector2i = Vector2i.ZERO, hp: float = 100.0) -> void:

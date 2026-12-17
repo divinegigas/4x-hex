@@ -42,6 +42,14 @@ var laying_road: bool = false
 var band_kind: String = ""
 var band_home: Vector2i = Vector2i.ZERO
 var band_rounds: int = 0
+## Mercenary companies (build step 10): the kind of company ("" for everyone
+## else, a mercenaries.json companies key or "rebels"), its name ("Iron
+## Wolves"), the war camp it musters at (its home), and while hired the
+## rounds left on its contract (0 while free).
+var merc_kind: String = ""
+var merc_name: String = ""
+var merc_home: Vector2i = Vector2i.ZERO
+var contract_rounds: int = 0
 var road_to: Vector2i = Vector2i.ZERO
 ## March order (build step 5, piece 5): the piece walks toward march_to at
 ## the start of every round until it arrives or the way is blocked.
