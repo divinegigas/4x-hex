@@ -18,7 +18,8 @@
         45,
         70
       ]
-    }
+    },
+    "_stance_why": "Arlo, Dec 17: units have their own attack and defense. A unit's hits are x its type's attack when its side attacks and x its defense when its side defends (missing = 1). Tech and research will raise these later (GameState.stance_mult reads a faction's combat_mods). Placeholders."
   },
   "units": {
     "settler": {
@@ -80,7 +81,9 @@
         "manpower": 4
       },
       "train_work": 10,
-      "counters": "cavalry"
+      "counters": "cavalry",
+      "attack": 1.0,
+      "defense": 1.2
     },
     "cavalry": {
       "name": "Cavalry",
@@ -92,7 +95,9 @@
         "manpower": 4
       },
       "train_work": 14,
-      "counters": "ranged"
+      "counters": "ranged",
+      "attack": 1.3,
+      "defense": 0.8
     },
     "ranged": {
       "name": "Ranged",
@@ -104,7 +109,9 @@
         "manpower": 3
       },
       "train_work": 12,
-      "counters": "infantry"
+      "counters": "infantry",
+      "attack": 1.1,
+      "defense": 1.0
     },
     "siege": {
       "name": "Siege",
@@ -118,7 +125,9 @@
       },
       "train_work": 16,
       "vs_structures": 2.0,
-      "vs_units": 0.5
+      "vs_units": 0.5,
+      "attack": 1.0,
+      "defense": 0.6
     },
     "combat_engineer": {
       "name": "Combat Engineers",

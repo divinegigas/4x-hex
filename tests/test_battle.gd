@@ -133,7 +133,7 @@ func test_wiped_army_is_lost_and_its_general_goes_home() -> void:
 	check_eq(r["defender_fate"], "lost", "the one cavalry unit fell")
 	check(state.get_unit(them.id) == null, "army gone")
 	check_eq(g.city_id, state.city_at(Vector2i(6, 0)).id, "its general went home to Grimhold")
-	check_eq(me.moves_left, 0.0, "attacking ends the move")
+	check_eq(me.moves_left, state.unit_max_moves(me) - 1.0, "a won attack costs one move (repeat attacks, Dec 17)")
 	check(me.morale > 100.0, "winning lifts morale")
 	check_eq(state.battle_log.size(), 1, "logged")
 
@@ -273,3 +273,91 @@ func test_reinforcements_of_a_lost_city_find_another_home() -> void:
 	d.home_city_id = rcity.id
 	state.capture_city(rcity, 0)
 	check_eq(d.home_city_id, -1, "no longer heading for a city that isn't theirs")
+
+
+# --- Repeat attacks and attack / defense (Arlo, Dec 17) ---
+
+func test_a_second_attack_costs_morale_and_more_each_time() -> void:
+	var state := _state()
+	var me := _army(state, 0, Vector2i(4, -2), ["infantry", "infantry", "infantry", "infantry"])
+	me.moves_left = 5.0
+	check_eq(state.attack_morale_cost(me), 0.0, "the first is free")
+	var a := _army(state, 1, Vector2i(4, -1), ["cavalry"])
+	a.troops[0].health = 5.0
+	state.attack(me, a.coord)
+	check_eq(me.attacks_made, 1)
+	var cost := state.attack_morale_cost(me)
+	check_eq(cost, 10.0, "the second costs morale_cost")
+	var b := _army(state, 1, Vector2i(3, -1), ["cavalry"])
+	b.troops[0].health = 5.0
+	var before := me.morale
+	var r := state.attack(me, b.coord)
+	check(not r.is_empty(), "attacked again")
+	check_eq(r["attack_number"], 2)
+	check_eq(r["morale_spent"], 10.0)
+	check(me.morale < before + 15.0, "paid morale before the win lifted it")
+	check_eq(state.attack_morale_cost(me), 20.0, "the third costs more")
+
+
+func test_a_worn_army_cannot_attack_again() -> void:
+	var state := _state()
+	var me := _army(state, 0, Vector2i(4, -2), ["infantry", "infantry"])
+	var them := _army(state, 1, Vector2i(4, -1), ["cavalry"])
+	me.attacks_made = 1
+	me.morale = 35.0
+	check(state.can_attack(me, them.coord).begins_with("Too worn"), "morale would fall under the floor")
+	me.attacks_made = 0
+	check_eq(state.can_attack(me, them.coord), "", "a fresh turn's first attack is fine")
+
+
+func test_attack_and_defense_change_the_hits() -> void:
+	var state := _state()
+	check(state.stance_mult(0, "cavalry", "attacker") > state.stance_mult(0, "cavalry", "defender"), "cavalry charge better than they hold")
+	check(state.stance_mult(0, "infantry", "defender") > state.stance_mult(0, "infantry", "attacker"), "infantry hold better than they charge")
+	var base := state.stance_mult(0, "infantry", "attacker")
+	state.get_faction(0).combat_mods["infantry:attack"] = 1.5
+	check_eq(state.stance_mult(0, "infantry", "attacker"), base * 1.5, "tech can raise it later")
+	check_eq(state.troop_hit(0, "infantry", 1, "attacker"), state.troop_damage("infantry", 1) * base * 1.5)
+
+
+func test_attack_move_marches_then_strikes() -> void:
+	var state := _state()
+	var me := _army(state, 0, Vector2i(-4, 0), ["infantry", "infantry", "infantry", "infantry"])
+	var them := _army(state, 1, Vector2i(3, -2), ["cavalry"])
+	them.troops[0].health = 5.0
+	check(state.can_attack(me, them.coord) != "", "too far for a plain attack")
+	check_eq(state.can_attack_move(me, them.coord), "", "but an attack move is fine")
+	check(state.order_attack_move(me, them.coord), "ordered")
+	check(me.attack_moving, "on its way")
+	var struck := false
+	for i in 8:
+		state.end_round()
+		for e in state.last_round_events:
+			if str(e.get("kind", "")) == "attack_move_battle" and int(e["unit_id"]) == me.id:
+				struck = true
+		if struck:
+			break
+	check(struck, "it reached the target and attacked")
+	check(not me.attack_moving, "the order is done")
+
+
+func test_attack_move_stops_when_the_target_is_gone() -> void:
+	var state := _state()
+	var me := _army(state, 0, Vector2i(-4, 0), ["infantry"])
+	var them := _army(state, 1, Vector2i(3, -2), ["cavalry"])
+	check(state.order_attack_move(me, them.coord), "ordered")
+	state.units.erase(them)
+	state.end_round()
+	var gone := false
+	for e in state.last_round_events:
+		if str(e.get("kind", "")) == "attack_move_gone":
+			gone = true
+	check(gone, "told the player the target vanished")
+	check(not me.attack_moving and not me.marching, "and stopped")
+
+
+func test_attack_move_needs_an_enemy() -> void:
+	var state := _state()
+	var me := _army(state, 0, Vector2i(-4, 0), ["infantry"])
+	check(state.can_attack_move(me, Vector2i(2, 2)) != "", "empty grass is no target")
+	check(not state.order_attack_move(me, Vector2i(2, 2)), "no order given")

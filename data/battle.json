@@ -26,5 +26,12 @@
   "city_capture_morale": 30,
   "raid_share": 0.2,
   "raid_damage": 0.25,
-  "preview_samples": 200
+  "preview_samples": 200,
+  "repeat_attacks": {
+    "_why": "Arlo, Dec 17: an army can attack more than once a turn, but every attack after the first costs morale, more each time. An attack costs move_cost moves (the army needs moves left to attack again). The second attack of a turn costs morale_cost morale before it starts, each one after that morale_step more. An army can't attack again when that would take its morale under min_morale. A beaten army stops for the turn. Placeholders.",
+    "move_cost": 1.0,
+    "morale_cost": 10,
+    "morale_step": 10,
+    "min_morale": 30
+  }
 }

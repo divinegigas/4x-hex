@@ -12,6 +12,8 @@ var color_html: String
 var is_player: bool
 ## Faction-wide stock of wood, stone and gold.
 var treasury: Dictionary = {"wood": 0.0, "stone": 0.0, "gold": 0.0}
+## Combat bonuses from tech, later: "attack", "defense" or "<unit>:attack" -> multiplier.
+var combat_mods: Dictionary = {}
 ## Names of generals that can still be hired (generals.json pool_size).
 var general_pool: Array[String] = []
 ## How many names of the race's general_names have been given out (to the

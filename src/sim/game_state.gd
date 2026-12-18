@@ -838,6 +838,23 @@ func troop_max_health(type_id: String, tier: int) -> float:
 
 ## Damage of a combat unit at a tier: base_damage x tier multiplier (before the
 ## step 7 battle multipliers: type, morale, stamina, general, season, luck).
+## A unit type's attack (role "attacker") or defense ("defender") multiplier
+## (units.json attack / defense, Arlo Dec 17), times the faction's own
+## combat_mods for it ({"infantry:attack": 1.1}, left for tech to fill).
+func stance_mult(owner_id: int, type_id: String, role: String) -> float:
+	var key := "attack" if role == "attacker" else "defense"
+	var m := float(data.unit_type(type_id).get(key, 1.0))
+	var f := get_faction(owner_id)
+	if f != null and not f.combat_mods.is_empty():
+		m *= float(f.combat_mods.get("%s:%s" % [type_id, key], 1.0)) * float(f.combat_mods.get(key, 1.0))
+	return m
+
+
+## A unit's hit before morale and the rest, attacking or defending.
+func troop_hit(owner_id: int, type_id: String, tier: int, role: String) -> float:
+	return troop_damage(type_id, tier) * stance_mult(owner_id, type_id, role)
+
+
 func troop_damage(type_id: String, tier: int) -> float:
 	return data.combat_value("base_damage", 10.0) * data.tier_multiplier(tier) * float(data.unit_type(type_id).get("damage_scale", 1.0))
 
@@ -1696,6 +1713,105 @@ func order_march(u: Unit, dest: Vector2i) -> bool:
 
 func cancel_march(u: Unit) -> void:
 	u.marching = false
+	u.attack_moving = false
+
+
+# --- Attack move (Arlo, Dec 17) ---
+
+## "" when the army can be ordered to march on `target` and attack it when it
+## gets there, otherwise why not. A target in reach this turn is a plain
+## attack instead.
+func can_attack_move(u: Unit, target: Vector2i) -> String:
+	if u == null or u.type_id != "army":
+		return "Only an army led by a general can attack"
+	if u.troops.is_empty():
+		return "The army has no units"
+	if not is_enemy_target(u.owner_id, target):
+		return "Nothing of the enemy's there"
+	if u.job != "":
+		return "Busy"
+	if _approach_tile(u, target) == null:
+		return "No way to get next to it"
+	return ""
+
+
+## The free tile next to `target` the army can reach soonest, or null.
+func _approach_tile(u: Unit, target: Vector2i) -> Variant:
+	if Hex.distance(u.coord, target) == 1:
+		return u.coord
+	var best: Variant = null
+	var best_len := 1 << 30
+	for c in Hex.ring(target, 1):
+		if not is_walkable(c) or blocks(u.owner_id, c) or (unit_at(c) != null and c != u.coord):
+			continue
+		var path := find_path(u.coord, c, [], u.owner_id, u.type_id)
+		if path.is_empty():
+			continue
+		var cost := 0.0
+		for i in range(1, path.size()):
+			cost += move_cost(path[i])
+		var n := roundi(cost * 100.0)
+		if n < best_len or (n == best_len and (c.y < best.y or (c.y == best.y and c.x < best.x))):
+			best = c
+			best_len = n
+	return best
+
+
+## March on `target` and attack it on getting there (this turn if the moves
+## allow, otherwise at the start of the turn it arrives). False when it can't.
+func order_attack_move(u: Unit, target: Vector2i) -> bool:
+	if can_attack_move(u, target) != "":
+		return false
+	var piece := unit_at(target)
+	u.attack_moving = true
+	u.attack_to = target
+	u.attack_unit_id = piece.id if piece != null and piece.owner_id != u.owner_id and city_at(target) == null and camp_at(target) == null else -1
+	u.laying_road = false
+	u.holding = false
+	_step_attack_move(u)
+	return true
+
+
+## One step of an attack move: follow the target if it moved, attack it when
+## in reach, otherwise march on toward it.
+func _step_attack_move(u: Unit) -> void:
+	if u.attack_unit_id >= 0:
+		var piece := get_unit(u.attack_unit_id)
+		if piece == null or piece.owner_id == u.owner_id:
+			u.attack_moving = false
+			u.marching = false
+			last_round_events.append({"kind": "attack_move_gone", "unit_id": u.id})
+			return
+		u.attack_to = piece.coord
+	if not is_enemy_target(u.owner_id, u.attack_to):
+		u.attack_moving = false
+		u.marching = false
+		last_round_events.append({"kind": "attack_move_gone", "unit_id": u.id})
+		return
+	if can_attack(u, u.attack_to) == "":
+		_attack_move_strike(u)
+		return
+	var step: Variant = _approach_tile(u, u.attack_to)
+	if step == null:
+		u.attack_moving = false
+		u.marching = false
+		last_round_events.append({"kind": "march_blocked", "unit_id": u.id})
+		return
+	if step != u.coord:
+		u.marching = true
+		u.march_to = step
+		_step_march(u)
+	if u.attack_moving and get_unit(u.id) != null and can_attack(u, u.attack_to) == "":
+		_attack_move_strike(u)
+
+
+func _attack_move_strike(u: Unit) -> void:
+	var target := u.attack_to
+	u.attack_moving = false
+	u.marching = false
+	var report := attack(u, target)
+	if not report.is_empty():
+		last_round_events.append({"kind": "attack_move_battle", "unit_id": u.id, "owner_id": u.owner_id, "report": report})
 
 
 ## Rounds to wait for a piece to reach the end of `path`: marching pieces
@@ -2913,6 +3029,8 @@ func can_attack(u: Unit, target: Vector2i) -> String:
 		return "Busy"
 	if u.moves_left <= 0.0:
 		return "No moves left this turn"
+	if u.attacks_made > 0 and u.morale - attack_morale_cost(u) < float(_repeat().get("min_morale", 30)):
+		return "Too worn to attack again this turn: it would cost %d morale and the army has %d" % [roundi(attack_morale_cost(u)), roundi(u.morale)]
 	if attack_from(u, target) == null:
 		return "Too far: get next to it first (it needs moves left when it gets there)"
 	return ""
@@ -2970,6 +3088,20 @@ func battle_preview(u: Unit, target: Vector2i) -> Dictionary:
 	return p
 
 
+func _repeat() -> Dictionary:
+	return data.battle.get("repeat_attacks", {})
+
+
+## Morale the army's next attack this turn costs: none for the first, then
+## morale_cost, then morale_step more for each one after (battle.json
+## repeat_attacks; Arlo, Dec 17).
+func attack_morale_cost(u: Unit) -> float:
+	if u == null or u.attacks_made <= 0:
+		return 0.0
+	var r := _repeat()
+	return float(r.get("morale_cost", 10)) + float(r.get("morale_step", 10)) * float(u.attacks_made - 1)
+
+
 ## Attack: the army steps next to the target if it has to, the battle is
 ## fought (one run with the game's seeded dice) and its outcome applied.
 ## Returns the report (also kept in battle_log), or {} when it can't attack.
@@ -2981,18 +3113,25 @@ func attack(u: Unit, target: Vector2i) -> Dictionary:
 	if from != u.coord:
 		move_unit(u, from)
 	u.marching = false
+	u.attack_moving = false
 	u.laying_road = false
 	u.holding = false
+	var tired := attack_morale_cost(u)
+	if tired > 0.0:
+		u.morale = maxf(0.0, u.morale - tired)  # paid before the fight, so a worn army fights worse
+	u.attacks_made += 1
+	var move_cost := float(_repeat().get("move_cost", 1.0))
 	var eng: Dictionary = Battle.engagement(self, u, target)
 	var report := {"kind": eng["kind"], "target": target, "attacker_id": u.id, "attacker_owner": u.owner_id,
-		"defender_owner": int(eng["defender_owner"]), "round": round_number, "attacker_name": unit_label(u)}
+		"defender_owner": int(eng["defender_owner"]), "round": round_number, "attacker_name": unit_label(u),
+		"attack_number": u.attacks_made, "morale_spent": tired, "from": u.coord}
 	report["defender_name"] = _target_name(eng)
 	if eng["kind"] == "piece":
 		var piece: Unit = eng["unit"]
 		report["winner"] = "attacker"
 		report["taken"] = data.unit_name(piece.type_id)
 		remove_unit(piece)
-		u.moves_left = 0.0
+		u.moves_left = maxf(0.0, u.moves_left - move_cost)
 		CityStates.on_battle(self, report)
 		Rivals.on_battle(self, report)
 		battle_log.append(report)
@@ -3012,8 +3151,8 @@ func attack(u: Unit, target: Vector2i) -> Dictionary:
 	report["bounty_won"] = Bounties.on_kills(self, u.owner_id, _dead_troops(eng["defender"]["fighters"]), defender_owner, def_gens, city_id)
 	report["bounty_lost"] = Bounties.on_kills(self, defender_owner, _dead_troops(eng["attacker"]["fighters"]), u.owner_id, att_gens)
 	_bury(u, eng)
-	u.moves_left = 0.0
 	var won: bool = r["winner"] == "attacker"
+	u.moves_left = maxf(0.0, u.moves_left - move_cost) if won else 0.0
 	_battle_morale(u, won, (report["attacker_lost"] as Array).size())
 	var defender: Unit = eng["unit"]
 	if defender != null:
@@ -3490,8 +3629,13 @@ func _begin_round() -> void:
 		last_round_events.append({"kind": "season", "season": now, "shift": shift})
 	for u in units:
 		u.moves_left = 0.0 if u.job != "" else unit_max_moves(u)
+		u.attacks_made = 0
 	for u in units.duplicate():
-		if u.marching:
+		if get_unit(u.id) == null:
+			continue  # lost in an attack move earlier in this loop
+		if u.attack_moving:
+			_step_attack_move(u)
+		elif u.marching:
 			_step_march(u)
 	for u in units:
 		if u.laying_road and u.job == "":
