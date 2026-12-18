@@ -504,3 +504,36 @@ func test_lake_shores_have_their_own_low_tiles() -> void:
 	check(art.is_shore(lake), "and they count as shore tiles")
 	check(art.estuary_sprite(7, 4, false, true) != art.estuary_sprite(7, 4), "lake river mouths too")
 	check(art.estuary_sprite(7, 4, true, true).ends_with("@winter"), "with a winter version")
+
+
+## The season flip cuts the tiles out of the band meshes already built, so
+## each tile's vertex range has to cover the band exactly, in order.
+func test_flip_cards_slice_the_band_meshes() -> void:
+	var view := _view()
+	view.state = _falls_state()
+	view._plan_rivers()
+	view.geometry.build(view.state.map.tiles.keys(), view.draw_elevation)
+	var coords: Array[Vector2i] = []
+	for c in view.geometry.order:
+		coords.append(c)
+	var ranges := {}
+	var mesh := view._build_band_mesh(coords, "spring", ranges)
+	var arrays: Array = mesh.surface_get_arrays(0)
+	var total: int = (arrays[Mesh.ARRAY_VERTEX] as PackedVector2Array).size()
+	check_eq(ranges.size(), coords.size(), "every tile has a range")
+	var at := 0
+	for c in coords:
+		var r: Vector2i = ranges[c]
+		check_eq(r.x, at, "ranges follow on with no gaps")
+		check(r.y > r.x, "and are not empty")
+		at = r.y
+	check_eq(at, total, "and end at the last vertex")
+	var band_of := {}
+	for c in coords:
+		band_of[c] = 0
+	var one: Array[Vector2i] = [coords[3]]
+	var cut: ArrayMesh = view._slice_mesh(one, band_of, {0: [arrays, ranges]})
+	var alone := view._build_band_mesh(one, "spring")
+	check_eq(cut.surface_get_arrays(0)[Mesh.ARRAY_VERTEX], alone.surface_get_arrays(0)[Mesh.ARRAY_VERTEX],
+		"a cut-out tile matches the same tile built alone")
+	view.free()

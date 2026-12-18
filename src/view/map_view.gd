@@ -146,6 +146,9 @@ class TerrainBand extends Node2D:
 	var coords: Array[Vector2i] = []
 	var mesh: ArrayMesh
 	var signature := 0
+	## Each tile's vertices in `mesh`: coord -> Vector2i(first, end). The card
+	## flip slices a tile's old-season look out of the band with these.
+	var ranges := {}
 
 	func _draw() -> void:
 		if mesh != null:
@@ -176,7 +179,9 @@ class FogLayer extends Node2D:
 ## the new one on its back. The bands under it are hidden while it runs.
 class FlipLayer extends Node2D:
 	var view
-	## Each entry: [coord, centre, start delay, old mesh, new mesh].
+	## Each entry is a card: [coords (Array[Vector2i]), pivot, start delay,
+	## old mesh, new mesh]. A card is one tile, or a small square of tiles when
+	## very many are on screen (view.json season_transition flip_max_cards).
 	var tiles: Array = []
 	var t := 0.0
 	var tile_time := 0.45
@@ -188,21 +193,22 @@ class FlipLayer extends Node2D:
 	func _draw() -> void:
 		for e in tiles:
 			var ph := phase_of(e)
-			var ang := ph * PI
-			var s := cos(ang)
-			var sx := maxf(absf(s), 0.03)
-			var c: Vector2 = e[1]
-			var up := sin(ang) * lift
 			var mesh: ArrayMesh = e[3] if ph < 0.5 else e[4]
-			if mesh == null:
-				continue
-			# Scale x about the tile centre and raise it a little mid-flip.
-			var xf := Transform2D(Vector2(sx, 0.0), Vector2(0.0, 1.0), Vector2(c.x - sx * c.x, -up))
-			var shade := lerpf(0.55, 1.0, absf(s))
-			draw_mesh(mesh, view.atlas, xf, Color(shade, shade, shade))
+			if mesh != null:
+				if ph <= 0.0 or ph >= 1.0:
+					draw_mesh(mesh, view.atlas)
+				else:
+					var ang := ph * PI
+					var s := cos(ang)
+					var sx := maxf(absf(s), 0.03)
+					var c: Vector2 = e[1]
+					var up := sin(ang) * lift
+					# Scale x about the card's centre and raise it a little mid-flip.
+					var xf := Transform2D(Vector2(sx, 0.0), Vector2(0.0, 1.0), Vector2(c.x - sx * c.x, -up))
+					var shade := lerpf(0.55, 1.0, absf(s))
+					draw_mesh(mesh, view.atlas, xf, Color(shade, shade, shade))
 			if ph <= 0.0 or ph >= 1.0:
-				var one: Array[Vector2i] = [e[0]]
-				view._draw_glyphs(self, one)
+				view._draw_glyphs(self, e[0])
 
 
 ## The ripple through the tiles around a city when it is founded or grows into
@@ -268,6 +274,7 @@ func _init() -> void:
 	_wall_mix = float(cfg.get("wall_mix", _wall_mix))
 	_grid_alpha = float(cfg.get("grid_alpha", _grid_alpha))
 	_ravaged_darken = float(cfg.get("ravaged_darken", _ravaged_darken))
+	_flip_max_step = float(cfg.get("season_transition", {}).get("flip_max_step", _flip_max_step))
 	_shore_terrains = cfg.get("tile_art", {}).get("shore_terrains", _shore_terrains)
 	art = TileArt.new(cfg)
 	for err in art.errors:
@@ -321,6 +328,7 @@ func bind(game_state: GameState) -> void:
 		if n != null:
 			remove_child(n)
 			n.queue_free()
+	_clear_flip_prep()
 	var by_band := {}
 	for c in geometry.order:
 		@warning_ignore("integer_division")
@@ -429,9 +437,8 @@ func refresh() -> void:
 				if j >= 0 and j < _bands.size():
 					dirty[j] = true
 	for i in dirty:
-		var band := _bands[i]
-		band.mesh = _build_band_mesh(band.coords, band_season(i))
-		band.queue_redraw()
+		_rebuild_band(_bands[i], band_season(i))
+		_flip_prepared.erase(i)  # its new-season look is out of date too
 	if not dirty.is_empty():
 		_borders.mesh = _build_border_mesh()
 		_borders.queue_redraw()
@@ -486,35 +493,117 @@ func start_season_sweep(delay: float, seconds: float) -> void:
 	_wave_visible = on_screen.size()
 
 
-## The card flip: every tile on screen (plus a margin) gets an old-season and a
-## new-season mesh of its own and turns over in a sweep from the left edge of the
-## screen to the right (view.json season_transition flip_direction; "ripple"
-## turns them from the middle out instead), starting after `delay`, over `seconds`. The bands on screen are hidden
-## meanwhile. Rebuilding the bands for the new season is the slow part (about
-## 20 ms a band), so it waits until the tiles have turned and then goes one band a
-## frame, the ones on screen first (see _process). Returns false, and the plain
-## sweep runs instead, with too many tiles on screen.
+## The card flip (Dec 13; made lighter Dec 18): every tile on screen (plus a
+## margin) turns over like a card in a sweep from the left edge of the screen to
+## the right (view.json season_transition flip_direction; "ripple" turns them
+## from the middle out instead), starting after `delay`, over `seconds`.
+##
+## Dec 18, Arlo: the flip had stopped showing. It used to give up when more than
+## 1,600 tiles were on screen (about zoom 0.45, easy to pass on the bigger maps)
+## and built two meshes for every tile at once. Now: the old look of each tile is
+## sliced out of the band meshes already on screen; the new season is built one
+## band per frame from the moment the season changes (during the end-turn burn
+## and the blur), and those bands then simply become the map, so nothing is
+## built twice; with many tiles on screen, neighbouring tiles turn together as
+## one small square card (flip_max_cards), so the draw count stays flat at any
+## zoom; and a slow frame no longer skips the animation (the flip clock moves at
+## most flip_max_step seconds a frame). Returns false, and the plain band sweep
+## runs instead, only when there is no flip layer.
 func _start_card_flip(delay: float, seconds: float) -> bool:
 	if _flip == null:
 		return false
-	var tr: Dictionary = _cfg.get("season_transition", {})
-	var view_rect := get_viewport().get_canvas_transform().affine_inverse() * get_viewport_rect()
-	var area := view_rect.grow(layout.size * 3.0)
-	var picked: Array = []
-	var on_screen: Array[int] = []
-	var off_screen: Array[int] = []
+	var visible_bands := _bands_on_screen()
+	if visible_bands.is_empty():
+		return false
+	_flip_wanted = [delay, seconds, visible_bands]
+	_flip_old_season = _wave_old
+	for i in visible_bands:
+		if not _flip_queue.has(i) and not _flip_prepared.has(i):
+			_flip_queue.append(i)
+	# Bands still waiting go first, the ones on screen in screen order.
+	_flip_queue.sort_custom(func(x: int, y: int) -> bool: return (x in visible_bands) and not (y in visible_bands) or ((x in visible_bands) == (y in visible_bands) and x < y))
+	_try_begin_card_flip()
+	return true
+
+
+## Band indices with a tile in the flipped area (the screen plus a margin).
+func _bands_on_screen() -> Array[int]:
+	var out: Array[int] = []
+	var area := _flip_area()
 	for i in _bands.size():
-		var in_band := false
+		for c in _bands[i].coords:
+			if area.has_point(geometry.centers[c]):
+				out.append(i)
+				break
+	return out
+
+
+func _flip_area() -> Rect2:
+	var view_rect := get_viewport().get_canvas_transform().affine_inverse() * get_viewport_rect()
+	return view_rect.grow(layout.size * 3.0)
+
+
+## Build the new season's look for one waiting band (called once a frame while
+## a season change waits or the flip is about to start).
+func _prepare_flip_band() -> void:
+	if _flip_queue.is_empty() or _flip_target == "":
+		return
+	var i: int = _flip_queue.pop_front()
+	if i >= _bands.size():
+		return
+	var ranges := {}
+	var mesh := _build_band_mesh(_bands[i].coords, _flip_target, ranges)
+	_flip_prepared[i] = [mesh, ranges, _band_signature(_bands[i], _flip_target)]
+
+
+## Start turning the tiles once every band on screen has its new look.
+func _try_begin_card_flip() -> void:
+	if _flip_wanted.is_empty():
+		return
+	var bands: Array[int] = _flip_wanted[2]
+	for i in bands:
+		if not _flip_prepared.has(i):
+			return
+	var delay := float(_flip_wanted[0])
+	var seconds := float(_flip_wanted[1])
+	_flip_wanted = []
+	_flip_queue.clear()  # bands that scrolled off screen meanwhile: built later
+	var tr: Dictionary = _cfg.get("season_transition", {})
+	var area := _flip_area()
+	var view_rect := get_viewport().get_canvas_transform().affine_inverse() * get_viewport_rect()
+	# Tiles on screen, back to front, and how big a card is (1 tile, or k by k).
+	var picked: Array[Vector2i] = []
+	for i in bands:
 		for c in _bands[i].coords:
 			if area.has_point(geometry.centers[c]):
 				picked.append(c)
-				in_band = true
-		if in_band:
-			on_screen.append(i)
-		else:
-			off_screen.append(i)
-	if picked.is_empty() or picked.size() > int(tr.get("flip_max_tiles", 1600)):
-		return false
+	var max_cards := maxi(int(tr.get("flip_max_cards", 900)), 1)
+	var k := maxi(int(ceil(sqrt(float(picked.size()) / float(max_cards)))), 1)
+	var card_of := {}
+	var cards: Array = []  # [coords]
+	for c in picked:
+		@warning_ignore("integer_division")
+		var col: int = c.x + (c.y - (c.y & 1)) / 2
+		var key := Vector2i(floori(float(col) / k), floori(float(c.y) / k))
+		if not card_of.has(key):
+			card_of[key] = cards.size()
+			var list: Array[Vector2i] = []
+			cards.append(list)
+		cards[int(card_of[key])].append(c)
+	# Old look: slices of the band meshes on screen; new look: the prepared bands.
+	var old_src := {}
+	var new_src := {}
+	for i in bands:
+		var band := _bands[i]
+		if band.mesh != null and not band.ranges.is_empty():
+			old_src[i] = [band.mesh.surface_get_arrays(0), band.ranges]
+		var prep: Array = _flip_prepared[i]
+		if prep[0] != null:
+			new_src[i] = [(prep[0] as ArrayMesh).surface_get_arrays(0), prep[1]]
+	var band_of := {}
+	for i in bands:
+		for c in _bands[i].coords:
+			band_of[c] = i
 	var new_season := state.season()
 	var mid := view_rect.get_center()
 	var reach := maxf(view_rect.size.length() * 0.5, 1.0)
@@ -524,39 +613,87 @@ func _start_card_flip(delay: float, seconds: float) -> bool:
 	var tile_time := clampf(float(tr.get("flip_tile_time", 0.45)), 0.05, seconds)
 	var spread := maxf(seconds - tile_time, 0.0)
 	_flip.tiles.clear()
-	for c in picked:
-		var center: Vector2 = geometry.centers[c]
-		var one: Array[Vector2i] = [c]
-		var d := flip_delay_fraction(center, sweep_left, sweep_width) if left_to_right else clampf(center.distance_to(mid) / reach, 0.0, 1.0)
-		_flip.tiles.append([c, center, d * spread, _build_band_mesh(one, _wave_old), _build_band_mesh(one, new_season)])
-	_flip_bands = on_screen
-	for i in on_screen:
+	for card in cards:
+		var pivot := Vector2.ZERO
+		for c in card:
+			pivot += geometry.centers[c]
+		pivot /= float(card.size())
+		var d := flip_delay_fraction(pivot, sweep_left, sweep_width) if left_to_right else clampf(pivot.distance_to(mid) / reach, 0.0, 1.0)
+		var old_mesh := _slice_mesh(card, band_of, old_src)
+		if old_mesh == null:
+			old_mesh = _build_band_mesh(card, _flip_old_season)
+		var new_mesh := _slice_mesh(card, band_of, new_src)
+		if new_mesh == null:
+			new_mesh = _build_band_mesh(card, new_season)
+		_flip.tiles.append([card, pivot, d * spread, old_mesh, new_mesh])
+	_flip_bands = bands
+	for i in bands:
 		_bands[i].visible = false
+	var off_screen: Array[int] = []
+	for i in _bands.size():
+		if not (i in bands):
+			off_screen.append(i)
 	_wave_order.clear()
-	_wave_order.append_array(on_screen)
+	_wave_order.append_array(bands)
 	_wave_order.append_array(off_screen)
 	_wave_flipped.clear()
 	_wave_done = 0
-	_wave_visible = on_screen.size()
+	_wave_visible = bands.size()
 	_flip.t = -maxf(delay, 0.0)
 	_flip.tile_time = tile_time
-	_flip.lift = layout.size * float(tr.get("flip_lift", 0.18))
+	_flip.lift = layout.size * float(tr.get("flip_lift", 0.18)) * sqrt(float(k))
 	_flip_time = spread + tile_time
 	_flip.visible = true
 	_flip.queue_redraw()
-	return true
 
 
-## After the tiles have turned: rebuild one band for the new season. Once the
-## bands on screen are done the flip layer gives way to them.
+## One mesh of the tiles `card` cut out of the band arrays in `src`
+## (band index -> [mesh arrays, ranges]); null if any tile is missing.
+func _slice_mesh(card: Array[Vector2i], band_of: Dictionary, src: Dictionary) -> ArrayMesh:
+	var verts := PackedVector2Array()
+	var uvs := PackedVector2Array()
+	var cols := PackedColorArray()
+	for c in card:
+		var i: int = band_of.get(c, -1)
+		if not src.has(i):
+			return null
+		var arrays: Array = src[i][0]
+		var ranges: Dictionary = src[i][1]
+		if not ranges.has(c):
+			continue  # nothing drawn on this tile
+		var r: Vector2i = ranges[c]
+		verts.append_array((arrays[Mesh.ARRAY_VERTEX] as PackedVector2Array).slice(r.x, r.y))
+		uvs.append_array((arrays[Mesh.ARRAY_TEX_UV] as PackedVector2Array).slice(r.x, r.y))
+		cols.append_array((arrays[Mesh.ARRAY_COLOR] as PackedColorArray).slice(r.x, r.y))
+	if verts.is_empty():
+		return null
+	var out := []
+	out.resize(Mesh.ARRAY_MAX)
+	out[Mesh.ARRAY_VERTEX] = verts
+	out[Mesh.ARRAY_TEX_UV] = uvs
+	out[Mesh.ARRAY_COLOR] = cols
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out)
+	return mesh
+
+
+## After the tiles have turned: put one band in the new season (the prepared
+## look when it is still current, else built now). Once the bands on screen
+## are done the flip layer gives way to them.
 func _card_flip_step() -> void:
 	if _wave_done < _wave_order.size():
 		var i := _wave_order[_wave_done]
 		var band := _bands[i]
 		_wave_flipped[i] = true
-		band.signature = _band_signature(band, state.season())
-		band.mesh = _build_band_mesh(band.coords, state.season())
-		band.queue_redraw()
+		var prep: Array = _flip_prepared.get(i, [])
+		if not prep.is_empty() and int(prep[2]) == _band_signature(band, state.season()):
+			band.mesh = prep[0]
+			band.ranges = prep[1]
+			band.signature = int(prep[2])
+			band.queue_redraw()
+		else:
+			_rebuild_band(band, state.season())
+		_flip_prepared.erase(i)
 		_wave_done += 1
 	if _wave_done >= _wave_visible:
 		_end_card_flip()
@@ -566,6 +703,23 @@ func _card_flip_step() -> void:
 		_wave_flipped.clear()
 		_drawn_season = state.season()
 		_flip_time = 0.0
+		_clear_flip_prep()
+
+
+## Build band `band`'s mesh for `season`, with its tile ranges and signature.
+func _rebuild_band(band: TerrainBand, season: String) -> void:
+	var ranges := {}
+	band.mesh = _build_band_mesh(band.coords, season, ranges)
+	band.ranges = ranges
+	band.signature = _band_signature(band, season)
+	band.queue_redraw()
+
+
+func _clear_flip_prep() -> void:
+	_flip_queue.clear()
+	_flip_prepared.clear()
+	_flip_wanted = []
+	_flip_target = ""
 
 
 ## How far through the card flip a tile at `center` starts turning (0 = first,
@@ -574,9 +728,10 @@ static func flip_delay_fraction(center: Vector2, left: float, width: float) -> f
 	return clampf((center.x - left) / maxf(width, 1.0), 0.0, 1.0)
 
 
-## True while tiles are turning over.
+## True while tiles are turning over (or about to: the new season is still
+## being made ready for the tiles on screen).
 func is_card_flipping() -> bool:
-	return _flip != null and _flip.visible
+	return _flip != null and (_flip.visible or not _flip_wanted.is_empty())
 
 
 func _end_card_flip() -> void:
@@ -593,6 +748,7 @@ func _end_card_flip() -> void:
 ## Flip any season change that is still waiting, at once (new map, sweep off).
 func finish_season_sweep() -> void:
 	_end_card_flip()
+	_clear_flip_prep()
 	_flip_time = 0.0
 	if _wave_old == "":
 		return
@@ -604,6 +760,15 @@ func finish_season_sweep() -> void:
 
 
 var _wave_visible := 0
+## Card flip set-up (Dec 18): the season the tiles turn to, band indices still
+## to build in it, the built ones (index -> [mesh, ranges, signature]), and
+## [delay, seconds, bands on screen] while the flip waits for them.
+var _flip_target := ""
+var _flip_old_season := ""
+var _flip_queue: Array[int] = []
+var _flip_prepared := {}
+var _flip_wanted: Array = []
+var _flip_max_step := 1.0 / 30.0
 
 
 func _process(delta: float) -> void:
@@ -614,8 +779,17 @@ func _process(delta: float) -> void:
 		_last_zoom = z
 		if _overlay != null:
 			_overlay.queue_redraw()  # name plates keep their size on screen
+	if _flip_target != "" and not _flip_queue.is_empty():
+		# One band of the new season a frame, from the moment the season changes.
+		_prepare_flip_band()
+		if not _flip_wanted.is_empty():
+			_try_begin_card_flip()
+		return
+	if not _flip_wanted.is_empty():
+		_try_begin_card_flip()
+		return
 	if _flip != null and _flip.visible:
-		_flip.t += delta
+		_flip.t += minf(delta, _flip_max_step)
 		if _flip.t >= _flip_time:
 			_card_flip_step()
 		elif _flip.t >= 0.0:
@@ -773,6 +947,12 @@ func hold_season_change() -> bool:
 		return false
 	if _wave_old == "":
 		_wave_old = _drawn_season
+	# Start building the new season's look for the bands on screen now, one a
+	# frame, so the tiles can turn as soon as the title card is up.
+	if _flip != null and _flip_target != state.season():
+		_clear_flip_prep()
+		_flip_target = state.season()
+		_flip_queue = _bands_on_screen()
 	return true
 
 # --- City tiers and the ripple ---
@@ -1329,7 +1509,8 @@ static func _side_mid(top: PackedVector2Array, d: int) -> Vector2:
 
 # --- Terrain mesh ---
 
-func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
+## `ranges`, when given, gets each tile's vertices: coord -> Vector2i(first, end).
+func _build_band_mesh(coords: Array[Vector2i], season: String, ranges = null) -> ArrayMesh:
 	var verts := PackedVector2Array()
 	var uvs := PackedVector2Array()
 	var cols := PackedColorArray()
@@ -1338,7 +1519,9 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 	var tint_group := "terrain_tint_winter" if winter and _cfg.has("terrain_tint_winter") else "terrain_tint"
 	var white_uv := (art.white.position + art.white.size * 0.5) / _atlas_size
 	var grid := Color(0, 0, 0, _grid_alpha)
+	var first := 0
 	for c in coords:
+		first = verts.size()
 		var tile = state.map.get_tile(c)
 		var tint := _world_tint * season_tint * _cfg_color_in(tint_group, tile.terrain, Color.WHITE)
 		if tile.is_ravaged():
@@ -1429,6 +1612,8 @@ func _build_band_mesh(coords: Array[Vector2i], season: String) -> ArrayMesh:
 				if tile.is_ravaged():
 					btint = btint.darkened(_ravaged_darken)
 				_add_sprite(verts, uvs, cols, building, center + Vector2(float(off[0]), float(off[1])), btint)
+		if ranges != null and verts.size() > first:
+			ranges[c] = Vector2i(first, verts.size())
 	if verts.is_empty():
 		return null
 	var arrays := []

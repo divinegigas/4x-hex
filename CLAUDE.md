@@ -348,11 +348,15 @@ Presentation (Dec 13, after step 5):
   shows "Season, Year n" in the middle in Grenze Gotisch (`assets/fonts`, OFL) with a glow made of
   wide faint outlines on copies of the label, and at full blur calls back so
   `MapView.start_season_sweep(wait, time)` sets up the card flip (`hold_season_change` first). The
-  card flip (`FlipLayer`): each tile on screen gets old and new single-tile meshes and turns over
-  around its vertical axis (x scale about its centre, lifted mid-turn) in a ripple from the screen
-  centre while the blur clears; the bands on screen are hidden meanwhile and rebuilt one a frame
-  afterwards (`_card_flip_step`, ~20 ms a band, so never all at once). Above `flip_max_tiles` it
-  falls back to the band sweep (`band_season(i)`). Each season has a light
+  card flip (`FlipLayer`, made lighter Dec 18): `hold_season_change` queues the bands on screen and
+  `_process` builds them in the new season one a frame (`_prepare_flip_band`) while the turn and blur
+  play; the flip starts once they are ready (`_try_begin_card_flip`). Each card's old look is sliced
+  from the band mesh on screen (`TerrainBand.ranges` = each tile's vertex range, filled by
+  `_build_band_mesh(..., ranges)`), its new look from the prepared band, and the prepared bands then
+  become the map (`_card_flip_step`), so nothing is built twice. Above `flip_max_cards` tiles,
+  neighbouring tiles turn together as k-by-k cards; the clock moves at most `flip_max_step` a frame.
+  Cards turn around their vertical axis (x scale about the centre, lifted mid-turn) in a sweep while
+  the blur clears. With no flip layer it falls back to the band sweep (`band_season(i)`). Each season has a light
   effect (`view.json` `season_fx`: petals, sun rays via `sun_rays.gdshader`, leaves, snow) as
   CPUParticles2D with procedural textures. Both can be switched off in Settings.
 - End of turn (Dec 14): `SeasonFx.show_turn("Turn n")` dims the screen a little and shows the turn
