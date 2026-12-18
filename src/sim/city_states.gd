@@ -520,7 +520,13 @@ static func _train(state, f, city) -> void:
 ## through its kind's builds list by how much the city has developed; sites
 ## are the free tiles within ai.build_range of the city, nearest `from` first.
 static func _plan(state, f, city, from: Vector2i) -> Dictionary:
-	var builds: Array = kind_def(state, f.cs_kind).get("builds", [])
+	return plan_build(state, city, kind_def(state, f.cs_kind).get("builds", []), from, int(sub(state, "ai", "build_range", 3)))
+
+
+## The engineer plan shared with the rival AI (step 12): the improvement
+## cycles through `builds` by how much the city has developed; sites are the
+## free tiles within `reach` of the city, nearest `from` first.
+static func plan_build(state, city, builds: Array, from: Vector2i, reach: int) -> Dictionary:
 	if builds.is_empty():
 		return {}
 	var developed := 0
@@ -528,7 +534,6 @@ static func _plan(state, f, city, from: Vector2i) -> Dictionary:
 		var t = state.map.get_tile(c)
 		if t != null and t.city_id == city.id and t.improvement != "" and c != city.coord:
 			developed += 1
-	var reach := int(sub(state, "ai", "build_range", 3))
 	var taken := {}
 	for u in state.units:
 		if u.job != "":

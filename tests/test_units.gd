@@ -199,9 +199,11 @@ func test_game_starts_with_settlers_at_the_capital() -> void:
 	var total := 0
 	for k in start:
 		total += int(start[k])
-	check_eq(state.units.size(), total)
+	# The player's own pieces (rival kingdoms, step 12, start with theirs).
+	var mine: Array = state.units.filter(func(u) -> bool: return u.owner_id == 0)
+	check_eq(mine.size(), total)
 	var types := {}
-	for u in state.units:
+	for u in mine:
 		types[u.type_id] = true
 		check(Hex.distance(u.coord, state.cities[0].coord) <= 2, "%s starts near the capital" % u.type_id)
 	check(types.has("settler"), "starts with settlers")

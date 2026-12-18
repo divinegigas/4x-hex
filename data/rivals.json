@@ -1,0 +1,92 @@
+{
+  "_notes": "Rival kingdoms (design doc section 4 factions table, build step 12): AI sides that play the same game the player does, with the same economy, units, generals, armies, supply and battles. All numbers are placeholders (Dec 17). Each rival is its own faction (Faction.is_rival) of a race from races in turn (Elves, Orcs and Dwarves for now: baseline Human rules until step 15 designs them). setup: count rivals are placed when the game starts (after the lairs, before the city states), on city site land as near ideal_distance tiles from the player's capital as they can be, at least min_player_distance from it, min_spacing tiles from each other and min_lair_distance from lairs, with no more than economy.json city_site_max_desert desert tiles around. If there is no room the distances halve once. A rival starts like the player: its race's starting population, stores, units (a settler and an engineer) and generals. Each round (in the end of round, right after the city states) a rival: hires a general (economy) when it has fewer than max_generals and at least hire_gold_reserve gold left over after paying; then each of its cities that isn't training picks one thing: a combat unit when an enemy army is within defence.defend_range; a combat unit (army_units in turn) while its reserve is under garrison_base + garrison_per_population x population (up to garrison_max); a settler when the faction has fewer than max_cities cities, no settler out or in training, the city has at least settler_min_population people and there is a site within settle_range tiles of its cities; an engineer when it has fewer than engineers_per_city per city and the city has something to build; from war.prepare_rounds before its war starts, more combat units while its cities and armies hold fewer than field_per_general per general (up to field_max). Settlers walk to the best site (economy site rules; score = site_values for each tile within 2, less site_distance_cost per tile walked) and found a city. Engineers build builds in turn (cycled by how developed the city is) within build_range of their city, like a city state's engineer. war: a rival keeps the peace with you, the other rivals and the city states for peace_rounds rounds (it still fights savages, free mercenaries and anyone who attacks it: an attack on a rival starts its war at once). From then on its generals lead armies of at least min_army units out of its cities (leaving garrison_keep units home) and march on the enemy city with the best score (distance from the rival's nearest city, at most target_range, plus target_strength_cost per defending unit; city states count city_state_cost extra and only if attack_city_states). Before it attacks it plays the fight out battle_samples times; it attacks when it wins at least attack_win_chance of them, and always takes lone pieces. Armies with fewer than min_army units, health under retreat_health or morale under retreat_morale go home to refill from the reserve, unless they can still take the city they march on (a city target's win chance still at attack_win_chance or better). While marching on a city an army turns back only for enemy armies within defence.defend_range of its cities, not chase_range. Before the war, and when no city is worth marching on, armies clear awake savage lairs within lair_range of the rival's cities. defence: as a city state's warden: a waiting general leads the reserve out at an enemy army within defend_range of a city, and won't chase further than chase_range; near its own cities (within defend_range) it fights at a win chance of defend_win_chance or better. bounty: when a side takes one of a rival's cities, the rival puts share of its gold (at least min_gold, at most max) on that side's head. debug: the + Rival debug button puts a rival a few tiles from the selected tile with only peace_rounds of peace and head_start_units in its capital's reserve, so a war starts soon. Known gap (Dec 17): on the usual 20-30 tile march savage bands often wear a rival's armies down before they reach an enemy city.",
+  "enabled": true,
+  "races": [
+    "elves",
+    "orcs",
+    "dwarves"
+  ],
+  "setup": {
+    "count": 3,
+    "min_player_distance": 18,
+    "ideal_distance": 24,
+    "min_spacing": 20,
+    "min_lair_distance": 6
+  },
+  "ai": {
+    "max_generals": 3,
+    "hire_gold_reserve": 30,
+    "garrison_base": 1,
+    "garrison_per_population": 0.25,
+    "garrison_max": 4,
+    "army_units": [
+      "infantry",
+      "ranged",
+      "infantry",
+      "cavalry"
+    ],
+    "max_cities": 6,
+    "settler_min_population": 6,
+    "settle_range": 9,
+    "site_values": {
+      "grassland": 2.0,
+      "plains": 2.0,
+      "forest": 1.5,
+      "hills": 1.5,
+      "mountains": 0.5,
+      "coast": 1.0,
+      "lake": 1.5,
+      "desert": 0.0,
+      "river": 2.0,
+      "swamp": 0.5
+    },
+    "site_distance_cost": 0.6,
+    "engineers_per_city": 1,
+    "builds": [
+      "farm",
+      "lumber_camp",
+      "mine",
+      "farm",
+      "market",
+      "manufacturing"
+    ],
+    "build_range": 3,
+    "field_per_general": 4,
+    "field_max": 12
+  },
+  "war": {
+    "peace_rounds": 24,
+    "prepare_rounds": 8,
+    "min_army": 3,
+    "garrison_keep": 1,
+    "target_range": 16,
+    "target_strength_cost": 2.0,
+    "attack_city_states": true,
+    "city_state_cost": 4.0,
+    "battle_samples": 24,
+    "attack_win_chance": 0.6,
+    "retreat_health": 0.5,
+    "retreat_morale": 60,
+    "lair_range": 7,
+    "retarget_rounds": 6
+  },
+  "defence": {
+    "defend_range": 5,
+    "chase_range": 7,
+    "defend_win_chance": 0.4
+  },
+  "bounty": {
+    "share": 0.3,
+    "min_gold": 30,
+    "max": 80
+  },
+  "debug": {
+    "peace_rounds": 3,
+    "head_start_units": [
+      "infantry",
+      "infantry",
+      "ranged",
+      "cavalry"
+    ]
+  }
+}

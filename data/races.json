@@ -1,5 +1,5 @@
 {
-  "_notes": "Races as data (design doc section 5, race template). Version 1 ships Humans only. starting_resources: food and manpower go into the first city; wood, stone and gold into the faction treasury. color is the faction's banner colour on the map; border_color is the line drawn along its borders (Arlo, Dec 11: high-contrast blue for the player, clearly a different shade from the water). starting_units: unit type -> count, placed on and next to the capital. Stat modifiers, unit rosters and resource rules join this file in later build steps. general_names: names for the race's generals, in order; the first start_generals (generals.json) lead from the start and the next pool_size wait in the hiring pool, and later names go to the pool as it grows and to new lieutenants (after the list runs out: \"General N\").",
+  "_notes": "Races as data (design doc section 5, race template). Version 1 ships Humans only. starting_resources: food and manpower go into the first city; wood, stone and gold into the faction treasury. color is the faction's banner colour on the map; border_color is the line drawn along its borders (Arlo, Dec 11: high-contrast blue for the player, clearly a different shade from the water). starting_units: unit type -> count, placed on and next to the capital. Stat modifiers, unit rosters and resource rules join this file in later build steps. general_names: names for the race's generals, in order; the first start_generals (generals.json) lead from the start and the next pool_size wait in the hiring pool, and later names go to the pool as it grows and to new lieutenants (after the list runs out: \"General N\"). Dec 17 (build step 12, rival AI): Elves, Orcs and Dwarves are placeholders for the rival kingdoms. They play by the baseline Human rules (same numbers, units and starting setup) until each is designed with the race template (step 15); only their names, colours and name lists differ. playable false: not offered as the player's race yet. faction_name is what the kingdom is called on the map.",
   "races": {
     "humans": {
       "name": "Humans",
@@ -51,6 +51,136 @@
         "Ermengarde Wilde",
         "Piers Locke",
         "Godric Fell"
+      ],
+      "faction_name": "Humans"
+    },
+    "elves": {
+      "name": "Elves",
+      "faction_name": "Elven Court",
+      "playable": false,
+      "color": "#7fd1b9",
+      "border_color": "#3fd99a",
+      "starting_population": 5.0,
+      "starting_resources": {
+        "food": 20.0,
+        "manpower": 0.0,
+        "wood": 20.0,
+        "stone": 10.0,
+        "gold": 50.0
+      },
+      "city_names": [
+        "Silverthorn",
+        "Moonwell",
+        "Aelindor",
+        "Duskvale",
+        "Ithrandel",
+        "Starfall",
+        "Fernhollow",
+        "Nightbloom"
+      ],
+      "starting_units": {
+        "settler": 1,
+        "engineer": 1
+      },
+      "general_names": [
+        "Aerith Nightbreeze",
+        "Caelan Duskwhisper",
+        "Elowen Thorne",
+        "Faelar Moonshade",
+        "Ilyra Starsong",
+        "Lorien Ashleaf",
+        "Mirael Silverbough",
+        "Naeris Willowmere",
+        "Sylvar Dawnstride",
+        "Thalia Mistwood",
+        "Valen Greycloak",
+        "Yllana Brightfern"
+      ]
+    },
+    "orcs": {
+      "name": "Orcs",
+      "faction_name": "Orc Horde",
+      "playable": false,
+      "color": "#b5563c",
+      "border_color": "#ff5a3c",
+      "starting_population": 5.0,
+      "starting_resources": {
+        "food": 20.0,
+        "manpower": 0.0,
+        "wood": 20.0,
+        "stone": 10.0,
+        "gold": 50.0
+      },
+      "city_names": [
+        "Gorzhul",
+        "Skullrock",
+        "Bloodmire",
+        "Grimtusk",
+        "Ashkarn",
+        "Rotfang",
+        "Durgash",
+        "Blackmaw"
+      ],
+      "starting_units": {
+        "settler": 1,
+        "engineer": 1
+      },
+      "general_names": [
+        "Grushnak Skullsplitter",
+        "Ugra the Red",
+        "Morgok Ironjaw",
+        "Shagra Bonebreaker",
+        "Dushk Blacktooth",
+        "Throk Gutripper",
+        "Yazga Ashfist",
+        "Brak Rotfang",
+        "Lurga the Grim",
+        "Nazgrak Bloodaxe",
+        "Ozra Stonegut",
+        "Krull Ironhide"
+      ]
+    },
+    "dwarves": {
+      "name": "Dwarves",
+      "faction_name": "Dwarven Holds",
+      "playable": false,
+      "color": "#a7a9b4",
+      "border_color": "#ffd23f",
+      "starting_population": 5.0,
+      "starting_resources": {
+        "food": 20.0,
+        "manpower": 0.0,
+        "wood": 20.0,
+        "stone": 10.0,
+        "gold": 50.0
+      },
+      "city_names": [
+        "Khazdrum",
+        "Ironhold",
+        "Deepforge",
+        "Stonebarrow",
+        "Grimhall",
+        "Emberdeep",
+        "Coldanvil",
+        "Goldvein"
+      ],
+      "starting_units": {
+        "settler": 1,
+        "engineer": 1
+      },
+      "general_names": [
+        "Thorin Ashbeard",
+        "Brunhild Stonehand",
+        "Durin Coppervein",
+        "Helga Ironbrow",
+        "Korgan Deepdelve",
+        "Magna Flintheart",
+        "Orrik Hammerfall",
+        "Sigrun Goldmantle",
+        "Torvald Graniteback",
+        "Ulfa Emberforge",
+        "Balin Steelbraid",
+        "Dagna Rockjaw"
       ]
     }
   }

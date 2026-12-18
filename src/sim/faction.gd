@@ -45,3 +45,8 @@ var attitude: Dictionary = {}
 var pacts: Dictionary = {}
 ## City states: the round they last put a bounty on a side (faction id -> round).
 var bounty_rounds: Dictionary = {}
+## A rival kingdom (build step 12): an AI side that plays like the player
+## (src/sim/rivals.gd).
+var is_rival: bool = false
+## Rivals: the AI's memory (war round, settler goals, army targets, fallen).
+var ai: Dictionary = {}

@@ -111,7 +111,10 @@ CI (`.github/workflows/tests.yml`) runs the same tests on every push.
 11. [x] City states (mini-AI)
    (src/sim/city_states.gd + data/city_states.json, tests/test_city_states.gd; built Dec 17 with placeholder numbers.
    Not yet: city states trading with each other, wars between city states, spending their savings, own town models)
-12. [ ] Rival player AI
+12. [x] Rival player AI
+   (src/sim/rivals.gd + data/rivals.json, tests/test_rivals.gd; built Dec 17 with placeholder numbers, rival AI only.
+   Not yet: diplomacy and peace deals, rivals building camps and roads, hiring mercenaries or posting bounties beyond
+   a fallen city, tech, race rules (Elves/Orcs/Dwarves play the Human rules until step 15), own race models)
 13. [ ] Tech tree depth and victory conditions
 14. [ ] Art, audio and polish (first pass Dec 12: KayKit tiles, buildings, dark lighting, fog; then unit figures, skeleton lairs, resource props)
 15. [ ] Additional races, then Grey Aliens
@@ -538,6 +541,31 @@ City states (step 11, Dec 17; numbers in data/city_states.json, rules in its `_n
 - Economy keeps each city's tile list between claims (`Economy.owned_tiles`, invalidated by `Tile.claims_version`,
   which the `Tile.city_id` setter bumps); seven cities rescanning the 191x131 map several times each slowed turns.
 - Tests: tests/test_city_states.gd.
+
+Rival kingdoms (step 12, Dec 17; numbers in data/rivals.json, rules in its `_notes`):
+- Each rival is its own faction (`Faction.is_rival`, `ai` dictionary for its plans: war_round, settle goals, army
+  targets, caches) of a race from `races` in turn (Elves, Orcs, Dwarves, `playable: false` in races.json, with
+  faction_name, colours and names). `Rivals.place_rivals` runs in GameSetup after the lairs and before the city
+  states, aiming at ideal_distance from the player's capital. `Rivals.found` starts a rival like the player (race
+  start, settler, engineer, generals). `Rivals.debug_spawn` backs "+ Rival" (short peace, head start units).
+- `Rivals.take_turn` runs right after `CityStates.take_turn`: `_hire`, `_train` per city (threat, garrison, settler,
+  engineer, field units at `muster_city`), `_settlers` (best_site, walk, found), `_engineers` (shares
+  `CityStates.plan_build`), `_armies` (sortie, campaign, then `_field` per army: attack what it can beat by
+  `win_chance` (Battle.simulate samples), go home when weak unless it can still take its target city, defend, march
+  on `war_targets` or lairs). Everything goes through GameState's own rules.
+- Peace until `war_round` (peace_rounds); attacking a rival starts its war (`Rivals.on_battle`); a rival whose city
+  falls posts a faction bounty (`Rivals.on_city_fall`); no cities and no settler = `_fallen`. Events: rival_war,
+  rival_city, rival_attack, rival_sortie, rival_bounty, rival_fallen, rival_arrived; main.gd `_rival_news`,
+  `_rival_text` (after your attacks), `_rival_standing` on cards, the Military tab's Rivals list (`_rivals_page`),
+  debug "Watch rivals" (`_watch_next_rival`). Glossary term "rival".
+- Speed (Dec 17): `GameState.reachable` builds an occupied/walled lookup once instead of `unit_at`/`blocks` per step;
+  `attack_targets` computes reach once; `Savages.take_turn` collects nearby things once per band; rivals cache lair
+  tiles per round, failed site searches (no_site_until) and unreachable goals (no_route). With 3 rivals an 80-turn
+  AI-only run (tools/rival_sim.gd) averages about 160 ms per turn headless (p90 ~275-320, max ~410-480), against ~75-95 ms without rivals.
+- Known gap: on a 20-30 tile march savage bands often wear rival armies down, so in AI-only runs rivals rarely take a
+  city; close by (tests, debug spawn) they do.
+- Tests: tests/test_rivals.gd. `godot --headless -s res://tools/rival_sim.gd -- <seed> <rounds> [no_rivals] [probe]`
+  runs the AI alone and prints timing.
 
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

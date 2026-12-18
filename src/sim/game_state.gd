@@ -23,6 +23,7 @@ const Savages = preload("res://src/sim/savages.gd")
 const Mercenaries = preload("res://src/sim/mercenaries.gd")
 const Bounties = preload("res://src/sim/bounties.gd")
 const CityStates = preload("res://src/sim/city_states.gd")
+const Rivals = preload("res://src/sim/rivals.gd")
 
 ## "No tile" for functions that return a coordinate.
 const NO_TILE := Vector2i(-99999, -99999)
@@ -571,6 +572,19 @@ func move_cost(c: Vector2i) -> float:
 func reachable(u: Unit) -> Dictionary:
 	if u.job != "" or u.type_id == "detachment":
 		return {}
+	# Who stands where, and the other sides' cities and camps, looked up once
+	# (step 12: with rivals on the map, scanning the lists per tile was slow).
+	var occupied := {}
+	for other in units:
+		occupied[other.coord] = true
+	var walled := {}
+	if u.owner_id >= 0:
+		for city in cities:
+			if city.owner_id != u.owner_id:
+				walled[city.coord] = true
+		for camp in camps:
+			if camp.owner_id != u.owner_id:
+				walled[camp.coord] = true
 	var best := {u.coord: u.moves_left}
 	var open: Array[Vector2i] = [u.coord]
 	while not open.is_empty():
@@ -587,7 +601,7 @@ func reachable(u: Unit) -> Dictionary:
 		if left <= 0.0:
 			continue
 		for n in map.neighbors_of(c):
-			if not can_enter(u.type_id, n) or (unit_at(n) != null and n != u.coord) or blocks(u.owner_id, n):
+			if (occupied.has(n) and n != u.coord) or walled.has(n) or not can_enter(u.type_id, n):
 				continue
 			var after := maxf(0.0, left - move_cost(n))
 			if not best.has(n) or after > float(best[n]):
@@ -2746,10 +2760,11 @@ func is_enemy_target(owner_id: int, c: Vector2i) -> bool:
 ## The tile an army would strike `target` from: where it stands if that is
 ## next to the target, otherwise the reachable tile next to it with the most
 ## moves left (it must still have moves there). null when out of reach.
-func attack_from(u: Unit, target: Vector2i) -> Variant:
+func attack_from(u: Unit, target: Vector2i, reach: Variant = null) -> Variant:
 	if Hex.distance(u.coord, target) == 1 and u.moves_left > 0.0:
 		return u.coord
-	var reach := reachable(u)
+	if reach == null:
+		reach = reachable(u)
 	var best: Variant = null
 	var best_left := 0.0
 	for c in Hex.ring(target, 1):
@@ -2782,13 +2797,25 @@ func attack_targets(u: Unit) -> Array[Vector2i]:
 	if u == null or u.type_id != "army" or u.moves_left <= 0.0 or u.troops.is_empty():
 		return out
 	var seen := {}
-	var spots: Array = [u.coord] + reachable(u).keys()
+	var reach := reachable(u)
+	var spots: Array = [u.coord] + reach.keys()
+	# Enemy pieces, cities and camps looked up once (see reachable).
+	var enemy := {}
+	for other in units:
+		if other.owner_id != u.owner_id:
+			enemy[other.coord] = true
+	for city in cities:
+		if city.owner_id != u.owner_id:
+			enemy[city.coord] = true
+	for camp in camps:
+		if camp.owner_id != u.owner_id:
+			enemy[camp.coord] = true
 	for s in spots:
 		for c in Hex.ring(s, 1):
 			if seen.has(c):
 				continue
 			seen[c] = true
-			if is_enemy_target(u.owner_id, c) and attack_from(u, c) != null:
+			if enemy.has(c) and attack_from(u, c, reach) != null:
 				out.append(c)
 	out.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
 	return out
@@ -2839,6 +2866,7 @@ func attack(u: Unit, target: Vector2i) -> Dictionary:
 		remove_unit(piece)
 		u.moves_left = 0.0
 		CityStates.on_battle(self, report)
+		Rivals.on_battle(self, report)
 		battle_log.append(report)
 		return report
 	var r: Dictionary = Battle.simulate(self, eng, rng)
@@ -2876,6 +2904,7 @@ func attack(u: Unit, target: Vector2i) -> Dictionary:
 	elif defender != null:
 		report["defender_fate"] = "held"
 	CityStates.on_battle(self, report)
+	Rivals.on_battle(self, report)
 	battle_log.append(report)
 	if battle_log.size() > 20:
 		battle_log.pop_front()
@@ -2980,6 +3009,7 @@ func _after_win(u: Unit, eng: Dictionary, report: Dictionary) -> void:
 	if city != null:
 		report["bounty_won"] = float(report.get("bounty_won", 0.0)) + Bounties.on_city_fall(self, u.owner_id, city)
 		CityStates.on_city_fall(self, u.owner_id, city)
+		Rivals.on_city_fall(self, u.owner_id, city)
 	if city != null and (is_savage(u.owner_id) or Mercenaries.is_free(self, u)):
 		Savages.plunder(self, u, city, report)
 		city = null
@@ -3160,6 +3190,11 @@ func is_mercenary(owner_id: int) -> bool:
 
 
 ## A city state (build step 11): a neutral town with its own mini-AI.
+func is_rival(owner_id: int) -> bool:
+	var f := get_faction(owner_id)
+	return f != null and f.is_rival
+
+
 func is_city_state(owner_id: int) -> bool:
 	var f := get_faction(owner_id)
 	return f != null and f.is_city_state
@@ -3269,6 +3304,8 @@ func _resolve_end_of_round() -> void:
 	last_round_events.clear()
 	# Build step 11: city states act first (src/sim/city_states.gd).
 	CityStates.take_turn(self)
+	# Build step 12: rival kingdoms act right after (src/sim/rivals.gd).
+	Rivals.take_turn(self)
 	# Build step 9: savage bands act before the round resolves (src/sim/savages.gd).
 	Savages.take_turn(self)
 	# Build step 10: free mercenary companies hunt bounties (src/sim/mercenaries.gd).

@@ -246,10 +246,28 @@ static func take_turn(state) -> void:
 		# 2. Close in on the nearest target or raid site within aggro range.
 		var goal: Variant = null
 		var best := 1 << 30
+		# Pieces, cities and camps within range looked up once (step 12: the
+		# per-tile list scans were slow with rivals on the map).
+		var things := {}
+		var towns := {}
+		for o in state.units:
+			if Hex.distance(o.coord, u.coord) <= aggro:
+				things[o.coord] = true
+		for city in state.cities:
+			if Hex.distance(city.coord, u.coord) <= aggro:
+				things[city.coord] = true
+				towns[city.coord] = true
+		for camp in state.camps:
+			if Hex.distance(camp.coord, u.coord) <= aggro:
+				things[camp.coord] = true
 		for c in Hex.within(u.coord, aggro):
-			if c == u.coord or state.map.get_tile(c) == null:
+			if c == u.coord:
 				continue
-			if _hostile(state, u, c) or _raid_tile(state, u, c):
+			var t = state.map.get_tile(c)
+			if t == null:
+				continue
+			var raid: bool = t.owner_id >= 0 and t.owner_id != u.owner_id and t.improvement != "" and not t.is_ravaged() and not towns.has(c)
+			if raid or (things.has(c) and _hostile(state, u, c)):
 				var d := Hex.distance(u.coord, c)
 				if d < best or (d == best and goal != null and _less(c, goal)):
 					best = d
