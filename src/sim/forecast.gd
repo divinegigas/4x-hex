@@ -14,6 +14,7 @@ extends RefCounted
 
 const Supply = preload("res://src/sim/supply.gd")
 const Mercenaries = preload("res://src/sim/mercenaries.gd")
+const CityStates = preload("res://src/sim/city_states.gd")
 
 const KEYS := ["gold", "wood", "stone", "food", "manpower"]
 
@@ -129,6 +130,12 @@ static func turn_changes(state, owner_id: int) -> Dictionary:
 		gold_left -= cost
 		var left: int = u.contract_rounds - 1
 		_add(out, "gold", u.merc_name, -cost, "mercenary pay; %s" % ("the contract ends this turn" if left <= 0 else "%d more turn%s on the contract" % [left, "" if left == 1 else "s"]))
+
+	# Build step 11: trade pacts with city states pay at the start of the next resolution.
+	for p in CityStates.pact_income(state, owner_id):
+		var who: String = p["faction"].faction_name
+		_add(out, "gold", who, float(p["gold"]), "trade pact")
+		_add(out, "food", who, float(p["food"]), "trade pact, to %s" % p["city"].city_name)
 
 	# Road work: engineers laying a road start their next tile when the turn begins.
 	for u in state.units:

@@ -13,6 +13,7 @@ const Supply = preload("res://src/sim/supply.gd")
 const Savages = preload("res://src/sim/savages.gd")
 const Mercenaries = preload("res://src/sim/mercenaries.gd")
 const Bounties = preload("res://src/sim/bounties.gd")
+const CityStates = preload("res://src/sim/city_states.gd")
 const SeasonFx = preload("res://src/view/season_fx.gd")
 const Music = preload("res://src/audio/music.gd")
 const UiStyle = preload("res://src/ui/ui_style.gd")
@@ -466,6 +467,8 @@ func _on_end_round() -> void:
 			continue
 		var city = state.get_city(int(e.get("city_id", -1)))
 		var where: String = city.city_name if city != null else ""
+		if city != null and city.owner_id != 0 and e["kind"] in ["trained", "built", "merged", "detachment_home", "border"]:
+			continue  # another side's city (city states, step 11)
 		if e["kind"] == "trained" and e.has("troop_id"):
 			news.append("%s joined %s's reserve" % [data.unit_name(str(e["type_id"])), where])
 		elif e["kind"] == "trained":
@@ -567,6 +570,8 @@ func _on_end_round() -> void:
 			var line := _savage_news(e, where)
 			if line == "":
 				line = _mercenary_news(e)
+			if line == "":
+				line = _city_state_news(e)
 			if line != "":
 				news.insert(0, line)
 	if not news.is_empty():
@@ -714,6 +719,7 @@ const ACTION_LOOK := {
 	"hire_general": ["general", ""], "form_army": ["army", ""], "reinforce": ["march", ""], "garrison": ["camp", ""],
 	"split": ["army", ""], "join": ["add", ""], "appoint": ["general", ""],
 	"work": ["population", ""], "unwork": ["population", ""], "buy_border": ["gold", ""], "reassign": ["population", ""],
+	"cs_gift": ["gold", ""], "cs_pact": ["market", "Trade pact"], "cs_pact_end": ["disband", "End pact"],
 	"merc_hire": ["gold", "Hire"], "merc_extend": ["turns", "Extend"], "merc_dismiss": ["disband", "Dismiss"], "bounty": ["gold", ""],
 }
 
@@ -1224,7 +1230,10 @@ func _foreign_card(c: Vector2i, notes: PackedStringArray, actions: Array) -> Dic
 		card.erase("moves")
 		var f = state.get_faction(unit.owner_id)
 		var g = state.army_general(unit)
-		if Mercenaries.is_free(state, unit):
+		if f != null and f.is_city_state:
+			card["subtitle"] = "%s's warden · %s" % [f.faction_name, CityStates.kind_name(state, f).to_lower()]
+			_city_state_actions(f, notes, actions)
+		elif Mercenaries.is_free(state, unit):
 			card["subtitle"] = "Free company · for hire"
 			var price := Mercenaries.hire_price(state, unit)
 			var why := Mercenaries.can_hire(state, 0, unit)
@@ -1248,6 +1257,13 @@ func _foreign_card(c: Vector2i, notes: PackedStringArray, actions: Array) -> Dic
 	if city != null and city.owner_id != 0:
 		var f = state.get_faction(city.owner_id)
 		var card := {"title": city.city_name, "role": "civilian", "icon": "walls", "subtitle": f.faction_name if f != null else "Enemy city"}
+		if f != null and f.is_city_state:
+			card["subtitle"] = "%s · [url=term:city state]city state[/url]" % CityStates.kind_name(state, f)
+			var army = CityStates.warden_army(state, f)
+			card["lines"] = ["{population %s}  ·  defenders: %s%s" % [UiStyle.num(city.population),
+				_troop_summary(city.reserve) if not city.reserve.is_empty() else "none",
+				("  ·  its warden is out with %d" % army.troops.size()) if army != null else ""]]
+			_city_state_actions(f, notes, actions)
 		_bounty_actions("city", city.id, city.city_name, actions)
 		if f != null:
 			_bounty_actions("faction", f.id, f.faction_name, actions)
@@ -1256,6 +1272,75 @@ func _foreign_card(c: Vector2i, notes: PackedStringArray, actions: Array) -> Dic
 			notes.append("Bounty: " + _bounty_line(open))
 		return card
 	return {}
+
+
+## Build step 11: attitude, gift and trade pact for a city state's card.
+func _city_state_actions(f, notes: PackedStringArray, actions: Array) -> void:
+	var a := CityStates.attitude(state, f, 0)
+	notes.append("[url=term:attitude]Attitude[/url] toward you: %s (%d)%s" % [CityStates.standing(state, a), roundi(a),
+		"  ·  hostile: it attacks your pieces near it" if CityStates.is_hostile(state, f, 0) else ""])
+	var per := float(data.city_states.get("attitude", {}).get("gift_per_gold", 0.4))
+	for amount in CityStates.gift_amounts(state):
+		var g := float(amount)
+		var why := CityStates.can_gift(state, 0, f, g)
+		actions.append({"id": "cs_gift:%d:%d" % [f.id, roundi(g)], "label": "Give %s %d gold" % [f.faction_name, roundi(g)], "short": "Gift %d" % roundi(g),
+			"detail": "attitude +%d" % roundi(g * per), "enabled": why == "", "why": why})
+	var pact: Dictionary = data.city_states.get("pact", {})
+	if CityStates.has_pact(f, 0):
+		notes.append("[url=term:trade pact]Trade pact[/url]: {gold %d} and {food %d} a turn for you" % [int(pact.get("gold_to_you", 3)), int(pact.get("food_to_you", 2))])
+		actions.append({"id": "cs_pact_end:%d" % f.id, "label": "End the trade pact with %s" % f.faction_name, "detail": "no more gold and food from them"})
+	else:
+		var why := CityStates.can_sign_pact(state, 0, f)
+		actions.append({"id": "cs_pact:%d" % f.id, "label": "Sign a trade pact with %s" % f.faction_name,
+			"detail": "{gold %d} and {food %d} a turn for you, attitude +%d a turn" % [int(pact.get("gold_to_you", 3)), int(pact.get("food_to_you", 2)), int(data.city_states.get("attitude", {}).get("pact_per_round", 1))],
+			"enabled": why == "", "why": why})
+
+
+## What an action just did to city states' attitude toward you, as " · ..." (or "").
+func _mood_text(since: int) -> String:
+	var parts: PackedStringArray = []
+	for i in range(since, state.last_round_events.size()):
+		var e: Dictionary = state.last_round_events[i]
+		if e["kind"] == "city_state_mood" and int(e["other_id"]) == 0:
+			var f = state.get_faction(int(e["faction_id"]))
+			parts.append("%s attitude %+d" % [f.faction_name, roundi(float(e["amount"]))])
+	return (" · " + ", ".join(parts)) if not parts.is_empty() else ""
+
+
+## A line of news about city states that touches the player, or "".
+func _city_state_news(e: Dictionary) -> String:
+	var f = state.get_faction(int(e.get("faction_id", -1)))
+	if f == null or not f.is_city_state:
+		return ""
+	match str(e["kind"]):
+		"city_state_standing":
+			if int(e["other_id"]) == 0:
+				return "%s is now %s toward you" % [f.faction_name, str(e["standing"]).to_lower()]
+		"city_state_mood":
+			if int(e["other_id"]) == 0 and str(e["why"]) in ["defended", "lair"]:
+				return "%s is grateful you %s (attitude %+d)" % [f.faction_name, "beat the raiders near them" if str(e["why"]) == "defended" else "cleared a lair near them", roundi(float(e["amount"]))]
+		"pact_ended":
+			if int(e["other_id"]) == 0:
+				match str(e["why"]):
+					"mood":
+						return "%s ended your trade pact: they no longer think well enough of you" % f.faction_name
+					"range":
+						return "Your trade pact with %s ended: none of your cities is near enough" % f.faction_name
+					"fallen":
+						return "Your trade pact with %s ended: the city fell" % f.faction_name
+		"city_state_bounty":
+			if int(e["other_id"]) == 0:
+				return "%s put %d gold on your head" % [f.faction_name, roundi(float(e["amount"]))]
+		"city_state_attack":
+			var r: Dictionary = e["report"]
+			if int(r["defender_owner"]) != 0:
+				return ""
+			if r.has("taken") and not r.has("exchanges"):
+				return "%s's warden caught and killed your %s" % [f.faction_name, str(r["taken"]).to_lower()]
+			if r["winner"] == "attacker":
+				return "%s's warden beat %s" % [f.faction_name, str(r.get("defender_name", "your army"))]
+			return "%s's warden attacked %s and was beaten back" % [f.faction_name, str(r.get("defender_name", "your army"))]
+	return ""
 
 
 ## The Military tab: generals, the reserve and combat-unit training.
@@ -1357,6 +1442,22 @@ func _bounty_page() -> Array:
 		page.append({"heading": "Mercenaries (%d)" % hired.size()})
 		page.append({"text": "\n".join(hired.map(func(u) -> String: return "%s  ·  %d units  ·  {turns %d} left  ·  {gold %s} a turn" % [
 			u.merc_name, u.troops.size(), u.contract_rounds, UiStyle.num(Mercenaries.upkeep(state, u))]))})
+	var states: Array = CityStates.all(state).filter(func(f) -> bool: return CityStates.home(state, f) != null)
+	if not states.is_empty():
+		page.append({"heading": "City states (%d)" % states.size()})
+		var capital = null
+		for cc in state.cities:
+			if cc.owner_id == 0:
+				capital = cc
+				break
+		var cs_lines: PackedStringArray = []
+		for f in states:
+			var home = CityStates.home(state, f)
+			var a := CityStates.attitude(state, f, 0)
+			cs_lines.append("%s  ·  %s  ·  %s (%d)%s%s" % [f.faction_name, CityStates.kind_name(state, f).to_lower(), CityStates.standing(state, a), roundi(a),
+				("  ·  %d tiles away" % Hex.distance(home.coord, capital.coord)) if capital != null else "", "  ·  trade pact" if CityStates.has_pact(f, 0) else ""])
+		cs_lines.append("Select a [url=term:city state]city state[/url] on the map to give it gold or sign a [url=term:trade pact]trade pact[/url].")
+		page.append({"text": "\n".join(cs_lines)})
 	page.append({"heading": "Bounty purse"})
 	var lines: PackedStringArray = []
 	var mine: Array = state.bounties.filter(func(b) -> bool: return (b["funders"] as Dictionary).has(0))
@@ -1669,11 +1770,12 @@ func _on_action(action_id: String) -> void:
 		var target: Variant = _attack_tile
 		_attack_tile = null
 		if action_id == "attack" and unit != null and target != null:
+			var seen := state.last_round_events.size()
 			var report := state.attack(unit, target)
 			if report.is_empty():
 				hud.show_message(state.can_attack(unit, target))
 			else:
-				hud.show_message(_battle_text(report))
+				hud.show_message(_battle_text(report) + _mood_text(seen))
 			_refresh_round()
 			map_view.refresh()
 			if state.get_unit(unit.id) != null:
@@ -1714,8 +1816,28 @@ func _on_action(action_id: String) -> void:
 			hud.show_message("The %s are dismissed and go back to hunting bounties" % unit.merc_name)
 			selected_unit_id = -1
 	elif action_id == "pillage":
+		var seen := state.last_round_events.size()
 		if unit != null and state.pillage_road(unit):
-			hud.show_message("Road pillaged")
+			hud.show_message("Road pillaged" + _mood_text(seen))
+	elif action_id.begins_with("cs_gift:"):
+		var csf = state.get_faction(int(action_id.get_slice(":", 1)))
+		var amount := float(action_id.get_slice(":", 2))
+		if CityStates.gift(state, 0, csf, amount):
+			hud.show_message("%s took your %d gold: they are %s toward you (%d)" % [csf.faction_name, roundi(amount),
+				CityStates.standing(state, CityStates.attitude(state, csf, 0)).to_lower(), roundi(CityStates.attitude(state, csf, 0))])
+		else:
+			hud.show_message(CityStates.can_gift(state, 0, csf, amount))
+	elif action_id.begins_with("cs_pact:"):
+		var csf = state.get_faction(int(action_id.get_slice(":", 1)))
+		if CityStates.sign_pact(state, 0, csf):
+			var pact: Dictionary = data.city_states.get("pact", {})
+			hud.show_message("Trade pact with %s: {gold %d} and {food %d} a turn for you" % [csf.faction_name, int(pact.get("gold_to_you", 3)), int(pact.get("food_to_you", 2))])
+		else:
+			hud.show_message(CityStates.can_sign_pact(state, 0, csf))
+	elif action_id.begins_with("cs_pact_end:"):
+		var csf = state.get_faction(int(action_id.get_slice(":", 1)))
+		CityStates.end_pact(state, csf, 0, "ended")
+		hud.show_message("You ended the trade pact with %s" % csf.faction_name)
 	elif action_id == "found":
 		if unit == null:
 			return
@@ -2093,6 +2215,13 @@ func _on_debug_enemy(kind: String) -> void:
 		if map_view.has_selection:
 			_show_selection(map_view.selected)
 		return
+	if kind == "city_state":
+		var made_cs = CityStates.debug_spawn(state, near)
+		hud.show_message(("%s, a %s, is nearby" % [made_cs.faction_name, CityStates.kind_name(state, made_cs).to_lower()]) if made_cs != null else "No room nearby for a city state")
+		map_view.refresh()
+		if map_view.has_selection:
+			_show_selection(map_view.selected)
+		return
 	if kind == "bounty":
 		var raiders = state.debug_raiders()
 		raiders.treasury["gold"] = float(raiders.treasury.get("gold", 0.0)) + 100.0
@@ -2202,7 +2331,12 @@ func _describe_tile(c: Vector2i) -> String:
 	if city != null:
 		lines.append("")
 		lines.append("[b]%s[/b]   {population %s}  {morale %d}  {food %d}" % [city.city_name, UiStyle.num(city.population), roundi(city.morale), roundi(city.food)])
-		if city.owner_id != 0:
+		var cf = state.get_faction(city.owner_id)
+		if cf != null and cf.is_city_state:
+			var ca := CityStates.attitude(state, cf, 0)
+			lines.append("%s  ·  [url=term:city state]city state[/url]  ·  %s toward you (%d)  ·  defenders: %s" % [CityStates.kind_name(state, cf), CityStates.standing(state, ca), roundi(ca),
+				_troop_summary(city.reserve) if not city.reserve.is_empty() else "none"])
+		elif city.owner_id != 0:
 			lines.append("%s  ·  defenders: %s" % [state.get_faction(city.owner_id).faction_name,
 				_troop_summary(city.reserve) if not city.reserve.is_empty() else "none"])
 	return "\n".join(lines)

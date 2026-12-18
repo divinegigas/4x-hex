@@ -58,6 +58,22 @@ func test_found_city_claims_ring() -> void:
 	check(state.city_at(Vector2i.ZERO) != null, "city_at finds the city")
 
 
+func test_city_tiles_follow_claims() -> void:
+	# Economy keeps each city's tile list between claims (Tile.claims_version);
+	# a new claim must show at once.
+	var state := _city_state(3.0, 10.0)
+	var city = state.cities[0]
+	var free := Vector2i(3, 0)
+	state.map.add_tile(Tile.new(free, "grassland"))
+	var season := state.season()
+	var before: int = int(Economy.base_production(state.data, state.map, city, season)["claimed"])
+	check_eq(before, 19, "radius-2 claim")
+	state.map.get_tile(free).city_id = city.id
+	check_eq(int(Economy.base_production(state.data, state.map, city, season)["claimed"]), before + 1, "new claim counted")
+	state.map.get_tile(free).city_id = -1
+	check_eq(int(Economy.base_production(state.data, state.map, city, season)["claimed"]), before, "released claim dropped")
+
+
 func test_food_production_follows_season() -> void:
 	var state := _city_state(5.0, 20.0)
 	var city := state.cities[0]
@@ -137,7 +153,8 @@ func test_game_setup_founds_capital_on_good_site() -> void:
 	var map := MapGenerator.generate(data, 2024)
 	var state := GameSetup.start(data, map)
 	check_eq(state.factions.filter(func(f) -> bool: return f.is_player).size(), 1)
-	check_eq(state.cities.size(), 1)
+	# Build step 11: the other cities are city states.
+	check_eq(state.cities.filter(func(c) -> bool: return c.owner_id == 0).size(), 1)
 	var city := state.cities[0]
 	var tile := map.get_tile(city.coord)
 	var sites: Array = data.economy["city_site_terrains"]

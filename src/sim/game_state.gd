@@ -22,6 +22,7 @@ const Battle = preload("res://src/sim/battle.gd")
 const Savages = preload("res://src/sim/savages.gd")
 const Mercenaries = preload("res://src/sim/mercenaries.gd")
 const Bounties = preload("res://src/sim/bounties.gd")
+const CityStates = preload("res://src/sim/city_states.gd")
 
 ## "No tile" for functions that return a coordinate.
 const NO_TILE := Vector2i(-99999, -99999)
@@ -2837,6 +2838,7 @@ func attack(u: Unit, target: Vector2i) -> Dictionary:
 		report["taken"] = data.unit_name(piece.type_id)
 		remove_unit(piece)
 		u.moves_left = 0.0
+		CityStates.on_battle(self, report)
 		battle_log.append(report)
 		return report
 	var r: Dictionary = Battle.simulate(self, eng, rng)
@@ -2873,6 +2875,7 @@ func attack(u: Unit, target: Vector2i) -> Dictionary:
 		_after_win(u, eng, report)
 	elif defender != null:
 		report["defender_fate"] = "held"
+	CityStates.on_battle(self, report)
 	battle_log.append(report)
 	if battle_log.size() > 20:
 		battle_log.pop_front()
@@ -2976,6 +2979,7 @@ func _after_win(u: Unit, eng: Dictionary, report: Dictionary) -> void:
 	var city: City = eng["city"]
 	if city != null:
 		report["bounty_won"] = float(report.get("bounty_won", 0.0)) + Bounties.on_city_fall(self, u.owner_id, city)
+		CityStates.on_city_fall(self, u.owner_id, city)
 	if city != null and (is_savage(u.owner_id) or Mercenaries.is_free(self, u)):
 		Savages.plunder(self, u, city, report)
 		city = null
@@ -2999,6 +3003,7 @@ func _after_win(u: Unit, eng: Dictionary, report: Dictionary) -> void:
 			report["camp_destroyed"] = true
 			if camp.lair_kind != "":
 				Savages.clear_lair(self, camp, u.owner_id, report)
+				CityStates.on_lair_cleared(self, u.owner_id, camp.coord)
 			destroy_camp(camp)
 
 
@@ -3110,6 +3115,7 @@ func pillage_road(u: Unit) -> bool:
 	map.get_tile(u.coord).road_owner = -1
 	u.moves_left = 0.0
 	u.marching = false
+	CityStates.on_pillage(self, u.owner_id, u.coord)
 	return true
 
 
@@ -3151,6 +3157,12 @@ func rebels_turn_mercenary(u: Unit) -> bool:
 func is_mercenary(owner_id: int) -> bool:
 	var f := get_faction(owner_id)
 	return f != null and f.is_mercenary
+
+
+## A city state (build step 11): a neutral town with its own mini-AI.
+func is_city_state(owner_id: int) -> bool:
+	var f := get_faction(owner_id)
+	return f != null and f.is_city_state
 
 
 func is_savage(owner_id: int) -> bool:
@@ -3255,6 +3267,8 @@ func end_round() -> void:
 
 func _resolve_end_of_round() -> void:
 	last_round_events.clear()
+	# Build step 11: city states act first (src/sim/city_states.gd).
+	CityStates.take_turn(self)
 	# Build step 9: savage bands act before the round resolves (src/sim/savages.gd).
 	Savages.take_turn(self)
 	# Build step 10: free mercenary companies hunt bounties (src/sim/mercenaries.gd).

@@ -1,0 +1,174 @@
+{
+  "_notes": "City states (design doc section 4 factions table and AI build note, build step 11). All numbers are placeholders. Each city state is its own faction (Faction.is_city_state) with one city; it grows like a player's city (same economy, borders and citizens) but never trains settlers or founds cities. wakes_lairs: when false, a city state's city does not wake savage lairs (savages.json lair wake_range); bands already awake still raid it. setup: count city states are placed when the game starts (after the lairs, before the mercenary war camps), on city site terrain at least min_player_distance tiles from any player city, min_spacing from each other and min_lair_distance from lairs; if there is no room the spacing halves once. start_population, start_resources (gold, wood, stone to its treasury; food and manpower to the city) and a reserve from its kind's garrison list. kinds: city states take the kinds in kind_order in turn. focus is the city's citizen focus (economy.json citizens.focus), builds the improvements its engineer tries in order, train the combat units it trains in turn, garrison the units it starts with. Every city state has one warden (a general, title from warden_name) who starts at ai.warden_level. ai: each round (first in the end of round), a city state that isn't training: trains a combat unit when its reserve is under garrison_base + garrison_per_population x population (up to garrison_max); else an engineer when it has fewer than engineers and its engineer has a site to build; else nothing. Its engineer walks to the best free site next to the city's development and builds the first improvement on its kind's builds list that fits. defence: when an enemy army (savages, free mercenaries, or a side it is hostile to) stands within defend_range tiles of the city and the warden waits there with at least min_army units in the reserve, the warden leads out an army and attacks; with no threat left it walks home and goes back into the reserve. It never chases further than chase_range from its city. attitude: how a city state feels about each other side, from -100 to 100, starting at start (savages and mercenaries are always enemies). Every round it drifts drift points toward 0. Changes: attacked (you attack its city, army or pieces), conquest (you take or plunder any city state, for every other city state), pillage_near (you tear up a road within near_range of its city), lair_cleared (you clear a savage lair within near_range x 2), defended (you beat savages or free mercenaries within near_range), gift (per gold given; gift_amounts are the buttons), pact_per_round while a trade pact holds. standings: the lowest attitude for each word; hostile_below makes it hostile (its army attacks your armies and pieces within defend_range, and it posts a bounty on you). bounty: when it turns hostile toward you and holds at least min_gold, it puts share of its gold (capped at max) on your faction, once per min_rounds_between. pact: a trade pact needs attitude at least min_attitude and one of your cities within range tiles of the city state; while it holds you get gold_to_you gold and food_to_you food (to your city nearest it) each round, and the city state gets gold_to_them; it ends if attitude drops under break_below or you attack it. names: city state names in order, then \"Free city N\". colors: banner colours in order.",
+  "enabled": true,
+  "race": "humans",
+  "wakes_lairs": false,
+  "setup": {
+    "count": 6,
+    "min_player_distance": 12,
+    "min_spacing": 14,
+    "min_lair_distance": 7,
+    "start_population": 4,
+    "start_resources": {
+      "gold": 40,
+      "wood": 30,
+      "stone": 20,
+      "food": 25,
+      "manpower": 6
+    }
+  },
+  "kinds": {
+    "trade": {
+      "name": "Trade town",
+      "focus": "gold",
+      "builds": [
+        "market",
+        "farm",
+        "lumber_camp",
+        "mine"
+      ],
+      "train": [
+        "infantry",
+        "ranged"
+      ],
+      "garrison": [
+        "infantry",
+        "ranged"
+      ]
+    },
+    "war": {
+      "name": "War town",
+      "focus": "materials",
+      "builds": [
+        "farm",
+        "mine",
+        "manufacturing",
+        "lumber_camp"
+      ],
+      "train": [
+        "infantry",
+        "cavalry",
+        "ranged"
+      ],
+      "garrison": [
+        "infantry",
+        "infantry",
+        "cavalry"
+      ]
+    },
+    "farm": {
+      "name": "Farm town",
+      "focus": "food",
+      "builds": [
+        "farm",
+        "lumber_camp",
+        "farm",
+        "market"
+      ],
+      "train": [
+        "infantry",
+        "ranged"
+      ],
+      "garrison": [
+        "infantry",
+        "ranged"
+      ]
+    }
+  },
+  "kind_order": [
+    "trade",
+    "war",
+    "farm"
+  ],
+  "warden_name": "Warden of %s",
+  "ai": {
+    "garrison_base": 2,
+    "garrison_per_population": 0.25,
+    "garrison_max": 6,
+    "engineers": 1,
+    "build_range": 3,
+    "warden_level": 3
+  },
+  "defence": {
+    "defend_range": 4,
+    "chase_range": 6,
+    "min_army": 2
+  },
+  "attitude": {
+    "start": 0,
+    "drift": 1,
+    "attacked": -40,
+    "conquest": -25,
+    "pillage_near": -10,
+    "lair_cleared": 15,
+    "defended": 10,
+    "near_range": 6,
+    "gift_per_gold": 0.4,
+    "gift_amounts": [
+      25,
+      100
+    ],
+    "pact_per_round": 1
+  },
+  "standings": [
+    {
+      "min": -100,
+      "name": "Hostile"
+    },
+    {
+      "min": -50,
+      "name": "Wary"
+    },
+    {
+      "min": -10,
+      "name": "Neutral"
+    },
+    {
+      "min": 30,
+      "name": "Friendly"
+    },
+    {
+      "min": 70,
+      "name": "Allied"
+    }
+  ],
+  "hostile_below": -50,
+  "bounty": {
+    "min_gold": 20,
+    "share": 0.5,
+    "max": 100,
+    "min_rounds_between": 12
+  },
+  "pact": {
+    "min_attitude": 30,
+    "range": 14,
+    "gold_to_you": 3,
+    "food_to_you": 2,
+    "gold_to_them": 2,
+    "break_below": 10
+  },
+  "names": [
+    "Varrowmere",
+    "Ostgate",
+    "Hollin Ford",
+    "Saltmarch",
+    "Corvane",
+    "Dunmere",
+    "Ashcombe",
+    "Wyrlow",
+    "Thornbury",
+    "Graywater",
+    "Kettlemoor",
+    "Bleakhallow"
+  ],
+  "colors": [
+    "#7fa86b",
+    "#a76bb0",
+    "#5fa3a8",
+    "#c27c4a",
+    "#8c8cc8",
+    "#b8b06a",
+    "#a85f6f",
+    "#6fae8e"
+  ]
+}

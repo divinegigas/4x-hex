@@ -83,10 +83,15 @@ static func bands(state) -> Array:
 
 
 ## A lair is awake once a city of another faction is within wake_range.
+## City states don't wake lairs unless city_states.json wakes_lairs is on
+## (step 11): the wilds stir for the empires, not the old towns.
 static func is_awake(state, lair) -> bool:
 	var reach := int((value(state, "lair", {}) as Dictionary).get("wake_range", 14))
+	var cs_wake := bool(state.data.city_states.get("wakes_lairs", false))
 	for city in state.cities:
 		if city.owner_id != lair.owner_id and Hex.distance(city.coord, lair.coord) <= reach:
+			if not cs_wake and state.is_city_state(city.owner_id):
+				continue
 			return true
 	return false
 

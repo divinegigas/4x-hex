@@ -18,6 +18,7 @@
 extends RefCounted
 
 const Hex = preload("res://src/sim/hex.gd")
+const Tile = preload("res://src/sim/tile.gd")
 
 const YIELD_KEYS := ["food", "wood", "stone", "gold"]
 
@@ -47,11 +48,10 @@ static func is_workable(data, map, city, c: Vector2i) -> bool:
 ## one claimed tile per whole person (`city.worked`); other claimed tiles yield
 ## nothing, developed or not. "claimed" counts all its tiles, "tiles" the worked
 ## ones (centre included).
-static func base_production(data, map, city, season_id: String) -> Dictionary:
-	var production := {"food": 0.0, "wood": 0.0, "stone": 0.0, "gold": 0.0, "tiles": 0, "claimed": 0}
-	for c in map.tiles:
-		if map.tiles[c].city_id == city.id:
-			production["claimed"] = int(production["claimed"]) + 1
+static func base_production(data, map, city, season_id: String, owned: Variant = null) -> Dictionary:
+	if owned == null:
+		owned = owned_tiles(map, city)
+	var production := {"food": 0.0, "wood": 0.0, "stone": 0.0, "gold": 0.0, "tiles": 0, "claimed": owned.size()}
 	var worked: Array[Vector2i] = [city.coord]
 	var slots := citizen_slots(city)
 	for c in city.worked:
@@ -74,22 +74,51 @@ static func base_production(data, map, city, season_id: String) -> Dictionary:
 		if k == "food":
 			b *= food_mult
 		production[k] = float(production[k]) + b
-	var district: Dictionary = improvement_effects(data, map, city)["yields"]
+	var district: Dictionary = improvement_effects(data, map, city, owned)["yields"]
 	for k in YIELD_KEYS:
 		production[k] = float(production[k]) + float(district.get(k, 0.0))
 	return production
 
 
+## Every tile the city claims. One pass over the map; project() takes it once
+## and hands it on so a city's forecast scans the map a single time (seven
+## cities scanning a 191x131 map several times each made the turn slow).
+## The lists are kept until any tile changes city (Tile.claims_version), and
+## one pass rebuilds them for every city on the map; treat them as read-only.
+static var _owned_cache: Dictionary = {}
+
+static func owned_tiles(map, city) -> Array:
+	var key: int = map.get_instance_id()
+	var version: int = Tile.claims_version
+	var hit: Variant = _owned_cache.get(key)
+	if hit == null or int(hit[0]) != version or int(hit[1]) != map.tiles.size():
+		var by_city := {}
+		for c in map.tiles:
+			var id: int = map.tiles[c].city_id
+			if id < 0:
+				continue
+			if not by_city.has(id):
+				by_city[id] = []
+			by_city[id].append(c)
+		if _owned_cache.size() > 32:
+			_owned_cache.clear()
+		hit = [version, map.tiles.size(), by_city]
+		_owned_cache[key] = hit
+	return hit[2].get(city.id, [])
+
+
 ## Upkeep, stamina, morale, district yields and production from the improvements
 ## on a city's tiles. Returns {upkeep: {food, wood, stone, gold}, yields: {...},
 ## production: float, stamina: float, morale: {name: change}}.
-static func improvement_effects(data, map, city) -> Dictionary:
+static func improvement_effects(data, map, city, owned: Variant = null) -> Dictionary:
+	if owned == null:
+		owned = owned_tiles(map, city)
 	var upkeep := {"food": 0.0, "wood": 0.0, "stone": 0.0, "gold": 0.0}
 	var yields := {"food": 0.0, "wood": 0.0, "stone": 0.0, "gold": 0.0}
 	var production := 0.0
 	var stamina := 0.0
 	var morale := {}
-	for c in map.tiles:
+	for c in owned:
 		var tile = map.tiles[c]
 		if tile.city_id != city.id or tile.improvement == "" or tile.improvement == "city":
 			continue
@@ -127,19 +156,20 @@ static func improvement_effects(data, map, city) -> Dictionary:
 ## The city's production rate this round and how it is made up:
 ## {base, from_population, from_districts, multiplier, rate}.
 ## rate = (base + per_population x population + districts) x pace x morale, at least min.
-static func production_rate(data, map, city) -> Dictionary:
+static func production_rate(data, map, city, owned: Variant = null) -> Dictionary:
 	var cfg: Dictionary = data.economy.get("production", {})
 	var base := float(cfg.get("base", 0.0))
 	var from_pop: float = float(cfg.get("per_population", 0.0)) * city.population
-	var from_districts := float(improvement_effects(data, map, city)["production"])
+	var from_districts := float(improvement_effects(data, map, city, owned)["production"])
 	var mult := float(data.pace(city.pace).get("output", 1.0)) * morale_multiplier(data, city.morale)
 	var rate := maxf((base + from_pop + from_districts) * mult, float(cfg.get("min", 0.0)))
 	return {"base": base, "from_population": from_pop, "from_districts": from_districts, "multiplier": mult, "rate": rate}
 
 
 static func project(data, map, city, season_id: String) -> Dictionary:
-	var base := base_production(data, map, city, season_id)
-	var effects := improvement_effects(data, map, city)
+	var owned := owned_tiles(map, city)
+	var base := base_production(data, map, city, season_id, owned)
+	var effects := improvement_effects(data, map, city, owned)
 	var upkeep: Dictionary = effects["upkeep"]
 	var pace: Dictionary = data.pace(city.pace)
 	var rations: Dictionary = data.rations(city.rations)
@@ -148,7 +178,7 @@ static func project(data, map, city, season_id: String) -> Dictionary:
 	var stamina_mult: float = city.stamina / 100.0
 	var output_mult := pace_mult * morale_mult
 
-	var rate := production_rate(data, map, city)
+	var rate := production_rate(data, map, city, owned)
 	var production := {}
 	for k in YIELD_KEYS:
 		production[k] = float(base[k]) * output_mult - float(upkeep.get(k, 0.0))
