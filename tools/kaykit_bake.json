@@ -42,7 +42,8 @@
   "winter": {
     "snow_color": "#d3d9e4",
     "ice_color": "#7f9db3",
-    "threshold": 0.6
+    "threshold": 0.6,
+    "_notes": "Dec 18: a tile entry or one of its parts may carry snow: {threshold, steep_threshold, min_height, height_fade, coverage, strength, noise_scale} for the snow shader in bake_tiles.gd. Faces pointing up past threshold take snow; faces past steep_threshold take it only above min_height (tree tops, mountain tops); coverage below 1 leaves bare patches; strength below 1 lets the ground show through."
   },
   "tiles": {
     "grass": {
@@ -76,7 +77,13 @@
           "model": "hex_grass"
         },
         {
-          "model": "trees_A_large"
+          "model": "trees_A_large",
+          "snow": {
+            "steep_threshold": 0.05,
+            "min_height": 0.45,
+            "height_fade": 0.2,
+            "coverage": 0.8
+          }
         }
       ]
     },
@@ -87,7 +94,13 @@
           "model": "hex_grass"
         },
         {
-          "model": "trees_B_large"
+          "model": "trees_B_large",
+          "snow": {
+            "steep_threshold": 0.05,
+            "min_height": 0.45,
+            "height_fade": 0.2,
+            "coverage": 0.8
+          }
         }
       ]
     },
@@ -99,7 +112,13 @@
         },
         {
           "model": "trees_A_medium",
-          "rot": 60
+          "rot": 60,
+          "snow": {
+            "steep_threshold": 0.05,
+            "min_height": 0.45,
+            "height_fade": 0.2,
+            "coverage": 0.8
+          }
         }
       ]
     },
@@ -121,7 +140,13 @@
           "model": "hex_grass"
         },
         {
-          "model": "hills_A_trees"
+          "model": "hills_A_trees",
+          "snow": {
+            "steep_threshold": 0.05,
+            "min_height": 0.45,
+            "height_fade": 0.2,
+            "coverage": 0.8
+          }
         }
       ]
     },
@@ -143,7 +168,13 @@
           "model": "hex_grass"
         },
         {
-          "model": "hills_C_trees"
+          "model": "hills_C_trees",
+          "snow": {
+            "steep_threshold": 0.05,
+            "min_height": 0.45,
+            "height_fade": 0.2,
+            "coverage": 0.8
+          }
         }
       ]
     },
@@ -154,7 +185,12 @@
           "model": "hex_grass"
         },
         {
-          "model": "mountain_A"
+          "model": "mountain_A",
+          "snow": {
+            "steep_threshold": -0.3,
+            "min_height": 0.95,
+            "height_fade": 0.2
+          }
         }
       ]
     },
@@ -165,7 +201,12 @@
           "model": "hex_grass"
         },
         {
-          "model": "mountain_B"
+          "model": "mountain_B",
+          "snow": {
+            "steep_threshold": -0.3,
+            "min_height": 0.95,
+            "height_fade": 0.2
+          }
         }
       ]
     },
@@ -176,7 +217,12 @@
           "model": "hex_grass"
         },
         {
-          "model": "mountain_C"
+          "model": "mountain_C",
+          "snow": {
+            "steep_threshold": -0.3,
+            "min_height": 0.95,
+            "height_fade": 0.2
+          }
         }
       ]
     },
@@ -239,22 +285,36 @@
       ]
     },
     "desert_a": {
-      "winter": "none",
+      "winter": "snow",
       "parts": [
         {
           "model": "hex_dunes_a",
           "vertex_colors": true
         }
-      ]
+      ],
+      "snow": {
+        "_why": "Arlo, Dec 17: a light snow covering on the desert in winter",
+        "threshold": 0.4,
+        "coverage": 0.5,
+        "strength": 0.7,
+        "noise_scale": 5.0
+      }
     },
     "desert_b": {
-      "winter": "none",
+      "winter": "snow",
       "parts": [
         {
           "model": "hex_dunes_b",
           "vertex_colors": true
         }
-      ]
+      ],
+      "snow": {
+        "_why": "Arlo, Dec 17: a light snow covering on the desert in winter",
+        "threshold": 0.4,
+        "coverage": 0.5,
+        "strength": 0.7,
+        "noise_scale": 5.0
+      }
     }
   },
   "rivers": {

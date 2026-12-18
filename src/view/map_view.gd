@@ -1925,6 +1925,32 @@ func _draw_glyphs(canvas: CanvasItem, coords: Array[Vector2i]) -> void:
 			canvas.draw_line(center + Vector2(-sx, sy), center + Vector2(sx, -sy), RAVAGED_COLOR, 3.0)
 		if tile.savage_spawn and art.lair_sprite(c) == "":
 			_draw_lair(canvas, center)
+		if tile.deposit != "":
+			_draw_deposit(canvas, center, tile.deposit)
+
+
+## A deposit's mark (Dec 18): a little heap of nuggets on the front of the tile,
+## look in view.json deposits.<kind>. Drawn, not baked, so the atlas stays the same.
+func _draw_deposit(canvas: CanvasItem, center: Vector2, kind: String) -> void:
+	var cfg: Dictionary = _cfg.get("deposits", {}).get(kind, {})
+	var col := Color(str(cfg.get("color", "#e8b84a")))
+	var dark := Color(str(cfg.get("shade", "#7a5418")))
+	var shine := Color(str(cfg.get("shine", "#fff0b0")))
+	var off: Array = cfg.get("offset", [0.18, 0.32])
+	var base := center + Vector2(float(off[0]), float(off[1]) * layout.y_scale) * layout.size
+	var r := float(cfg.get("size", 0.11)) * layout.size
+	var spots: Array = cfg.get("nuggets", [[-0.9, 0.2, 0.8], [0.8, 0.3, 0.75], [0.0, -0.35, 1.0], [-0.2, 0.55, 0.6]])
+	for n in spots:
+		var p := base + Vector2(float(n[0]), float(n[1]) * layout.y_scale) * r
+		var s := float(n[2]) * r
+		var poly := PackedVector2Array([p + Vector2(-s, 0.1 * s), p + Vector2(-0.4 * s, -0.75 * s), p + Vector2(0.55 * s, -0.6 * s),
+			p + Vector2(s, 0.05 * s), p + Vector2(0.35 * s, 0.6 * s), p + Vector2(-0.6 * s, 0.55 * s)])
+		canvas.draw_colored_polygon(poly, dark)
+		var inner := PackedVector2Array()
+		for q in poly:
+			inner.append(p + (q - p) * 0.78 + Vector2(0, -0.08 * s))
+		canvas.draw_colored_polygon(inner, col)
+		canvas.draw_circle(p + Vector2(-0.25 * s, -0.35 * s), 0.18 * s, shine)
 
 
 func _draw_overlay(canvas: CanvasItem) -> void:

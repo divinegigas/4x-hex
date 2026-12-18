@@ -40,6 +40,7 @@ var city_states: Dictionary = {}
 var rivals: Dictionary = {}
 ## market.json: buying and selling goods for gold (src/sim/market.gd).
 var market: Dictionary = {}
+var deposits: Dictionary = {}
 ## new_game.json: the choices on the New game screen (map size, rivals, city
 ## states, savages); src/sim/game_options.gd applies them.
 var new_game: Dictionary = {}
@@ -82,6 +83,7 @@ func _init(data_dir: String = "res://data") -> void:
 	city_states = _load_json(data_dir.path_join("city_states.json"))
 	rivals = _load_json(data_dir.path_join("rivals.json"))
 	market = _load_json(data_dir.path_join("market.json"))
+	deposits = _load_json(data_dir.path_join("deposits.json"))
 	new_game = _load_json(data_dir.path_join("new_game.json"))
 	improvement_doc = _load_json(data_dir.path_join("improvements.json"))
 	improvements = improvement_doc.get("improvements", {})

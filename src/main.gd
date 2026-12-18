@@ -2623,6 +2623,16 @@ func _describe_tile(c: Vector2i) -> String:
 			lines.append(_troop_summary(camp.garrison))
 	if tile.savage_spawn and camp == null:
 		lines.append("Savage lair")
+	if tile.deposit != "":
+		var dep: Dictionary = data.deposits.get(tile.deposit, {})
+		var dep_bits: Array = []
+		for k in dep.get("yields", {}):
+			dep_bits.append("{%s +%s}" % [k, UiStyle.num(float(dep["yields"][k]))])
+		var bonus_bits: Array = []
+		for k in dep.get("mine_bonus", {}):
+			bonus_bits.append("{%s +%s}" % [k, UiStyle.num(float(dep["mine_bonus"][k]))])
+		lines.append("%s  ·  %s a turn when worked%s" % [str(dep.get("name", "Deposit")), " ".join(dep_bits),
+			("; a mine adds " + " ".join(bonus_bits)) if not bonus_bits.is_empty() else ""])
 	if tile.is_ravaged():
 		lines.append("Ravaged: %d more season(s)" % tile.ravaged_seasons)
 	var city := state.city_at(c)

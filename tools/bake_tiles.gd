@@ -44,20 +44,46 @@ uniform sampler2D albedo_tex : source_color, filter_linear_mipmap;
 uniform vec4 snow_color : source_color = vec4(0.85, 0.87, 0.91, 1.0);
 uniform vec4 ice_color : source_color = vec4(0.6, 0.72, 0.8, 1.0);
 uniform float threshold = 0.6;
+// Dec 18 (Arlo: snow on tree tops and mountain tops, a light dusting on the
+// desert): steeper faces above min_height also take snow (steep_threshold 2 = off);
+// coverage < 1 leaves patches bare (world-space noise), strength < 1 lets the
+// ground show through.
+uniform float steep_threshold = 2.0;
+uniform float min_height = 0.0;
+uniform float height_fade = 0.15;
+uniform float coverage = 1.0;
+uniform float strength = 1.0;
+uniform float noise_scale = 6.0;
 // Shore tiles: colour from the vertex colours, ice multiplied by ice_tint.
 uniform bool use_vertex_color = false;
 uniform vec4 ice_tint : source_color = vec4(1.0);
 varying float up;
+varying vec3 world;
 void vertex() {
 	// Shore slopes are squashed by base_y_scale like the KayKit tiles; their
 	// normals go through the normal matrix so the gentle beach still reads as
 	// facing up and takes snow (the KayKit models keep their original look).
 	vec3 n = use_vertex_color ? MODEL_NORMAL_MATRIX * NORMAL : (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 	up = normalize(n).y;
+	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 void fragment() {
 	vec3 c = use_vertex_color ? COLOR.rgb : texture(albedo_tex, UV).rgb;
 	float s = smoothstep(threshold, threshold + 0.2, up);
+	float steep = smoothstep(steep_threshold, steep_threshold + 0.2, up) * smoothstep(min_height, min_height + height_fade, world.y);
+	s = max(s, steep);
+	if (coverage < 0.999) {
+		float n = 0.65 * vnoise(world.xz * noise_scale) + 0.35 * vnoise(world.xz * noise_scale * 2.7 + 7.0);
+		s *= smoothstep(1.0 - coverage - 0.08, 1.0 - coverage + 0.08, n);
+	}
+	s *= strength;
 	// Water (blue in the palette) freezes to ice; everything else takes snow.
 	float wet = step(c.r + 0.15, c.b);
 	vec3 ice = use_vertex_color ? ice_color.rgb * ice_tint.rgb : ice_color.rgb;
@@ -119,7 +145,7 @@ func _run() -> void:
 			var mode := str(entry.get("winter", "snow")) if winter else ""
 			if winter and mode == "none":
 				continue
-			var shot := await _shoot(entry["parts"], 0.0, mode, true)
+			var shot := await _shoot(entry["parts"], 0.0, mode, true, entry.get("snow", {}))
 			sprites[name + ("@winter" if winter else "")] = shot
 	var river_cfg: Dictionary = cfg["rivers"]
 	var seen_masks := {}
@@ -247,6 +273,7 @@ func _preview(names: PackedStringArray) -> void:
 	for name in names:
 		var parts: Array = []
 		var winter := ""
+		var snow := {}
 		var tiles: Dictionary = cfg["tiles"]
 		var base := name.trim_suffix("@winter")
 		_set_frame({})
@@ -254,6 +281,7 @@ func _preview(names: PackedStringArray) -> void:
 			parts = tiles[base]["parts"]
 			if base != name:
 				winter = str(tiles[base].get("winter", "snow"))
+				snow = tiles[base].get("snow", {})
 		elif characters.has(name):
 			parts = characters[name]["parts"]
 		else:
@@ -267,7 +295,7 @@ func _preview(names: PackedStringArray) -> void:
 		if parts.is_empty():
 			push_error("No tile, character or building named " + name)
 			continue
-		var shot := await _shoot(parts, 0.0, winter, tiles.has(base))
+		var shot := await _shoot(parts, 0.0, winter, tiles.has(base), snow)
 		if characters.has(name):
 			_finish_character(shot, characters[name])
 		else:
@@ -508,7 +536,7 @@ func _set_plain(node: Node, vertex_colors: bool = false) -> void:
 		_set_plain(child, vertex_colors)
 
 
-func _set_winter(node: Node, vertex_colors: bool = false) -> void:
+func _set_winter(node: Node, vertex_colors: bool = false, snow: Dictionary = {}) -> void:
 	if node is MeshInstance3D:
 		var mat := ShaderMaterial.new()
 		var sh := Shader.new()
@@ -520,16 +548,20 @@ func _set_winter(node: Node, vertex_colors: bool = false) -> void:
 		mat.set_shader_parameter("ice_color", Color.html(str(w.get("ice_color", "#a0c0d0"))))
 		mat.set_shader_parameter("threshold", float(cfg["winter"].get("threshold", 0.6)))
 		mat.set_shader_parameter("use_vertex_color", vertex_colors)
+		# Per-tile and per-part snow settings (kaykit_bake.json tiles.<name>.snow / parts[].snow).
+		for key in snow:
+			if not str(key).begins_with("_"):
+				mat.set_shader_parameter(str(key), float(snow[key]))
 		if vertex_colors:
 			mat.set_shader_parameter("ice_tint", Color.html(str(cfg.get("shores", {}).get("ice_tint", "#ffffff"))))
 		(node as MeshInstance3D).material_override = mat
 	for child in node.get_children():
-		_set_winter(child, vertex_colors)
+		_set_winter(child, vertex_colors, snow)
 
 
 ## Render one sprite. Returns {image (cropped), origin (tile centre in the
 ## cropped image), raw (uncropped), origin_raw}.
-func _shoot(parts: Array, rot_deg: float, winter: String, is_tile: bool) -> Dictionary:
+func _shoot(parts: Array, rot_deg: float, winter: String, is_tile: bool, snow: Dictionary = {}) -> Dictionary:
 	for child in stage.get_children():
 		stage.remove_child(child)
 		child.queue_free()
@@ -548,7 +580,9 @@ func _shoot(parts: Array, rot_deg: float, winter: String, is_tile: bool) -> Dict
 		if is_character or bool(part.get("own_texture", false)):
 			pass  # characters and models with their own texture keep it
 		elif winter != "":
-			_set_winter(n, bool(part.get("vertex_colors", false)))
+			var part_snow: Dictionary = snow.duplicate()
+			part_snow.merge(part.get("snow", {}), true)
+			_set_winter(n, bool(part.get("vertex_colors", false)), part_snow)
 		else:
 			_set_plain(n, bool(part.get("vertex_colors", false)))
 		stage.add_child(n)

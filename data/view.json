@@ -234,6 +234,11 @@
     "river": "#d8e0e6",
     "mountains": "#b8b0c4"
   },
+  "deposits": {
+    "_notes": "Dec 18: the mark drawn on a deposit tile (data/deposits.json). offset: from the tile centre in hex sizes (y before the iso squash); size: one nugget's radius in hex sizes; nuggets: [x, y, scale] in nugget radii.",
+    "gold": {"color": "#e8b84a", "shade": "#7a5418", "shine": "#fff0b0", "offset": [0.18, 0.32], "size": 0.11,
+      "nuggets": [[-0.9, 0.2, 0.8], [0.8, 0.3, 0.75], [0.0, -0.35, 1.0], [-0.2, 0.55, 0.6]]}
+  },
   "swamp_fx": {
     "_notes": "Swamp fog and gas (Arlo, Dec 17). Every swamp tile gets a low purple haze (the mist cloud of river_falls, fog_color at fog_alpha, fog_width and fog_height in hex sizes, fog_rise lifts it; winter_fog scales the alpha in winter) and gas bubbles that swell and burst on its pools (bubble_color at bubble_alpha, bubble_speed cycles a second; none in winter, when the pools freeze). pools: for each swamp sprite, [x, y, radius] of each pool from the tile centre in hex sizes (from tools/kaykit_bake.json terrain_tiles.swamp, divided by the KayKit hex radius 1.1547). Drawn in the terrain bands by terrain.gdshader, so they cost nothing per frame.",
     "fog_color": "#8a5cc4",

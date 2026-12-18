@@ -233,25 +233,102 @@ func border_candidates(city: City) -> Array[Vector2i]:
 
 ## The tile the border takes next: the nearest to the city first, then the one
 ## the city's focus likes best, ties to the lower coordinate (replays exactly).
-## NO_TILE when there is none.
+## A tile that yields a resource the city has no source of yet (borders.diversity,
+## Arlo Dec 17) counts as `reach` tiles nearer. NO_TILE when there is none.
 func next_border_tile(city: City) -> Vector2i:
+	var missing := missing_resources(city)
+	var reach := int(data.economy.get("borders", {}).get("diversity", {}).get("reach", 1))
 	var best := NO_TILE
 	var best_d := 0
+	var best_f := 0
 	var best_s := 0.0
 	for c in border_candidates(city):
-		var d := Hex.distance(c, city.coord)
+		var fills := _fills_missing(c, missing)
+		var d := Hex.distance(c, city.coord) - (reach if fills > 0 else 0)
 		var sc := tile_score(city, c)
 		var better := best == NO_TILE or d < best_d
 		if not better and d == best_d:
-			if not is_equal_approx(sc, best_s):
+			if fills != best_f:
+				better = fills > best_f
+			elif not is_equal_approx(sc, best_s):
 				better = sc > best_s
 			else:
 				better = c.y < best.y or (c.y == best.y and c.x < best.x)
 		if better:
 			best = c
 			best_d = d
+			best_f = fills
 			best_s = sc
 	return best
+
+
+## The resources in borders.diversity that none of the city's tiles yields
+## (season-neutral), in list order.
+func missing_resources(city: City) -> Array:
+	var wanted: Array = data.economy.get("borders", {}).get("diversity", {}).get("resources", [])
+	var have := {}
+	for c in Hex.within(city.coord, border_max_radius()):
+		var tile := map.get_tile(c)
+		if tile == null or tile.city_id != city.id:
+			continue
+		var st: Dictionary = tile.neutral_stats(data)
+		for k in wanted:
+			if float(st.get(k, 0.0)) > 0.0:
+				have[k] = true
+	return wanted.filter(func(k) -> bool: return not have.has(k))
+
+
+## How strongly tile `c` fills the missing list: earlier resources count more
+## (wood before stone), 0 when it fills none.
+func _fills_missing(c: Vector2i, missing: Array) -> int:
+	if missing.is_empty():
+		return 0
+	var st: Dictionary = map.get_tile(c).neutral_stats(data)
+	var wanted: Array = data.economy.get("borders", {}).get("diversity", {}).get("resources", [])
+	var score := 0
+	for k in missing:
+		if float(st.get(k, 0.0)) > 0.0:
+			score += wanted.size() - wanted.find(k)
+	return score
+
+
+## Arlo, Dec 17: "cheat the starting positions a little to have a source of
+## wood and stone near the start". For each resource in economy.json
+## start_resources.make with no tile yielding it within radius of `site`, turn
+## the nearest open tile (start_resources.from, not the site, not a lair) into
+## the listed terrain. Returns the tiles changed. Ties go to the lower coordinate.
+func ensure_start_resources(site: Vector2i) -> Array[Vector2i]:
+	var cfg: Dictionary = data.economy.get("start_resources", {})
+	var radius := int(cfg.get("radius", 2))
+	var make: Dictionary = cfg.get("make", {})
+	var from: Array = cfg.get("from", ["grassland", "plains"])
+	var changed: Array[Vector2i] = []
+	var keys: Array = make.keys()
+	keys.sort()
+	keys.reverse() # wood before stone, so wood gets the nearest spot
+	for k in keys:
+		var found := false
+		for c in Hex.within(site, radius):
+			var t := map.get_tile(c)
+			if t != null and float(t.neutral_stats(data).get(k, 0.0)) > 0.0:
+				found = true
+				break
+		if found:
+			continue
+		var best: Variant = null
+		var best_d := 1 << 30
+		for c in Hex.within(site, radius):
+			var t := map.get_tile(c)
+			if t == null or c == site or t.savage_spawn or not from.has(t.terrain) or changed.has(c):
+				continue
+			var d := Hex.distance(c, site)
+			if d < best_d or (d == best_d and (c.y < best.y or (c.y == best.y and c.x < best.x))):
+				best = c
+				best_d = d
+		if best != null:
+			map.get_tile(best).terrain = str(make[k])
+			changed.append(best)
+	return changed
 
 
 ## How many free tiles the border could still take (0 = it can't grow).
@@ -2370,6 +2447,13 @@ func found_city_with(u: Unit) -> City:
 	city.food = float(settle.get("food", 0.0))
 	sync_citizens(city)
 	remove_unit(u)
+	# Arlo, Dec 17: each settlement starts with one infantry (economy.json settlement.garrison).
+	var garrison: Dictionary = data.economy.get("settlement", {}).get("garrison", {})
+	var kinds: Array = garrison.keys()
+	kinds.sort()
+	for type_id in kinds:
+		for _n in int(garrison[type_id]):
+			city.reserve.append(make_troop(city.owner_id, str(type_id)))
 	return city
 
 

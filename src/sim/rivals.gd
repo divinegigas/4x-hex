@@ -100,12 +100,27 @@ static func _site_ok(state, c: Vector2i, min_lair: int, lairs: Array) -> bool:
 	for l in lairs:
 		if Hex.distance(l, c) < min_lair:
 			return false
+	# Dec 18: no capital near a gold deposit (deposits.json min_start_distance).
+	if _near_deposit(state, c):
+		return false
 	var dry := 0
 	for n in Hex.within(c, int(state.data.econ("city_claim_radius", 2))):
 		var t = state.map.get_tile(n)
 		if t != null and t.terrain == "desert":
 			dry += 1
 	return dry <= int(state.data.econ("city_site_max_desert", 3))
+
+
+static func _near_deposit(state, c: Vector2i) -> bool:
+	for kind in state.data.deposits:
+		if str(kind).begins_with("_"):
+			continue
+		var reach := int(state.data.deposits[kind].get("min_start_distance", 10))
+		for p in Hex.within(c, reach - 1):
+			var t = state.map.get_tile(p)
+			if t != null and t.deposit == kind:
+				return true
+	return false
 
 
 ## Rivals at setup: each on a free site as near ideal_distance tiles from
@@ -189,6 +204,7 @@ static func found(state, at: Vector2i, race_id: String = ""):
 	var start: Dictionary = race.get("starting_resources", {})
 	for k in f.treasury:
 		f.treasury[k] = float(start.get(k, 0.0))
+	state.ensure_start_resources(at)
 	var city = state.found_city(f.id, at, state.next_city_name(f.id))
 	city.population = float(race.get("starting_population", 5.0))
 	city.food = float(start.get("food", 0.0))
