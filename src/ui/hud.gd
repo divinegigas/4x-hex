@@ -39,9 +39,9 @@ signal supply_pressed
 ## change comes from (Forecast lines) plus the glossary entry.
 const RESOURCES := ["gold", "wood", "stone", "food", "manpower"]
 const RESOURCE_WHERE := {
-	"gold": "in your treasury",
-	"wood": "in your treasury",
-	"stone": "in your treasury",
+	"gold": "in your treasury, shared by every city",
+	"wood": "in your treasury, shared by every city",
+	"stone": "in your treasury, shared by every city",
 	"food": "stored in all your cities",
 	"manpower": "ready to train in all your cities",
 }
@@ -49,7 +49,7 @@ const BUTTON_HEIGHT := 34.0
 const CITY_WIDTH := 480.0
 const TILE_WIDTH := 330.0
 ## City screen tabs, in order: id -> title.
-const CITY_TABS := [["production", "Production"], ["military", "Military"], ["citizens", "Citizens"], ["population", "Population"], ["agriculture", "Agriculture"], ["economics", "Economics"]]
+const CITY_TABS := [["production", "Production"], ["military", "Military"], ["citizens", "Citizens"], ["population", "Population"], ["agriculture", "Agriculture"], ["economics", "Economics"], ["stores", "Stores"]]
 
 var _top_bar: PanelContainer
 var _season_label: Label
@@ -310,24 +310,46 @@ func production_tip() -> String:
 ## The breakdown tooltip for one top-bar resource.
 func resource_tip(key: String) -> String:
 	var g: Dictionary = UiStyle.glossary().get(key, {})
+	var ash := UiStyle.ASH.to_html(false)
 	var lines: PackedStringArray = []
-	lines.append("[b]%s[/b]   {%s %s} %s" % [str(g.get("title", key.capitalize())), key, UiStyle.num(float(_amounts.get(key, 0.0))), RESOURCE_WHERE.get(key, "")])
+	# Arlo, Dec 17: the total first, then what each city holds, then a Change
+	# heading with next turn's change line by line.
+	lines.append("[b]%s[/b]" % str(g.get("title", key.capitalize())))
+	lines.append("Total  {%s %s}  [color=#%s]%s[/color]" % [key, UiStyle.num(float(_amounts.get(key, 0.0))), ash, RESOURCE_WHERE.get(key, "")])
+	var held: Array = _holdings.get(key, [])
+	for i in held.size():
+		if i >= 8:
+			lines.append("  [color=#%s]and %d more cities[/color]" % [ash, held.size() - i])
+			break
+		lines.append("  %s  {%s %s}" % [str(held[i][0]), key, UiStyle.num(float(held[i][1]))])
+	var road := float(_holdings.get(key + ":road", 0.0))
+	if road > 0.0:
+		lines.append("  On the road  {%s %s}  [color=#%s]in caravans between your cities[/color]" % [key, UiStyle.num(road), ash])
 	var ch: Dictionary = _changes.get(key, {})
 	if not ch.is_empty():
-		lines.append("Next turn: %s" % UiStyle.delta_bb(float(ch.get("total", 0.0))))
+		lines.append("[b]Change[/b]  %s next turn" % UiStyle.delta_bb(float(ch.get("total", 0.0))))
 		var all: Array = ch.get("lines", [])
 		for i in all.size():
 			if i >= 8:
-				lines.append("  [color=#%s]and %d more[/color]" % [UiStyle.ASH.to_html(false), all.size() - i])
+				lines.append("  [color=#%s]and %d more[/color]" % [ash, all.size() - i])
 				break
 			var l: Dictionary = all[i]
 			lines.append("  %s  %s" % [UiStyle.delta_bb(float(l.get("amount", 0.0))), str(l.get("label", ""))])
 			if str(l.get("note", "")) != "":
-				lines.append("      [color=#%s]%s[/color]" % [UiStyle.ASH.to_html(false), str(l["note"])])
+				lines.append("      [color=#%s]%s[/color]" % [ash, str(l["note"])])
 		if all.is_empty():
-			lines.append("  [color=#%s]Nothing changes it this turn.[/color]" % UiStyle.ASH.to_html(false))
+			lines.append("  [color=#%s]Nothing changes it this turn.[/color]" % ash)
 	lines.append(str(g.get("text", "")))
 	return "\n".join(lines)
+
+
+## What each city holds, for the resource tooltips: key -> [[city name,
+## amount], ...], and key + ":road" -> the amount in caravans.
+var _holdings: Dictionary = {}
+
+
+func show_holdings(holdings: Dictionary) -> void:
+	_holdings = holdings
 
 
 func _end_turn_tip() -> String:

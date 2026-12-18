@@ -20,6 +20,7 @@ const Music = preload("res://src/audio/music.gd")
 const UiStyle = preload("res://src/ui/ui_style.gd")
 const Forecast = preload("res://src/sim/forecast.gd")
 const Market = preload("res://src/sim/market.gd")
+const Trade = preload("res://src/sim/trade.gd")
 const TileArt = preload("res://src/view/tile_art.gd")
 const GameOptions = preload("res://src/sim/game_options.gd")
 const Menus = preload("res://src/ui/menus.gd")
@@ -556,6 +557,11 @@ func _after_round() -> void:
 				news.append("%s ready in %s" % [data.unit_name(u.type_id), where])
 		elif e["kind"] == "built":
 			news.append("%s finished for %s" % [data.improvement_name(str(e["improvement"])), where])
+		elif e["kind"] == "caravan_arrived" and int(e.get("owner_id", -1)) == 0 and int(e.get("route_id", -1)) < 0:
+			var src = state.get_city(int(e.get("from_id", -1)))
+			news.append("A caravan brought {%s %s} to %s%s" % [e["good"], UiStyle.num(float(e["amount"])), where, (" from %s" % src.city_name) if src != null else ""])
+		elif e["kind"] == "caravan_lost" and int(e.get("owner_id", -1)) == 0:
+			news.append("A caravan of {%s %s} from %s was lost with the city it was going to" % [e["good"], UiStyle.num(float(e["amount"])), where])
 		elif e["kind"] == "merged":
 			var from := data.improvement_name(str(e.get("improvement", ""))).to_lower()
 			news.append("Three %ss in %s merged into a %s (output ×%s)" % [from.trim_suffix("s"), where, data.merged_name(str(e["merged"])).to_lower(), UiStyle.num(data.merge_output(str(e["merged"])))])
@@ -1870,7 +1876,82 @@ func _city_pages(city) -> Dictionary:
 	if city.owner_id == 0:
 		_market_section(city, economics)
 
-	return {"production": production, "military": _military_page(city), "citizens": citizens, "population": population, "agriculture": agriculture, "economics": economics}
+	return {"production": production, "military": _military_page(city), "citizens": citizens, "population": population, "agriculture": agriculture, "economics": economics, "stores": _stores_page(city)}
+
+
+## The Stores tab (Arlo, Dec 17): what the city holds, caravans coming and
+## going, sending food and manpower to your other cities by road, and standing
+## routes that send some every turn (src/sim/trade.gd, data/trade.json).
+func _stores_page(city) -> Array:
+	var page: Array = []
+	var ash := UiStyle.ASH.to_html(false)
+	page.append({"heading": "Stores"})
+	var lines: PackedStringArray = []
+	for good in Trade.goods(data):
+		var cap: float = data.storage_cap(good)
+		var room := ("  [color=#%s]room for %d more[/color]" % [ash, floori(Trade.room(state, city, good))]) if cap < INF else ""
+		lines.append("{%s %s} %s%s" % [good, UiStyle.num(Trade.stock(city, good)), good, room])
+	if city.owner_id != 0:
+		page.append({"text": "\n".join(lines)})
+		return page
+	for k in state.caravans:
+		var other = null
+		var dir := ""
+		if int(k["to"]) == city.id:
+			other = state.get_city(int(k["from"]))
+			dir = "from"
+		elif int(k["from"]) == city.id:
+			other = state.get_city(int(k["to"]))
+			dir = "to"
+		if other != null:
+			var when := "held up: the road is cut" if bool(k.get("stuck", false)) else ("arrives next turn" if int(k["turns_left"]) <= 1 else "arrives in %d turns" % int(k["turns_left"]))
+			lines.append("Caravan %s %s: {%s %s}, %s" % [dir, other.city_name, k["good"], UiStyle.num(float(k["amount"])), when])
+	page.append({"text": "\n".join(lines)})
+
+	page.append({"heading": "Send to your other cities"})
+	var n := Trade.lot(data)
+	var per_turn := float(data.trade.get("route_amount", 5))
+	var text: PackedStringArray = ["Caravans carry food and manpower along your roads (road tiles, cities and camps), %d tiles a turn. Gold, wood and stone sit in the shared treasury, so every city can already use them." % int(data.trade.get("tiles_per_turn", 6))]
+	var actions: Array = []
+	var no_road: PackedStringArray = []
+	for other in state.cities:
+		if other.owner_id != city.owner_id or other.id == city.id:
+			continue
+		var tiles := Trade.road_distance(state, city, other)
+		if tiles < 0:
+			no_road.append(other.city_name)
+			continue
+		var turns := Trade.travel_turns(data, tiles)
+		text.append("%s: %d road tiles, %s" % [other.city_name, tiles, "next turn" if turns == 1 else "%d turns" % turns])
+		for good in Trade.goods(data):
+			var why := Trade.can_send(state, city, other, good, float(n))
+			actions.append({"id": "ship:%s:%d" % [good, other.id], "label": "Send %d %s to %s" % [n, good, other.city_name], "detail": "arrives %s" % ("next turn" if turns == 1 else "in %d turns" % turns), "enabled": why == "", "why": why})
+			var rwhy := Trade.can_add_route(state, city, other, good)
+			actions.append({"id": "route:%s:%d" % [good, other.id], "label": "Send %s %s a turn to %s" % [UiStyle.num(per_turn), good, other.city_name], "detail": "a standing route until you stop it", "enabled": rwhy == "", "why": rwhy})
+	if not no_road.is_empty():
+		text.append("[color=#%s]No road yet to %s. Engineers lay roads.[/color]" % [ash, ", ".join(no_road)])
+	if text.size() == 1 and no_road.is_empty():
+		text.append("[color=#%s]You have no other cities yet.[/color]" % ash)
+	page.append({"text": "\n".join(text)})
+	if not actions.is_empty():
+		page.append({"actions": actions})
+
+	var routes: Array = Trade.routes_from(state, city) + Trade.routes_to(state, city)
+	if not routes.is_empty():
+		page.append({"heading": "Routes"})
+		var rlines: PackedStringArray = []
+		var stops: Array = []
+		for r in routes:
+			var a = state.get_city(int(r["from"]))
+			var b = state.get_city(int(r["to"]))
+			if a == null or b == null:
+				continue
+			var status := str(r.get("status", ""))
+			rlines.append("{%s %s} a turn, %s to %s%s" % [r["good"], UiStyle.num(float(r["amount"])), a.city_name, b.city_name, ("  [color=#%s](%s)[/color]" % [ash, status]) if status != "" else ""])
+			stops.append({"id": "unroute:%d" % int(r["id"]), "label": "Stop %s to %s" % [r["good"], b.city_name if a.id == city.id else a.city_name], "detail": "", "enabled": true, "why": ""})
+		page.append({"text": "\n".join(rlines)})
+		page.append({"actions": stops})
+	return page
 
 
 ## The market on the Economics tab (Arlo, Dec 17): a sell and a buy button for
@@ -1967,6 +2048,24 @@ func _on_city_action(action_id: String, city) -> void:
 			hud.show_message("%s now favours %s" % [city.city_name, state.focus_name(city.focus).to_lower()])
 	elif action_id == "reassign":
 		state.reassign_citizens(city)
+	elif action_id.begins_with("ship:") or action_id.begins_with("route:"):
+		var good := action_id.get_slice(":", 1)
+		var other = state.get_city(int(action_id.get_slice(":", 2)))
+		if action_id.begins_with("ship:"):
+			var amount := float(Trade.lot(data))
+			if Trade.send(state, city, other, good, amount):
+				hud.show_message("A caravan left %s with %d %s for %s" % [city.city_name, int(amount), good, other.city_name])
+			else:
+				hud.show_message(Trade.can_send(state, city, other, good, amount))
+		else:
+			var per_turn := float(data.trade.get("route_amount", 5))
+			if Trade.add_route(state, city, other, good, per_turn) > 0:
+				hud.show_message("%s now sends %s %s a turn to %s" % [city.city_name, UiStyle.num(per_turn), good, other.city_name])
+			else:
+				hud.show_message(Trade.can_add_route(state, city, other, good))
+	elif action_id.begins_with("unroute:"):
+		if Trade.remove_route(state, int(action_id.get_slice(":", 1))):
+			hud.show_message("Route stopped")
 	elif action_id.begins_with("sell:") or action_id.begins_with("buy:"):
 		var good := action_id.get_slice(":", 1)
 		var selling := action_id.begins_with("sell:")
@@ -2017,7 +2116,7 @@ func _on_action(action_id: String) -> void:
 		else:
 			_show_selection(c)
 		return
-	for prefix in ["work:", "unwork:", "focus:", "reassign", "sell:", "buy:"]:
+	for prefix in ["work:", "unwork:", "focus:", "reassign", "sell:", "buy:", "ship:", "route:", "unroute:"]:
 		if action_id.begins_with(prefix) and state.city_at(c) != null:
 			_on_city_action(action_id, state.city_at(c))
 			return
@@ -2565,6 +2664,14 @@ func _refresh_round() -> void:
 				r["name"] = city.city_name
 				per_city.append(r)
 		hud.show_production(total, per_city)
+		var holdings := {"food": [], "manpower": []}
+		for city in state.cities:
+			if city.owner_id == player.id:
+				holdings["food"].append([city.city_name, city.food])
+				holdings["manpower"].append([city.city_name, city.manpower])
+		for k in Trade.caravans_of(state, player.id):
+			holdings[str(k["good"]) + ":road"] = float(holdings.get(str(k["good"]) + ":road", 0.0)) + float(k["amount"])
+		hud.show_holdings(holdings)
 	hud.show_round("Year %d  ·  Month %d, %s  ·  Turn %d" % [
 		state.year(), state.month_of_year(), data.season_name(state.season()), state.round_number])
 

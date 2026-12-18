@@ -25,6 +25,7 @@ const Bounties = preload("res://src/sim/bounties.gd")
 const CityStates = preload("res://src/sim/city_states.gd")
 const Rivals = preload("res://src/sim/rivals.gd")
 const Market = preload("res://src/sim/market.gd")
+const Trade = preload("res://src/sim/trade.gd")
 
 ## "No tile" for functions that return a coordinate.
 const NO_TILE := Vector2i(-99999, -99999)
@@ -56,6 +57,13 @@ var _next_bounty_id: int = 0
 ## The world market (src/sim/market.gd): good -> current price in gold per
 ## unit; a good at its base price has no entry.
 var market_prices: Dictionary = {}
+## Moving food and manpower between your cities (src/sim/trade.gd):
+## caravans on the road, each {"from", "to", "owner_id", "good", "amount",
+## "turns_left", "route_id"}, and standing routes, each {"id", "from", "to",
+## "owner_id", "good", "amount", "status"}.
+var caravans: Array = []
+var trade_routes: Array = []
+var next_route_id := 0
 ## How many mercenaries.json company names have been handed out.
 var merc_names_used: int = 0
 ## What finished in the last end_round, for the HUD: dictionaries
@@ -3468,6 +3476,7 @@ func _resolve_end_of_round() -> void:
 		Savages.spawn_from_lairs(self)
 	Mercenaries.muster(self)
 	Bounties.tidy(self)
+	Trade.end_round(self)
 	Market.end_round(self)
 
 

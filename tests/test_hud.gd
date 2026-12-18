@@ -32,9 +32,14 @@ func test_top_bar_shows_next_turns_change_and_where_it_comes_from() -> void:
 	check_eq(hud._resource_deltas["wood"].text, "", "no change shown without a forecast")
 	var tip := UiStyle.plain(hud.resource_tip("gold"))
 	check(tip.contains("120"), tip)
-	check(tip.contains("Next turn: +7"), tip)
+	check(tip.contains("Total  120"), tip)
+	check(tip.contains("Change  +7 next turn"), tip)
 	check(tip.contains("+9  Ashford") and tip.contains("-2  Repairs"), tip)
 	check(UiStyle.plain(hud.resource_tip("food")).contains("Nothing changes it"), "empty breakdown says so")
+	hud.show_holdings({"food": [["Ashford", 18.0], ["Brightwater", 12.0]], "food:road": 10.0})
+	var food := UiStyle.plain(hud.resource_tip("food"))
+	check(food.contains("Ashford  18") and food.contains("Brightwater  12"), food)
+	check(food.contains("On the road  10"), food)
 	_done(hud)
 
 

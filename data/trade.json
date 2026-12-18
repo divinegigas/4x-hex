@@ -1,0 +1,8 @@
+{
+  "_notes": "Moving goods between your own cities (Arlo, Dec 17: 'a system of trade between cities to move resources and a menu for moving and managing stock piles, this movment should require a road'). Food and manpower are kept in each city; a caravan carries them along your roads (your road tiles, cities and camps) to another of your cities. Gold, wood and stone stay in the shared treasury, so they need no moving. tiles_per_turn: how far a caravan goes each turn, so the trip takes ceil(road tiles / tiles_per_turn) turns (at least 1). lot: the amount one Send button moves. route_amount: what a standing route sends every turn (less when the city has less or the far stores are full). max_routes: standing routes out of one city. Placeholders.",
+  "goods": ["food", "manpower"],
+  "tiles_per_turn": 6,
+  "lot": 10,
+  "route_amount": 5,
+  "max_routes": 3
+}

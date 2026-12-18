@@ -47,6 +47,7 @@ func _initialize() -> void:
 			main.hud.open_city_tab("economics")
 			main._on_city_action("sell:wood", main.state.cities[0])
 			main.hud.open_city_tab("economics")],
+		["city_stores", _stores],
 		["settler", _settler],
 		["engineer", _engineer],
 		["improvement_rise", _rise],
@@ -129,6 +130,43 @@ func _engineer() -> void:
 	if u == null:
 		u = main.state.spawn_unit(0, "engineer", main.state.cities[0].coord + Vector2i(0, 1))
 	main._select(u.coord, false)
+
+
+## A second city joined by road, a caravan on the way and the Stores tab.
+func _stores() -> void:
+	var s = main.state
+	var cap = s.cities[0]
+	var target := Vector2i(999, 999)
+	for c in Hex.ring(cap.coord, 5):
+		if s.is_walkable(c) and s.city_at(c) == null:
+			target = c
+			break
+	if target.x == 999:
+		print("stores: no site for a second city")
+		return
+	var prev := {cap.coord: cap.coord}
+	var open: Array[Vector2i] = [cap.coord]
+	var i := 0
+	while i < open.size() and not prev.has(target):
+		var c: Vector2i = open[i]
+		i += 1
+		for n in Hex.neighbors(c):
+			if not prev.has(n) and s.is_walkable(n) and Hex.distance(n, cap.coord) <= 7:
+				prev[n] = c
+				open.append(n)
+	var second = s.found_city(0, target, "Greyhollow")
+	var step: Vector2i = prev.get(target, cap.coord)
+	while step != cap.coord:
+		s.map.get_tile(step).road_owner = 0
+		step = prev[step]
+	cap.food = maxf(cap.food, 30.0)
+	print("stores: road ", main.Trade.road_distance(s, cap, second), " send ", main.Trade.send(s, cap, second, "food", 10.0), " route ", main.Trade.add_route(s, cap, second, "food", 5.0))
+	main.map_view.refresh()
+	main._refresh_round()
+	main._select(cap.coord, false)
+	if not main.hud.city_screen_open():
+		main._select(cap.coord, true)
+	main.hud.open_city_tab("stores")
 
 
 ## A finished farm rising out of the map (Dec 17), caught mid-lift.
