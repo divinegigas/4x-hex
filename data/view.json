@@ -135,6 +135,19 @@
     "glow": "#fff1b8",
     "sparks": 18
   },
+  "improvement_rise": {
+    "_why": "Arlo, Dec 17: when an improvement finishes at the start of a turn the builder steps away and the tile rises off the map, turns into the new improvement and drops back. lift_time, hang, drop_time in seconds; height and the dust spread in tile sizes; grow: how much bigger the tile looks at the top; stagger: seconds between several finishing in one turn.",
+    "enabled": true,
+    "lift_time": 0.5,
+    "hang": 0.3,
+    "drop_time": 0.45,
+    "height": 0.8,
+    "grow": 0.06,
+    "stagger": 0.25,
+    "socket_color": "#120d0a",
+    "glow": "#fff1b8",
+    "dust": "#b49a78"
+  },
   "merged_label": {
     "_why": "The merged building's own name (Large farm, Sawmill) on a small plate under it, hidden when zoomed far out.",
     "enabled": true,

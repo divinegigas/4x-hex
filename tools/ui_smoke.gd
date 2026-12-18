@@ -6,6 +6,7 @@
 extends SceneTree
 
 const UiStyle = preload("res://src/ui/ui_style.gd")
+const Hex = preload("res://src/sim/hex.gd")
 
 var main: Node
 var out_dir := "/tmp/ui_shots"
@@ -48,6 +49,7 @@ func _initialize() -> void:
 			main.hud.open_city_tab("economics")],
 		["settler", _settler],
 		["engineer", _engineer],
+		["improvement_rise", _rise],
 		["army", _army],
 		["army_tip_health", _tip_health],
 		["army_lieutenant", _lieutenant],
@@ -127,6 +129,20 @@ func _engineer() -> void:
 	if u == null:
 		u = main.state.spawn_unit(0, "engineer", main.state.cities[0].coord + Vector2i(0, 1))
 	main._select(u.coord, false)
+
+
+## A finished farm rising out of the map (Dec 17), caught mid-lift.
+func _rise() -> void:
+	var s = main.state
+	var city = s.cities[0]
+	for n in Hex.within(city.coord, 2):
+		var t = s.map.get_tile(n)
+		if t != null and t.improvement == "" and s.can_place_improvement(city, "farm", n) == "":
+			s.place_improvement(city, "farm", n)
+			main._deselect()
+			print("rise plays: ", main.map_view.play_rise(n) > 0.0, " ", main.map_view.rise_active())
+			return
+	print("rise: no farm tile near the capital")
 
 
 func _army() -> void:

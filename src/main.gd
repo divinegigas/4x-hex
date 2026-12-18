@@ -519,6 +519,14 @@ func _after_round() -> void:
 	_prompted = {}
 	if map_view.has_selection:
 		_show_selection(map_view.selected)
+	var rise_delay := 0.0
+	for e in state.last_round_events:
+		if e["kind"] == "built":
+			var builder_city = state.get_city(int(e.get("city_id", -1)))
+			if builder_city != null and builder_city.owner_id == 0:
+				# The finished tile rises out of the map and comes back down new.
+				if map_view.play_rise(e["coord"], rise_delay) > 0.0:
+					rise_delay += map_view.rise_stagger()
 	for e in state.last_round_events:
 		if e["kind"] == "merged":
 			map_view.play_merge(e["coord"])  # the three tiles turn gold, then the larger building shows
