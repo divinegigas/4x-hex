@@ -1,0 +1,15 @@
+{
+  "_notes": "Gold deposits (Arlo, Dec 17: 'add gold deposits around the map, that cannot be near a start point and always have a savage lair near them'). Placed when a game starts, after the capital: about one per tiles_per_deposit land tiles (at least min_count, at most max_count), on the listed terrains, at least min_start_distance tiles from any starting capital (rival capitals also keep that far from deposits) and min_spacing from each other. Each gets a savage lair within lair_radius: an existing lair spawn if one is near, otherwise a new one on the nearest free land. With savages set to None there are no lairs. A deposit adds yields to its tile; a mine on it adds mine_bonus more. All placeholders.",
+  "gold": {
+    "name": "Gold deposit",
+    "terrains": ["hills", "mountains", "desert", "plains"],
+    "tiles_per_deposit": 900,
+    "min_count": 3,
+    "max_count": 14,
+    "min_start_distance": 10,
+    "min_spacing": 8,
+    "lair_radius": 2,
+    "yields": {"gold": 3.0},
+    "mine_bonus": {"gold": 2.0}
+  }
+}

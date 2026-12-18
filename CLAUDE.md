@@ -617,5 +617,39 @@ that points you to idle units):
   shown this turn; Shift ends at once. Unit card actions Skip this turn (`skip_unit`) and Hold here
   (`hold_unit`, until any order). Tests: tests/test_new_game.gd.
 
+Batch 2 tweaks (Dec 18, Arlo's Dec 17 list; numbers are placeholders in the data files named):
+- Borders: `next_border_tile` weights tiles that yield a resource the city has none of
+  (`missing_resources`; `economy.json` `borders.diversity`). Starts: `ensure_start_resources` turns a
+  near tile into forest or hills when wood or stone is missing (`economy.json` `start_resources`).
+  New settlements get a free garrison (`economy.json` `settlement.garrison`, 1 infantry).
+- Gold deposits (`data/deposits.json`, `src/sim/deposits.gd`): `Tile.deposit` adds gold; placed away
+  from starts, each with a savage lair beside it when lairs are on. Drawn by `MapView._draw_deposit`.
+- Winter: deserts, forest treetops and mountain tops get light snow in the bake (`kaykit_bake.json`
+  snow params; the atlas is still 4096x4660).
+- Finished improvements rise (`MapView.play_rise`, RiseLayer, `view.json` `improvement_rise`): the
+  tile lifts out of a dark socket, swaps to its new look at the top and drops back; the builder hides
+  meanwhile; merges wait for their tiles' rise.
+- Caravans (`data/trade.json`, `src/sim/trade.gd`): only food and manpower are per city, so only they
+  move (gold, wood and stone are one shared treasury). `Trade.send` needs a road between the cities
+  (`road_distance` over roads that carry supply), takes `travel_turns` and arrives into room left
+  (`room`); standing routes send `route_amount` each turn. City screen Stores tab; the resource
+  tooltip shows Total, each city, on the road, then Change (`Hud.show_holdings`).
+- Combat: units.json `attack` / `defense` per type x `Faction.combat_mods` (for tech later,
+  `"type:attack"` or `"attack"`) = `GameState.stance_mult`, a factor in `Battle.hit_before_luck`.
+  Repeat attacks (`battle.json` `repeat_attacks`): the first attack each turn is free, then
+  `morale_cost` + `morale_step` per attack after, paid before the fight, never below `min_morale`;
+  a win costs `move_cost` moves, a loss ends the move (`Unit.attacks_made`, reset each round).
+  Attack move (`order_attack_move`, `Unit.attack_moving/attack_to/attack_unit_id`): march to the
+  cheapest free tile beside the target (`_approach_tile`), follow it if it is an army, attack when in
+  reach (`attack_move_battle` event), stop with `attack_move_gone` when it is gone. Reports carry
+  `attacker_rows` / `defender_rows` (health before and after) and both sides' morale.
+- UI: right-click an enemy out of reach for the Attack move card; the red arrow
+  (`MapView.set_attack_arrow`, `view.json` `attack_arrow`) shows on the preview, the attack move card
+  and an army on an attack move. The battle screen (`src/ui/battle_screen.gd`, `Hud.show_battle`,
+  `main.battle_info`) opens after your attacks and at the start of a turn for fights that touch you
+  (`view.json` `battle_screen.max_per_turn`, after the map's effects finish), with the battle sting
+  (`audio.json` `sfx.battle`, `assets/audio/battle_horns.ogg` made by `tools/make_battle_sound.py`,
+  silent while the music is muted). Unit tips show attack and defence hits.
+
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

@@ -22,8 +22,8 @@ static func season_mult(state, role: String) -> float:
 	return float(by_season.get(state.season(), 1.0))
 
 
-static func _fighter(troop, morale: float, stamina: float, season: float, fort: String, general: float) -> Dictionary:
-	return {"troop": troop, "morale": morale, "stamina": stamina, "season": season, "fort": fort, "general": general}
+static func _fighter(troop, morale: float, stamina: float, season: float, fort: String, general: float, stance: float = 1.0) -> Dictionary:
+	return {"troop": troop, "morale": morale, "stamina": stamina, "season": season, "fort": fort, "general": general, "stance": stance}
 
 
 ## An army's fighters. Each unit's general multiplier comes from the army's
@@ -33,7 +33,7 @@ static func _army_fighters(state, u, role: String, kind: String) -> Array:
 	var mult := season_mult(state, role)
 	var stamina := float(value(state, "army_stamina", 1.0))
 	for t in u.troops:
-		out.append(_fighter(t, u.morale, stamina, mult, "", state.general_mult(u, t.type_id, role, kind)))
+		out.append(_fighter(t, u.morale, stamina, mult, "", state.general_mult(u, t.type_id, role, kind), state.stance_mult(u.owner_id, t.type_id, role)))
 	return out
 
 
@@ -69,13 +69,13 @@ static func engagement(state, attacker, target: Vector2i) -> Dictionary:
 		var fort := "city" if city != null else ("camp" if camp != null else "")
 		for t in unit.troops:
 			def_fighters.append(_fighter(t, unit.morale, float(value(state, "army_stamina", 1.0)), dseason, fort,
-				state.general_mult(unit, t.type_id, "defender", kind) if unit.type_id == "army" else 1.0))
+				state.general_mult(unit, t.type_id, "defender", kind) if unit.type_id == "army" else 1.0, state.stance_mult(unit.owner_id, t.type_id, "defender")))
 	if city != null:
 		for t in city.reserve:
-			def_fighters.append(_fighter(t, city.morale, city.stamina / 100.0, dseason, "city", 1.0))
+			def_fighters.append(_fighter(t, city.morale, city.stamina / 100.0, dseason, "city", 1.0, state.stance_mult(city.owner_id, t.type_id, "defender")))
 	if camp != null:
 		for t in camp.garrison:
-			def_fighters.append(_fighter(t, float(value(state, "garrison_morale", 100.0)), 1.0, dseason, "camp", 1.0))
+			def_fighters.append(_fighter(t, float(value(state, "garrison_morale", 100.0)), 1.0, dseason, "camp", 1.0, state.stance_mult(camp.owner_id, t.type_id, "defender")))
 	return {
 		"kind": kind,
 		"target": target,
@@ -119,7 +119,7 @@ static func hit_before_luck(state, f: Dictionary, target_type: String, wall_shar
 	var t = f["troop"]
 	return state.troop_damage(t.type_id, t.tier) * type_mult(state, t.type_id, target_type) \
 		* float(f["morale"]) / 100.0 * float(f["stamina"]) * float(f["general"]) * float(f["season"]) \
-		* fort_mult(state, str(f["fort"]), wall_share)
+		* float(f.get("stance", 1.0)) * fort_mult(state, str(f["fort"]), wall_share)
 
 
 ## Which living enemy a fighter strikes: the type it counters if one is

@@ -8,6 +8,7 @@ const Savages = preload("res://src/sim/savages.gd")
 const Mercenaries = preload("res://src/sim/mercenaries.gd")
 const CityStates = preload("res://src/sim/city_states.gd")
 const Rivals = preload("res://src/sim/rivals.gd")
+const Deposits = preload("res://src/sim/deposits.gd")
 
 
 static func start(data, map) -> GameState:
@@ -26,6 +27,7 @@ static func start(data, map) -> GameState:
 		push_warning("No valid city site on this map")
 		return state
 	var names: Array = race.get("city_names", ["City"])
+	state.ensure_start_resources(site)
 	var city := state.found_city(faction.id, site, str(names[0]))
 	city.population = float(race.get("starting_population", 5.0))
 	city.food = float(start_res.get("food", 0.0))
@@ -33,6 +35,8 @@ static func start(data, map) -> GameState:
 	state.sync_citizens(city)
 	place_starting_units(state, faction.id, city.coord, race.get("starting_units", {}))
 	state.setup_generals(faction, city)
+	# Dec 18: gold deposits away from the capital, each with a lair spawn near it.
+	Deposits.place(state, Savages.enabled(state) and int(data.setup.get("savage_spawn_tiles", 1)) > 0)
 	# Build step 9: a savage lair on every spawn tile.
 	Savages.place_lairs(state)
 	# Build step 12: rival kingdoms, far from the player, each other and the lairs.

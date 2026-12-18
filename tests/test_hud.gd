@@ -32,9 +32,14 @@ func test_top_bar_shows_next_turns_change_and_where_it_comes_from() -> void:
 	check_eq(hud._resource_deltas["wood"].text, "", "no change shown without a forecast")
 	var tip := UiStyle.plain(hud.resource_tip("gold"))
 	check(tip.contains("120"), tip)
-	check(tip.contains("Next turn: +7"), tip)
+	check(tip.contains("Total  120"), tip)
+	check(tip.contains("Change  +7 next turn"), tip)
 	check(tip.contains("+9  Ashford") and tip.contains("-2  Repairs"), tip)
 	check(UiStyle.plain(hud.resource_tip("food")).contains("Nothing changes it"), "empty breakdown says so")
+	hud.show_holdings({"food": [["Ashford", 18.0], ["Brightwater", 12.0]], "food:road": 10.0})
+	var food := UiStyle.plain(hud.resource_tip("food"))
+	check(food.contains("Ashford  18") and food.contains("Brightwater  12"), food)
+	check(food.contains("On the road  10"), food)
 	_done(hud)
 
 
@@ -78,3 +83,19 @@ func test_messages_show_icons_as_text() -> void:
 	var words := " ".join(hud.message_text().split(" ", false))
 	check_eq(words.strip_edges(), "Road started: 2 1")
 	_done(hud)
+
+
+func test_battle_screen_shows_both_sides() -> void:
+	var hud = _hud()
+	hud._battle._ready()
+	check(not hud.battle_open(), "closed at first")
+	hud.show_battle({"banner": "Victory", "good": true, "title": "A attacked B",
+		"left": {"name": "A", "rows": [{"type": "infantry", "label": "Infantry", "tier": 1, "before": 100.0, "after": 40.0, "max": 100.0}]},
+		"right": {"name": "B", "rows": [{"type": "cavalry", "label": "Cavalry", "tier": 1, "before": 80.0, "after": 0.0, "max": 100.0}]},
+		"lines": ["B fell back"]})
+	check(hud.battle_open(), "open after a battle")
+	check(hud.covers(Vector2(5, 5)), "the map ignores clicks under it")
+	check_eq(str(hud.battle_info()["banner"]), "Victory")
+	hud.hide_battle()
+	check(not hud.battle_open(), "Continue closes it")
+	hud.free()

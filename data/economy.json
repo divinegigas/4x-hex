@@ -27,7 +27,19 @@
     "population_per_hex": 1.0,
     "max_radius": 5,
     "buy_gold_base": 15.0,
-    "buy_gold_per_hex": 3.0
+    "buy_gold_per_hex": 3.0,
+    "_diversity_notes": "Arlo, Dec 17: border growth favours a resource the city has no source of yet. A free tile that yields a missing resource (wood or stone, by season-neutral yield) counts as reach tiles nearer to the centre than it is, so it is taken before closer tiles that only add more of what the city has. Earlier resources in the list win ties. Placeholders.",
+    "diversity": {"resources": ["wood", "stone"], "reach": 1}
+  },
+  "start_resources": {
+    "_notes": "Arlo, Dec 17: cheat the starts a little so every starting capital (player and rivals) has a source of wood and of stone in reach. When none lies within radius of the centre, the nearest open grassland or plains tile (not the centre, not a river) becomes the terrain listed for that resource. Placeholders.",
+    "radius": 2,
+    "make": {"wood": "forest", "stone": "hills"},
+    "from": ["grassland", "plains"]
+  },
+  "settlement": {
+    "_notes": "Arlo, Dec 17: each settlement starts with one infantry. A city a settler founds gets these troops in its reserve, free. Starting capitals keep the race's starting_units instead.",
+    "garrison": {"infantry": 1}
   },
   "production": {
     "base": 2.0,

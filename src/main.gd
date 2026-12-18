@@ -20,6 +20,7 @@ const Music = preload("res://src/audio/music.gd")
 const UiStyle = preload("res://src/ui/ui_style.gd")
 const Forecast = preload("res://src/sim/forecast.gd")
 const Market = preload("res://src/sim/market.gd")
+const Trade = preload("res://src/sim/trade.gd")
 const TileArt = preload("res://src/view/tile_art.gd")
 const GameOptions = preload("res://src/sim/game_options.gd")
 const Menus = preload("res://src/ui/menus.gd")
@@ -61,6 +62,8 @@ var _supply_on := false
 var _road_pick := false
 ## The enemy tile whose battle preview is showing (build step 7), or null.
 var _attack_tile: Variant = null
+## Battles from the last turn waiting to show on the battle screen, oldest first.
+var _battle_queue: Array = []
 
 const REACH_COLOR := Color("#9fd3ff")
 const BUILD_COLOR := Color("#7ee07e")
@@ -68,6 +71,15 @@ const CITY_COLOR := Color(0.91, 0.76, 0.35, 0.55)
 const ROUTE_COLOR := Color("#e8c46a")
 const ROAD_COLOR := Color("#e0a050")
 const ATTACK_COLOR := Color("#e0503c")
+
+
+## Shows waiting battles one at a time, once the map's effects are done.
+func _process(_delta: float) -> void:
+	if _battle_queue.is_empty() or hud == null or hud.battle_open() or _turn_running:
+		return
+	if map_view != null and map_view.effects_busy():
+		return
+	_show_battle_screen(_battle_queue.pop_front())
 
 
 func _ready() -> void:
@@ -110,6 +122,9 @@ func _ready() -> void:
 	hud.debug_enemy_pressed.connect(_on_debug_enemy)
 	hud.action_pressed.connect(_on_action)
 	hud.city_screen_closed.connect(_deselect)
+	hud.battle_closed.connect(func() -> void:
+		if map_view.has_selection:
+			_show_selection(map_view.selected))
 	hud.turn_button.idle_source = func() -> int: return 0 if state == null else state.idle_units(0).size()
 	menus.start_requested.connect(func(opts: Dictionary, map: Variant) -> void: start_new_game(opts, map))
 	menus.resume_requested.connect(func() -> void: menus.hide_menus())
@@ -205,6 +220,9 @@ func _on_right_clicked(screen_pos: Vector2) -> void:
 		return
 	if unit.type_id == "army" and state.is_enemy_target(unit.owner_id, c):
 		var why := state.can_attack(unit, c)
+		if why != "" and not why.begins_with("Too worn") and state.can_attack_move(unit, c) == "":
+			_show_attack_move_card(unit, c)
+			return
 		if why != "":
 			hud.show_message(why)
 			return
@@ -358,12 +376,16 @@ func _show_unit_route(unit) -> void:
 		map_view.set_route(path, state.march_schedule(unit, path))
 	else:
 		map_view.clear_route()
+	if unit != null and unit.attack_moving:
+		map_view.set_attack_arrow([unit.march_to if unit.marching else unit.coord, unit.attack_to])
+	else:
+		map_view.clear_attack_arrow()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
-	if state == null or menus.is_open():
+	if state == null or menus.is_open() or hud.battle_open():
 		return
 	if _turn_running:
 		get_viewport().set_input_as_handled()
@@ -427,6 +449,7 @@ func _deselect() -> void:
 	selected_unit_id = -1
 	_road_pick = false
 	_attack_tile = null
+	map_view.clear_attack_arrow()
 	_update_supply_view()
 	_route_tile = null
 	map_view.clear_route()
@@ -519,9 +542,18 @@ func _after_round() -> void:
 	_prompted = {}
 	if map_view.has_selection:
 		_show_selection(map_view.selected)
+	var rise_delay := 0.0
+	for e in state.last_round_events:
+		if e["kind"] == "built":
+			var builder_city = state.get_city(int(e.get("city_id", -1)))
+			if builder_city != null and builder_city.owner_id == 0:
+				# The finished tile rises out of the map and comes back down new.
+				if map_view.play_rise(e["coord"], rise_delay) > 0.0:
+					rise_delay += map_view.rise_stagger()
 	for e in state.last_round_events:
 		if e["kind"] == "merged":
 			map_view.play_merge(e["coord"])  # the three tiles turn gold, then the larger building shows
+	_queue_battles(state.last_round_events)
 	_refresh_round()
 	if _turn_banner and not state.last_round_events.any(func(e) -> bool: return e["kind"] == "season"):
 		season_fx.show_turn("Turn %d" % state.round_number)
@@ -548,6 +580,11 @@ func _after_round() -> void:
 				news.append("%s ready in %s" % [data.unit_name(u.type_id), where])
 		elif e["kind"] == "built":
 			news.append("%s finished for %s" % [data.improvement_name(str(e["improvement"])), where])
+		elif e["kind"] == "caravan_arrived" and int(e.get("owner_id", -1)) == 0 and int(e.get("route_id", -1)) < 0:
+			var src = state.get_city(int(e.get("from_id", -1)))
+			news.append("A caravan brought {%s %s} to %s%s" % [e["good"], UiStyle.num(float(e["amount"])), where, (" from %s" % src.city_name) if src != null else ""])
+		elif e["kind"] == "caravan_lost" and int(e.get("owner_id", -1)) == 0:
+			news.append("A caravan of {%s %s} from %s was lost with the city it was going to" % [e["good"], UiStyle.num(float(e["amount"])), where])
 		elif e["kind"] == "merged":
 			var from := data.improvement_name(str(e.get("improvement", ""))).to_lower()
 			news.append("Three %ss in %s merged into a %s (output ×%s)" % [from.trim_suffix("s"), where, data.merged_name(str(e["merged"])).to_lower(), UiStyle.num(data.merge_output(str(e["merged"])))])
@@ -587,6 +624,10 @@ func _after_round() -> void:
 			var mu = state.get_unit(int(e["unit_id"]))
 			if mu != null and mu.owner_id == 0:
 				news.append("%s found the way blocked and stopped" % state.unit_label(mu))
+		elif e["kind"] == "attack_move_gone":
+			var mu = state.get_unit(int(e["unit_id"]))
+			if mu != null and mu.owner_id == 0:
+				news.append("%s's target is gone, so it stopped" % state.unit_label(mu))
 		elif e["kind"] == "march_done":
 			var mu = state.get_unit(int(e["unit_id"]))
 			if mu != null and mu.owner_id == 0:
@@ -691,6 +732,7 @@ func _show_selection(c: Vector2i) -> void:
 	map_view.clear_highlights()
 	_route_tile = null
 	_attack_tile = null
+	map_view.clear_attack_arrow()
 	_show_unit_route(unit if unit != null and unit.owner_id == 0 else null)
 	if unit != null and unit.owner_id == 0 and not (both and _focus_city):
 		selected_unit_id = unit.id
@@ -801,7 +843,7 @@ const ACTION_LOOK := {
 	"clear": ["clear", "Clear land"], "road_here": ["road", "Road here"], "road_to": ["road_to", "Road to…"],
 	"road_stop": ["halt", "Stop road"], "build_camp": ["camp", "Build camp"], "repair_camp": ["repair", "Repair camp"],
 	"detach_home": ["home", "Send home"], "pillage": ["pillage", "Pillage road"], "army_disband": ["disband", "Disband"],
-	"attack": ["attack", "Attack"], "attack_cancel": ["cancel", "Call off"], "station": ["station", ""],
+	"attack": ["attack", "Attack"], "attack_move": ["attack", "Attack move"], "attack_cancel": ["cancel", "Call off"], "station": ["station", ""],
 	"ungarrison": ["take", ""], "army_back": ["home", ""], "army_add": ["add", ""],
 	"hire_general": ["general", ""], "form_army": ["army", ""], "reinforce": ["march", ""], "garrison": ["camp", ""],
 	"split": ["army", ""], "join": ["add", ""], "appoint": ["general", ""],
@@ -852,6 +894,9 @@ func _unit_card(unit) -> Dictionary:
 		card["subtitle"] = label.substr(0, 1).to_upper() + label.substr(1)
 		card["job"] = {"text": "%d turn%s left" % [left, "" if left == 1 else "s"], "done": done, "total": total,
 			"tip": "[b]%s[/b]\n{turns %d} left. Stopping now loses the work and its cost." % [card["subtitle"], left]}
+	elif unit.attack_moving:
+		var n := state.march_rounds_left(unit)
+		card["subtitle"] = "Attack move on %s, about %d turn%s away" % [_target_label(unit.attack_to), maxi(n, 1), "" if maxi(n, 1) == 1 else "s"]
 	elif unit.marching:
 		var n := state.march_rounds_left(unit)
 		card["subtitle"] = "Marching, about %d turn%s to go" % [n, "" if n == 1 else "s"]
@@ -1002,7 +1047,8 @@ func _unit_tooltip(type_id: String, tier: int) -> String:
 		return ""
 	var t: Dictionary = data.unit_type(type_id)
 	var parts: PackedStringArray = ["{health %s}" % UiStyle.num(state.troop_max_health(type_id, tier)),
-		"{damage %s}" % UiStyle.num(state.troop_damage(type_id, tier)), "{moves %d}" % int(t.get("moves", 1))]
+		"attack {damage %s}" % UiStyle.num(state.troop_hit(0, type_id, tier, "attacker")),
+		"defence {damage %s}" % UiStyle.num(state.troop_hit(0, type_id, tier, "defender")), "{moves %d}" % int(t.get("moves", 1))]
 	if str(t.get("counters", "")) != "":
 		parts.append("[url=term:counters]beats[/url] %s" % data.unit_name(str(t["counters"])).to_lower())
 	if t.has("vs_structures"):
@@ -1862,7 +1908,82 @@ func _city_pages(city) -> Dictionary:
 	if city.owner_id == 0:
 		_market_section(city, economics)
 
-	return {"production": production, "military": _military_page(city), "citizens": citizens, "population": population, "agriculture": agriculture, "economics": economics}
+	return {"production": production, "military": _military_page(city), "citizens": citizens, "population": population, "agriculture": agriculture, "economics": economics, "stores": _stores_page(city)}
+
+
+## The Stores tab (Arlo, Dec 17): what the city holds, caravans coming and
+## going, sending food and manpower to your other cities by road, and standing
+## routes that send some every turn (src/sim/trade.gd, data/trade.json).
+func _stores_page(city) -> Array:
+	var page: Array = []
+	var ash := UiStyle.ASH.to_html(false)
+	page.append({"heading": "Stores"})
+	var lines: PackedStringArray = []
+	for good in Trade.goods(data):
+		var cap: float = data.storage_cap(good)
+		var room := ("  [color=#%s]room for %d more[/color]" % [ash, floori(Trade.room(state, city, good))]) if cap < INF else ""
+		lines.append("{%s %s} %s%s" % [good, UiStyle.num(Trade.stock(city, good)), good, room])
+	if city.owner_id != 0:
+		page.append({"text": "\n".join(lines)})
+		return page
+	for k in state.caravans:
+		var other = null
+		var dir := ""
+		if int(k["to"]) == city.id:
+			other = state.get_city(int(k["from"]))
+			dir = "from"
+		elif int(k["from"]) == city.id:
+			other = state.get_city(int(k["to"]))
+			dir = "to"
+		if other != null:
+			var when := "held up: the road is cut" if bool(k.get("stuck", false)) else ("arrives next turn" if int(k["turns_left"]) <= 1 else "arrives in %d turns" % int(k["turns_left"]))
+			lines.append("Caravan %s %s: {%s %s}, %s" % [dir, other.city_name, k["good"], UiStyle.num(float(k["amount"])), when])
+	page.append({"text": "\n".join(lines)})
+
+	page.append({"heading": "Send to your other cities"})
+	var n := Trade.lot(data)
+	var per_turn := float(data.trade.get("route_amount", 5))
+	var text: PackedStringArray = ["Caravans carry food and manpower along your roads (road tiles, cities and camps), %d tiles a turn. Gold, wood and stone sit in the shared treasury, so every city can already use them." % int(data.trade.get("tiles_per_turn", 6))]
+	var actions: Array = []
+	var no_road: PackedStringArray = []
+	for other in state.cities:
+		if other.owner_id != city.owner_id or other.id == city.id:
+			continue
+		var tiles := Trade.road_distance(state, city, other)
+		if tiles < 0:
+			no_road.append(other.city_name)
+			continue
+		var turns := Trade.travel_turns(data, tiles)
+		text.append("%s: %d road tiles, %s" % [other.city_name, tiles, "next turn" if turns == 1 else "%d turns" % turns])
+		for good in Trade.goods(data):
+			var why := Trade.can_send(state, city, other, good, float(n))
+			actions.append({"id": "ship:%s:%d" % [good, other.id], "label": "Send %d %s to %s" % [n, good, other.city_name], "detail": "arrives %s" % ("next turn" if turns == 1 else "in %d turns" % turns), "enabled": why == "", "why": why})
+			var rwhy := Trade.can_add_route(state, city, other, good)
+			actions.append({"id": "route:%s:%d" % [good, other.id], "label": "Send %s %s a turn to %s" % [UiStyle.num(per_turn), good, other.city_name], "detail": "a standing route until you stop it", "enabled": rwhy == "", "why": rwhy})
+	if not no_road.is_empty():
+		text.append("[color=#%s]No road yet to %s. Engineers lay roads.[/color]" % [ash, ", ".join(no_road)])
+	if text.size() == 1 and no_road.is_empty():
+		text.append("[color=#%s]You have no other cities yet.[/color]" % ash)
+	page.append({"text": "\n".join(text)})
+	if not actions.is_empty():
+		page.append({"actions": actions})
+
+	var routes: Array = Trade.routes_from(state, city) + Trade.routes_to(state, city)
+	if not routes.is_empty():
+		page.append({"heading": "Routes"})
+		var rlines: PackedStringArray = []
+		var stops: Array = []
+		for r in routes:
+			var a = state.get_city(int(r["from"]))
+			var b = state.get_city(int(r["to"]))
+			if a == null or b == null:
+				continue
+			var status := str(r.get("status", ""))
+			rlines.append("{%s %s} a turn, %s to %s%s" % [r["good"], UiStyle.num(float(r["amount"])), a.city_name, b.city_name, ("  [color=#%s](%s)[/color]" % [ash, status]) if status != "" else ""])
+			stops.append({"id": "unroute:%d" % int(r["id"]), "label": "Stop %s to %s" % [r["good"], b.city_name if a.id == city.id else a.city_name], "detail": "", "enabled": true, "why": ""})
+		page.append({"text": "\n".join(rlines)})
+		page.append({"actions": stops})
+	return page
 
 
 ## The market on the Economics tab (Arlo, Dec 17): a sell and a buy button for
@@ -1959,6 +2080,24 @@ func _on_city_action(action_id: String, city) -> void:
 			hud.show_message("%s now favours %s" % [city.city_name, state.focus_name(city.focus).to_lower()])
 	elif action_id == "reassign":
 		state.reassign_citizens(city)
+	elif action_id.begins_with("ship:") or action_id.begins_with("route:"):
+		var good := action_id.get_slice(":", 1)
+		var other = state.get_city(int(action_id.get_slice(":", 2)))
+		if action_id.begins_with("ship:"):
+			var amount := float(Trade.lot(data))
+			if Trade.send(state, city, other, good, amount):
+				hud.show_message("A caravan left %s with %d %s for %s" % [city.city_name, int(amount), good, other.city_name])
+			else:
+				hud.show_message(Trade.can_send(state, city, other, good, amount))
+		else:
+			var per_turn := float(data.trade.get("route_amount", 5))
+			if Trade.add_route(state, city, other, good, per_turn) > 0:
+				hud.show_message("%s now sends %s %s a turn to %s" % [city.city_name, UiStyle.num(per_turn), good, other.city_name])
+			else:
+				hud.show_message(Trade.can_add_route(state, city, other, good))
+	elif action_id.begins_with("unroute:"):
+		if Trade.remove_route(state, int(action_id.get_slice(":", 1))):
+			hud.show_message("Route stopped")
 	elif action_id.begins_with("sell:") or action_id.begins_with("buy:"):
 		var good := action_id.get_slice(":", 1)
 		var selling := action_id.begins_with("sell:")
@@ -2009,20 +2148,48 @@ func _on_action(action_id: String) -> void:
 		else:
 			_show_selection(c)
 		return
-	for prefix in ["work:", "unwork:", "focus:", "reassign", "sell:", "buy:"]:
+	for prefix in ["work:", "unwork:", "focus:", "reassign", "sell:", "buy:", "ship:", "route:", "unroute:"]:
 		if action_id.begins_with(prefix) and state.city_at(c) != null:
 			_on_city_action(action_id, state.city_at(c))
 			return
 	var unit = state.get_unit(selected_unit_id)
+	if action_id == "attack_move":
+		var target: Variant = _attack_tile
+		_attack_tile = null
+		map_view.clear_attack_arrow()
+		if unit != null and target != null:
+			var seen := state.last_round_events.size()
+			if not state.order_attack_move(unit, target):
+				hud.show_message(state.can_attack_move(unit, target))
+			else:
+				var fought := false
+				for i in range(seen, state.last_round_events.size()):
+					var e: Dictionary = state.last_round_events[i]
+					if str(e.get("kind", "")) == "attack_move_battle" and int(e["unit_id"]) == unit.id:
+						fought = true
+						_show_battle_screen(e["report"])
+						hud.show_message(_battle_text(e["report"]) + _mood_text(seen) + _rival_text(seen))
+				if not fought:
+					var n := state.march_rounds_left(unit)
+					hud.show_message("%s on an attack move: about %d turn%s to reach %s" % [state.unit_label(unit), n, "" if n == 1 else "s", _target_label(unit.attack_to)])
+			_refresh_round()
+			map_view.refresh()
+			if state.get_unit(unit.id) != null:
+				_select(unit.coord, false)
+			else:
+				_deselect()
+		return
 	if action_id == "attack" or action_id == "attack_cancel":
 		var target: Variant = _attack_tile
 		_attack_tile = null
+		map_view.clear_attack_arrow()
 		if action_id == "attack" and unit != null and target != null:
 			var seen := state.last_round_events.size()
 			var report := state.attack(unit, target)
 			if report.is_empty():
 				hud.show_message(state.can_attack(unit, target))
 			else:
+				_show_battle_screen(report)
 				hud.show_message(_battle_text(report) + _mood_text(seen) + _rival_text(seen))
 			_refresh_round()
 			map_view.refresh()
@@ -2270,6 +2437,13 @@ func _show_battle_preview(army, target: Vector2i) -> void:
 	if float(p["wall_damage"]) > 0.0:
 		chips.append({"icon": "walls", "text": "%d" % roundi(float(p["wall_damage"])),
 			"tip": "[b]Wall damage[/b]\nAbout {walls %d} off their [url=term:walls]walls[/url]." % roundi(float(p["wall_damage"]))})
+	var lines: Array = []
+	if p["from"] != army.coord:
+		lines.append("The army steps next to it first.")
+	var cost := state.attack_morale_cost(army)
+	if cost > 0.0:
+		lines.append("Attack %d this turn: costs {morale %d} morale before the fight." % [army.attacks_made + 1, roundi(cost)])
+	map_view.set_attack_arrow([army.coord, p["from"], target])
 	var card := {
 		"title": "Attack %s?" % name,
 		"subtitle": "%s with %d unit%s" % [state.unit_label(army), n, "" if n == 1 else "s"],
@@ -2277,15 +2451,151 @@ func _show_battle_preview(army, target: Vector2i) -> void:
 		"meter": {"label": "Chance to win", "value": float(p["win_chance"]),
 			"tip": UiStyle.term_tip("win_chance") + "\n" + "\n".join(hits)},
 		"chips": chips,
-		"lines": ["The army steps next to it first."] if p["from"] != army.coord else [],
+		"lines": lines,
 	}
+	var r: Dictionary = data.battle.get("repeat_attacks", {})
 	var actions := _dress([
-		{"id": "attack", "label": "Attack", "detail": "Fights it out now. Attacking ends the army's move."},
+		{"id": "attack", "label": "Attack", "detail": "Fights it out now. A win costs %s move, a loss ends the army's move." % UiStyle.num(float(r.get("move_cost", 1.0)))},
 		{"id": "attack_cancel", "label": "Call it off", "detail": "Back to the army's orders."},
 	])
 	map_view.set_highlights([target], ATTACK_COLOR)
 	_actions = actions
 	hud.show_card(card, actions)
+
+
+## The attack move card: `target` is out of reach this turn, so the army can
+## march on it and attack when it gets there. The route and the red arrow
+## show on the map until the player decides.
+func _show_attack_move_card(army, target: Vector2i) -> void:
+	var step: Variant = state._approach_tile(army, target)
+	if step == null:
+		return
+	_attack_tile = target
+	var path: Array = state.march_path(army, step)
+	var sched: Array = state.march_schedule(army, path)
+	var n := state.rounds_to_reach(sched)
+	map_view.set_route(path, sched)
+	map_view.set_attack_arrow([step, target])
+	map_view.set_highlights([target], ATTACK_COLOR)
+	var lines: Array = ["The army marches next to it, then attacks the moment it can.",
+		"About %d turn%s away. If it moves, the army follows; if it's gone, the army stops." % [maxi(n, 1), "" if maxi(n, 1) == 1 else "s"]]
+	var cost := state.attack_morale_cost(army)
+	if cost > 0.0:
+		lines.append("If it attacks this turn, it costs {morale %d} morale (attack %d this turn)." % [roundi(cost), army.attacks_made + 1])
+	var card := {
+		"title": "Attack move on %s?" % _target_label(target),
+		"subtitle": "%s with %d unit%s" % [state.unit_label(army), army.troops.size(), "" if army.troops.size() == 1 else "s"],
+		"role": "combat", "icon": "attack",
+		"lines": lines,
+	}
+	var actions := _dress([
+		{"id": "attack_move", "label": "Attack move", "detail": "March on it and attack on arrival, without asking again."},
+		{"id": "attack_cancel", "label": "Call it off", "detail": "Back to the army's orders."},
+	])
+	_actions = actions
+	hud.show_card(card, actions)
+
+
+## Last turn's fights that touch the player, for the battle screen: your
+## attack moves, and anyone's attacks on you. At most battle_screen
+## max_per_turn (view.json); the rest are in the turn's news.
+func _queue_battles(events: Array) -> void:
+	var cfg: Dictionary = map_view.view_config().get("battle_screen", {})
+	if not bool(cfg.get("enabled", true)):
+		return
+	var cap := int(cfg.get("max_per_turn", 3))
+	for e in events:
+		if not str(e.get("kind", "")) in ["attack_move_battle", "rival_attack", "savage_attack", "mercenary_attack", "city_state_attack"]:
+			continue
+		var r: Dictionary = e.get("report", {})
+		if not r.has("exchanges"):
+			continue  # a piece taken without a fight
+		if int(r.get("attacker_owner", -1)) != 0 and int(r.get("defender_owner", -1)) != 0:
+			continue
+		if _battle_queue.size() >= cap:
+			break
+		_battle_queue.append(r)
+
+
+## Open the battle screen for `report` (GameState.attack) with the horns.
+func _show_battle_screen(report: Dictionary) -> void:
+	if not report.has("exchanges"):
+		return
+	hud.show_battle(battle_info(report))
+	music.play_sfx("battle")
+
+
+## The battle screen's contents for `report`: attackers left, defenders right.
+func battle_info(r: Dictionary) -> Dictionary:
+	var att_owner := int(r.get("attacker_owner", -1))
+	var def_owner := int(r.get("defender_owner", -1))
+	var won: bool = str(r.get("winner", "")) == "attacker"
+	var mine_attacking := att_owner == 0
+	var banner := "Battle"
+	var good := true
+	if mine_attacking:
+		banner = "Victory" if won else "Defeat"
+		good = won
+	elif def_owner == 0:
+		banner = "Defeat" if won else "Held"
+		good = not won
+	var subtitle: PackedStringArray = []
+	if int(r.get("attack_number", 1)) > 1:
+		subtitle.append("Attack %d this turn, paid {morale %d}" % [int(r["attack_number"]), roundi(float(r.get("morale_spent", 0.0)))])
+	subtitle.append("%d exchange%s of blows" % [int(r["exchanges"]), "" if int(r["exchanges"]) == 1 else "s"])
+	var left := _battle_side(r, "attacker", att_owner)
+	var right := _battle_side(r, "defender", def_owner)
+	return {"banner": banner, "good": good,
+		"title": "%s attacked %s" % [str(r.get("attacker_name", "An army")), str(r.get("defender_name", "them"))],
+		"subtitle": " · ".join(subtitle), "left": left, "right": right, "lines": _battle_outcome(r)}
+
+
+func _battle_side(r: Dictionary, role: String, owner: int) -> Dictionary:
+	var f = state.get_faction(owner) if owner >= 0 else null
+	var color := Color.html(f.color_html) if f != null and Color.html_is_valid(f.color_html) else UiStyle.BONE
+	var rows: Array = []
+	for row in r.get(role + "_rows", []):
+		var d: Dictionary = row.duplicate()
+		d["label"] = data.unit_name(str(d.get("type", "")))
+		rows.append(d)
+	var lines: Array = []
+	var morale: Array = r.get(role + "_morale", [])
+	if morale.size() == 2:
+		lines.append("Morale {morale %d} → {morale %d}" % [roundi(float(morale[0])), roundi(float(morale[1]))])
+	var dealt := float(r.get(role + "_dealt", 0.0))
+	lines.append("Dealt {damage %d}, lost %d unit%s" % [roundi(dealt), (r.get(role + "_lost", []) as Array).size(), "" if (r.get(role + "_lost", []) as Array).size() == 1 else "s"])
+	var who := str(r.get(role + "_name", ""))
+	if f != null and f.faction_name != "" and owner != 0:
+		who = "%s (%s)" % [who, f.faction_name]
+	return {"name": who, "color": color, "role": "Attackers" if role == "attacker" else "Defenders", "rows": rows, "lines": lines}
+
+
+## What came of the battle, in plain words for both sides.
+func _battle_outcome(r: Dictionary) -> Array:
+	var out: Array = []
+	var foe := str(r.get("defender_name", "them"))
+	match str(r.get("defender_fate", "")):
+		"fell back":
+			out.append("%s fell back" % foe)
+		"lost", "surrounded":
+			out.append("%s is destroyed" % foe)
+	if r.get("captured", false):
+		out.append("%s is taken" % foe)
+	if r.get("plundered", false):
+		out.append("%s was plundered" % foe)
+	if float(r.get("wall_damage", 0.0)) > 0.0:
+		out.append("{walls %d} off the walls" % roundi(float(r["wall_damage"])))
+	if r.has("food_taken"):
+		out.append("{food %d} taken" % roundi(float(r["food_taken"])))
+	if r.get("lair_cleared", false):
+		out.append("The lair is cleared for good")
+	elif r.get("camp_destroyed", false):
+		out.append("The camp is destroyed")
+	if str(r.get("attacker_fate", "")) == "lost":
+		out.append("%s was wiped out" % str(r.get("attacker_name", "The attacking army")))
+	if int(r.get("units_risen", 0)) > 0:
+		out.append("%d unit%s rose a tier" % [int(r["units_risen"]), "" if int(r["units_risen"]) == 1 else "s"])
+	return out
 
 
 func _target_label(c: Vector2i) -> String:
@@ -2557,6 +2867,14 @@ func _refresh_round() -> void:
 				r["name"] = city.city_name
 				per_city.append(r)
 		hud.show_production(total, per_city)
+		var holdings := {"food": [], "manpower": []}
+		for city in state.cities:
+			if city.owner_id == player.id:
+				holdings["food"].append([city.city_name, city.food])
+				holdings["manpower"].append([city.city_name, city.manpower])
+		for k in Trade.caravans_of(state, player.id):
+			holdings[str(k["good"]) + ":road"] = float(holdings.get(str(k["good"]) + ":road", 0.0)) + float(k["amount"])
+		hud.show_holdings(holdings)
 	hud.show_round("Year %d  ·  Month %d, %s  ·  Turn %d" % [
 		state.year(), state.month_of_year(), data.season_name(state.season()), state.round_number])
 
@@ -2623,6 +2941,16 @@ func _describe_tile(c: Vector2i) -> String:
 			lines.append(_troop_summary(camp.garrison))
 	if tile.savage_spawn and camp == null:
 		lines.append("Savage lair")
+	if tile.deposit != "":
+		var dep: Dictionary = data.deposits.get(tile.deposit, {})
+		var dep_bits: Array = []
+		for k in dep.get("yields", {}):
+			dep_bits.append("{%s +%s}" % [k, UiStyle.num(float(dep["yields"][k]))])
+		var bonus_bits: Array = []
+		for k in dep.get("mine_bonus", {}):
+			bonus_bits.append("{%s +%s}" % [k, UiStyle.num(float(dep["mine_bonus"][k]))])
+		lines.append("%s  ·  %s a turn when worked%s" % [str(dep.get("name", "Deposit")), " ".join(dep_bits),
+			("; a mine adds " + " ".join(bonus_bits)) if not bonus_bits.is_empty() else ""])
 	if tile.is_ravaged():
 		lines.append("Ravaged: %d more season(s)" % tile.ravaged_seasons)
 	var city := state.city_at(c)

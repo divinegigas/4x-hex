@@ -224,8 +224,8 @@ func test_deserts_and_swamps_have_their_own_tiles() -> void:
 	var art := TileArt.new(MapView.load_view_config())
 	for c in [Vector2i(0, 0), Vector2i(1, 0)]:
 		check(art.terrain_sprite("desert", c, false).begins_with("desert_"), "dunes in summer")
-		check(art.terrain_sprite("desert", c, true).begins_with("desert_"), "dunes in winter (no snow on the sand)")
-		check(not art.terrain_sprite("desert", c, true).ends_with("@winter"), "deserts get no snow")
+		check(art.terrain_sprite("desert", c, true).begins_with("desert_"), "dunes in winter")
+		check(art.terrain_sprite("desert", c, true).ends_with("@winter"), "deserts get a light snow (Arlo, Dec 17)")
 		check(art.terrain_sprite("swamp", c, true).ends_with("@winter"), "swamps freeze in winter")
 
 

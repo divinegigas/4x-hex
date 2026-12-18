@@ -32,6 +32,8 @@ var target_camp_id: int = -1
 ## enough food, and where last turn's food came from ("city", "camp", "store"
 ## or "none"; "" before the first supply check).
 var morale: float = 100.0
+## Attacks this army has made this turn (battle.json repeat_attacks).
+var attacks_made: int = 0
 var starving_rounds: int = 0
 var supply: String = ""
 ## Road order (engineers and combat engineers): lay road tile by tile to road_to.
@@ -54,6 +56,11 @@ var road_to: Vector2i = Vector2i.ZERO
 ## March order (build step 5, piece 5): the piece walks toward march_to at
 ## the start of every round until it arrives or the way is blocked.
 var marching: bool = false
+## Attack move (Arlo, Dec 17): march on `attack_to` and attack it on reaching
+## it. attack_unit_id follows an enemy piece that moves (-1 for a city or camp).
+var attack_moving: bool = false
+var attack_to: Vector2i = Vector2i.ZERO
+var attack_unit_id: int = -1
 var march_to: Vector2i = Vector2i.ZERO
 ## Orders for the idle-unit prompt (next-turn button, Dec 17): a held piece
 ## stays put and isn't counted as idle until it is given an order; a skipped

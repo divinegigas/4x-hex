@@ -91,15 +91,21 @@ func test_border_takes_the_nearest_then_best_tile() -> void:
 	var city := state.cities[0]
 	var rich := Vector2i(3, -1)
 	state.map.get_tile(rich).terrain = "hills"
+	# Dec 18: hills give the stone this city lacks, so they come first (borders.diversity).
+	check_eq(state.next_border_tile(city), rich, "the missing stone first")
+	state.grow_border(city)
+	state.map.get_tile(Vector2i(-3, 1)).terrain = "forest"
+	check_eq(state.next_border_tile(city), Vector2i(-3, 1), "then the missing wood")
+	state.grow_border(city)
 	var pick := state.next_border_tile(city)
 	check_eq(Hex.distance(pick, Vector2i.ZERO), 3, "nearest ring first")
-	# A tile the focus scores higher wins among the nearest.
+	# With wood and stone in hand, a tile the focus scores higher wins among the nearest.
 	var best := pick
 	for c in state.border_candidates(city):
 		if Hex.distance(c, Vector2i.ZERO) == 3:
 			check(state.tile_score(city, c) <= state.tile_score(city, best) + 0.0001, "%s beats the pick" % c)
-	# Fill ring 3 tile by tile; only then does ring 4 start.
-	for i in 18:
+	# Fill the rest of ring 3 tile by tile; only then does ring 4 start.
+	for i in 16:
 		check_eq(state.grow_border(city), 1)
 	check_eq(_claimed(state, city.id), 37, "ring 3 full after 18 tiles")
 	check_eq(city.border_radius, 3)

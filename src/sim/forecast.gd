@@ -55,6 +55,22 @@ static func turn_changes(state, owner_id: int) -> Dictionary:
 		if mp > 0.0001:
 			_add(out, "manpower", city.city_name, mp, "population %s × pace, morale and stamina" % _n(city.population))
 
+	# Caravans (src/sim/trade.gd): what unloads next turn, and what standing
+	# routes send off the road (it is in neither city while it travels).
+	for k in state.caravans:
+		if int(k["owner_id"]) != owner_id or int(k["turns_left"]) > 1 or bool(k.get("stuck", false)):
+			continue
+		var to = state.get_city(int(k["to"]))
+		var src = state.get_city(int(k["from"]))
+		if to != null and KEYS.has(str(k["good"])):
+			_add(out, str(k["good"]), to.city_name, float(k["amount"]), "caravan arriving%s" % ((" from " + src.city_name) if src != null else ""))
+	for r in state.trade_routes:
+		if int(r["owner_id"]) != owner_id or not KEYS.has(str(r["good"])):
+			continue
+		var a = state.get_city(int(r["from"]))
+		var b = state.get_city(int(r["to"]))
+		if a != null and b != null:
+			_add(out, str(r["good"]), a.city_name, -float(r["amount"]), "route to %s sets off (up to this much)" % b.city_name)
 	# Building and repairs (GameState._advance_building).
 	for u in state.units:
 		if u.owner_id != owner_id or u.job == "":

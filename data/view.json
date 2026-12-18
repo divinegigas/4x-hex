@@ -135,6 +135,21 @@
     "glow": "#fff1b8",
     "sparks": 18
   },
+  "battle_screen": { "_why": "Battles you fight or that are fought against you open the battle screen with horns and shouting (Arlo, Dec 17). max_per_turn caps the screens at the start of a turn; the rest are in the news.", "enabled": true, "max_per_turn": 3 },
+  "attack_arrow": { "_why": "The red arrow before you confirm an attack, and for an army on an attack move (Arlo, Dec 17).", "color": "#d8312a", "width": 7.0, "head": 0.42, "stop_short": 0.28, "pulse_hz": 1.2 },
+  "improvement_rise": {
+    "_why": "Arlo, Dec 17: when an improvement finishes at the start of a turn the builder steps away and the tile rises off the map, turns into the new improvement and drops back. lift_time, hang, drop_time in seconds; height and the dust spread in tile sizes; grow: how much bigger the tile looks at the top; stagger: seconds between several finishing in one turn.",
+    "enabled": true,
+    "lift_time": 0.5,
+    "hang": 0.3,
+    "drop_time": 0.45,
+    "height": 0.8,
+    "grow": 0.06,
+    "stagger": 0.25,
+    "socket_color": "#120d0a",
+    "glow": "#fff1b8",
+    "dust": "#b49a78"
+  },
   "merged_label": {
     "_why": "The merged building's own name (Large farm, Sawmill) on a small plate under it, hidden when zoomed far out.",
     "enabled": true,
@@ -233,6 +248,11 @@
     "lake": "#8fa6bb",
     "river": "#d8e0e6",
     "mountains": "#b8b0c4"
+  },
+  "deposits": {
+    "_notes": "Dec 18: the mark drawn on a deposit tile (data/deposits.json). offset: from the tile centre in hex sizes (y before the iso squash); size: one nugget's radius in hex sizes; nuggets: [x, y, scale] in nugget radii.",
+    "gold": {"color": "#e8b84a", "shade": "#7a5418", "shine": "#fff0b0", "offset": [0.18, 0.32], "size": 0.11,
+      "nuggets": [[-0.9, 0.2, 0.8], [0.8, 0.3, 0.75], [0.0, -0.35, 1.0], [-0.2, 0.55, 0.6]]}
   },
   "swamp_fx": {
     "_notes": "Swamp fog and gas (Arlo, Dec 17). Every swamp tile gets a low purple haze (the mist cloud of river_falls, fog_color at fog_alpha, fog_width and fog_height in hex sizes, fog_rise lifts it; winter_fog scales the alpha in winter) and gas bubbles that swell and burst on its pools (bubble_color at bubble_alpha, bubble_speed cycles a second; none in winter, when the pools freeze). pools: for each swamp sprite, [x, y, radius] of each pool from the tile centre in hex sizes (from tools/kaykit_bake.json terrain_tiles.swamp, divided by the KayKit hex radius 1.1547). Drawn in the terrain bands by terrain.gdshader, so they cost nothing per frame.",

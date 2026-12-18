@@ -40,6 +40,9 @@ var city_states: Dictionary = {}
 var rivals: Dictionary = {}
 ## market.json: buying and selling goods for gold (src/sim/market.gd).
 var market: Dictionary = {}
+## trade.json: caravans between your own cities (src/sim/trade.gd).
+var trade: Dictionary = {}
+var deposits: Dictionary = {}
 ## new_game.json: the choices on the New game screen (map size, rivals, city
 ## states, savages); src/sim/game_options.gd applies them.
 var new_game: Dictionary = {}
@@ -82,6 +85,8 @@ func _init(data_dir: String = "res://data") -> void:
 	city_states = _load_json(data_dir.path_join("city_states.json"))
 	rivals = _load_json(data_dir.path_join("rivals.json"))
 	market = _load_json(data_dir.path_join("market.json"))
+	trade = _load_json(data_dir.path_join("trade.json"))
+	deposits = _load_json(data_dir.path_join("deposits.json"))
 	new_game = _load_json(data_dir.path_join("new_game.json"))
 	improvement_doc = _load_json(data_dir.path_join("improvements.json"))
 	improvements = improvement_doc.get("improvements", {})
@@ -674,6 +679,11 @@ func _validate() -> void:
 	_validate_city_states(errors)
 	_validate_rivals(errors)
 	_validate_market(errors)
+	for g in trade.get("goods", []):
+		if not ["food", "manpower"].has(g):
+			errors.append("trade.json: caravans carry food and manpower, not '%s'" % g)
+	if int(trade.get("tiles_per_turn", 0)) < 1 or int(trade.get("lot", 0)) < 1:
+		errors.append("trade.json: tiles_per_turn and lot must be at least 1")
 	if float(battle.get("break_share", 0.4)) < 0.0 or float(battle.get("break_share", 0.4)) >= 1.0:
 		errors.append("battle.json: break_share must be from 0 up to (not including) 1")
 	for side in battle.get("season", {}):

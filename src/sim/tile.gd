@@ -28,6 +28,8 @@ var merged: String = ""
 var merge_key: Vector2i = Vector2i.ZERO
 ## Savage lair: savages spawn here (build step 9).
 var savage_spawn: bool = false
+## A resource deposit on this tile ("gold", or ""); data/deposits.json (Dec 18).
+var deposit: String = ""
 ## Faction whose road runs over this tile (build step 6), or -1 for none.
 var road_owner: int = -1
 ## Seasons of reduced yield left after pillaging or ravaging.
@@ -80,6 +82,14 @@ func stats(data, season_id: String) -> Dictionary:
 			var mult: float = data.merge_output(merged)
 			for k in adds:
 				out[k] = float(out.get(k, 0.0)) + float(adds[k]) * mult
+	if deposit != "":
+		var extra: Dictionary = data.deposits.get(deposit, {}).get("yields", {})
+		for k in extra:
+			out[k] = float(out.get(k, 0.0)) + float(extra[k])
+		if improvement == "mine":
+			var bonus: Dictionary = data.deposits.get(deposit, {}).get("mine_bonus", {})
+			for k in bonus:
+				out[k] = float(out.get(k, 0.0)) + float(bonus[k])
 	out["passable"] = bool(out.get("passable", true))
 
 	var move_mult: float = data.season_value(season_id, "movement_cost", 1.0)

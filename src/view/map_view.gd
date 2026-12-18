@@ -56,6 +56,9 @@ var _highlight_groups: Array = []
 ## Route preview for march orders: tiles in order and, per tile, the round
 ## the piece gets there (1 = this round). Empty when none is shown.
 var _route: Array = []
+## The red attack arrow (Arlo, Dec 17): tiles from the army to its target.
+var _attack_arrow: Array = []
+var _arrow_t: float = 0.0
 var _route_rounds: Array = []
 ## The citizens tab: for each tile the city can work, [coord, yields, worked].
 ## Each tile shows what it makes as icons (one per whole unit) and a dark
@@ -97,6 +100,14 @@ var _city_owner := {}
 var _city_tier := {}
 var _tiers_known := false
 var _ripple: RippleLayer
+var _rise: RiseLayer
+## Tiles whose finished improvement is rising out of the map: the band draws
+## an empty socket there and the builder on it is hidden until it lands.
+var _rise_hold := {}
+## Finished improvements waiting for a season change to end: [coord, delay].
+var _rise_queue: Array = []
+## Set while building the rising tile's own meshes, so they show the tile.
+var _rise_meshing := false
 ## River waterfalls (Arlo, Dec 15; view.json river_falls). coord -> the height a
 ## river tile is drawn at; upper tile -> [[side, drop in pixels], ...] for each
 ## waterfall down its wall; lower tile -> [side, ...] where a fall lands (foam).
@@ -255,6 +266,62 @@ class RippleLayer extends Node2D:
 				draw_mesh(e[3], view.atlas, Transform2D(0.0, Vector2(0.0, -up)), Color(shade, shade, shade))
 
 
+## A finished improvement rising out of the map (Arlo, Dec 17: "the builder
+## should temporary disappear, and a animation should play where the tile
+## raises off the map and is replaced by the new improvement"). The tile lifts
+## out of a dark socket, turns into its new look at the top with a burst of
+## light, then drops back into place with a puff of dust. Settings: view.json
+## improvement_rise. The burst and dust are drawn on the overlay.
+class RiseLayer extends Node2D:
+	var view
+	## Each: {"c": coord, "t": seconds (negative while waiting its turn),
+	## "center": Vector2, "old": ArrayMesh, "new": ArrayMesh}
+	var rises: Array = []
+	var lift_time := 0.5
+	var hang := 0.3
+	var drop_time := 0.45
+	var height := 28.0
+	var grow := 0.06
+
+	func busy() -> bool:
+		return not rises.is_empty()
+
+	func duration() -> float:
+		return lift_time + hang + drop_time
+
+	## The moment the old look turns into the new one.
+	func swap_time() -> float:
+		return lift_time + hang * 0.5
+
+	## How high the tile is at time `t`, 0..1 of `height`.
+	func rise_of(t: float) -> float:
+		if t <= 0.0:
+			return 0.0
+		if t < lift_time:
+			var k := t / lift_time
+			return 1.0 - (1.0 - k) * (1.0 - k)  # quick out of the socket, slowing at the top
+		if t < lift_time + hang:
+			return 1.0 + 0.04 * sin((t - lift_time) / hang * PI)
+		var f := clampf((t - lift_time - hang) / drop_time, 0.0, 1.0)
+		return 1.0 - f * f  # falls back faster and faster
+
+	func _draw() -> void:
+		for r in rises:
+			var t := float(r["t"])
+			if t <= 0.0:
+				continue
+			var mesh: ArrayMesh = r["old"] if t < swap_time() else r["new"]
+			if mesh == null:
+				continue
+			var k := rise_of(t)
+			var c: Vector2 = r["center"]
+			var s := 1.0 + grow * k
+			var up := height * k
+			var xf := Transform2D(Vector2(s, 0.0), Vector2(0.0, s), Vector2(c.x - s * c.x, c.y - s * c.y - up))
+			var glow := 1.0 + 0.6 * maxf(0.0, 1.0 - absf(t - swap_time()) / 0.18)
+			draw_mesh(mesh, view.atlas, xf, Color(glow, glow, glow * 0.9))
+
+
 ## Everything above the terrain.
 class Overlay extends Node2D:
 	var view
@@ -326,7 +393,7 @@ func bind(game_state: GameState) -> void:
 		remove_child(b)
 		b.queue_free()
 	_bands.clear()
-	for n in [_overlay, _borders, _fog, _flip, _ripple]:
+	for n in [_overlay, _borders, _fog, _flip, _ripple, _rise]:
 		if n != null:
 			remove_child(n)
 			n.queue_free()
@@ -368,6 +435,20 @@ func bind(game_state: GameState) -> void:
 	_ripple.tile_time = float(rc.get("tile_time", 0.45))
 	_ripple.brighten = float(rc.get("brighten", 0.12))
 	add_child(_ripple)
+	_rise = RiseLayer.new()
+	_rise.view = self
+	_rise.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	_rise.material = _terrain_material()
+	_rise.visible = false
+	var ic: Dictionary = _cfg.get("improvement_rise", {})
+	_rise.lift_time = float(ic.get("lift_time", 0.5))
+	_rise.hang = float(ic.get("hang", 0.3))
+	_rise.drop_time = float(ic.get("drop_time", 0.45))
+	_rise.height = layout.size * float(ic.get("height", 0.55))
+	_rise.grow = float(ic.get("grow", 0.06))
+	add_child(_rise)
+	_rise_hold.clear()
+	_rise_queue.clear()
 	_city_tier.clear()
 	_tiers_known = false
 	_ripple_queue.clear()
@@ -776,6 +857,10 @@ var _flip_max_step := 1.0 / 30.0
 func _process(delta: float) -> void:
 	_step_ripple(delta)
 	_step_merge_fx(delta)
+	_step_rise(delta)
+	if not _attack_arrow.is_empty() and _overlay != null:
+		_arrow_t += delta
+		_overlay.queue_redraw()
 	var z := get_viewport().get_canvas_transform().get_scale().x
 	if absf(z - _last_zoom) > 0.002:
 		_last_zoom = z
@@ -823,7 +908,7 @@ func _band_signature(band: TerrainBand, season: String) -> int:
 	var parts := PackedStringArray([season])
 	for c in band.coords:
 		var t = state.map.tiles[c]
-		parts.append("%s%d%s%s%d%d%d%d%d" % [t.terrain, t.owner_id, t.improvement, t.merged, int(t.ravaged_seasons > 0), int(_city_owner.get(c, -1)) * 8 + int(_city_tier.get(c, 0)), t.road_owner, int(_camp_owner.get(c, -1)), int(_merge_hold.has(c))])
+		parts.append("%s%d%s%s%d%d%d%d%d" % [t.terrain, t.owner_id, t.improvement, t.merged, int(t.ravaged_seasons > 0), int(_city_owner.get(c, -1)) * 8 + int(_city_tier.get(c, 0)), t.road_owner, int(_camp_owner.get(c, -1)), int(_merge_hold.has(c)) + 2 * int(_rise_hold.has(c))])
 	return "".join(parts).hash()
 
 
@@ -899,6 +984,29 @@ func set_route(path: Array, rounds: Array) -> void:
 	_route = path.duplicate()
 	_route_rounds = rounds.duplicate()
 	_redraw_overlay()
+
+
+## Show the red attack arrow along `points` (the army's tile first, the
+## target last); the arrowhead lands on the target.
+func set_attack_arrow(points: Array) -> void:
+	var pts: Array = []
+	for c in points:
+		if pts.is_empty() or pts[-1] != c:
+			pts.append(c)
+	_attack_arrow = pts if pts.size() > 1 else []
+	_arrow_t = 0.0
+	_redraw_overlay()
+
+
+func clear_attack_arrow() -> void:
+	if _attack_arrow.is_empty():
+		return
+	_attack_arrow.clear()
+	_redraw_overlay()
+
+
+func attack_arrow() -> Array:
+	return _attack_arrow.duplicate()
 
 
 func clear_route() -> void:
@@ -1586,6 +1694,11 @@ func _build_band_mesh(coords: Array[Vector2i], season: String, ranges = null) ->
 			tint = tint.darkened(_ravaged_darken)
 		var wall := state.data.terrain_color(tile.terrain, season).darkened(0.35).lerp(_wall_color, _wall_mix)
 		var w: Array = geometry.walls[c]
+		if _rise_hold.has(c) and not _rise_meshing:
+			_add_rise_socket(verts, uvs, cols, c, wall, white_uv)
+			if ranges != null and verts.size() > first:
+				ranges[c] = Vector2i(first, verts.size())
+			continue
 		_add_poly_uv(verts, uvs, cols, w[0], wall.darkened(_shade_left), white_uv)
 		_add_poly_uv(verts, uvs, cols, w[1], wall.darkened(_shade_right), white_uv)
 		var center: Vector2 = geometry.centers[c]
@@ -1925,6 +2038,32 @@ func _draw_glyphs(canvas: CanvasItem, coords: Array[Vector2i]) -> void:
 			canvas.draw_line(center + Vector2(-sx, sy), center + Vector2(sx, -sy), RAVAGED_COLOR, 3.0)
 		if tile.savage_spawn and art.lair_sprite(c) == "":
 			_draw_lair(canvas, center)
+		if tile.deposit != "":
+			_draw_deposit(canvas, center, tile.deposit)
+
+
+## A deposit's mark (Dec 18): a little heap of nuggets on the front of the tile,
+## look in view.json deposits.<kind>. Drawn, not baked, so the atlas stays the same.
+func _draw_deposit(canvas: CanvasItem, center: Vector2, kind: String) -> void:
+	var cfg: Dictionary = _cfg.get("deposits", {}).get(kind, {})
+	var col := Color(str(cfg.get("color", "#e8b84a")))
+	var dark := Color(str(cfg.get("shade", "#7a5418")))
+	var shine := Color(str(cfg.get("shine", "#fff0b0")))
+	var off: Array = cfg.get("offset", [0.18, 0.32])
+	var base := center + Vector2(float(off[0]), float(off[1]) * layout.y_scale) * layout.size
+	var r := float(cfg.get("size", 0.11)) * layout.size
+	var spots: Array = cfg.get("nuggets", [[-0.9, 0.2, 0.8], [0.8, 0.3, 0.75], [0.0, -0.35, 1.0], [-0.2, 0.55, 0.6]])
+	for n in spots:
+		var p := base + Vector2(float(n[0]), float(n[1]) * layout.y_scale) * r
+		var s := float(n[2]) * r
+		var poly := PackedVector2Array([p + Vector2(-s, 0.1 * s), p + Vector2(-0.4 * s, -0.75 * s), p + Vector2(0.55 * s, -0.6 * s),
+			p + Vector2(s, 0.05 * s), p + Vector2(0.35 * s, 0.6 * s), p + Vector2(-0.6 * s, 0.55 * s)])
+		canvas.draw_colored_polygon(poly, dark)
+		var inner := PackedVector2Array()
+		for q in poly:
+			inner.append(p + (q - p) * 0.78 + Vector2(0, -0.08 * s))
+		canvas.draw_colored_polygon(inner, col)
+		canvas.draw_circle(p + Vector2(-0.25 * s, -0.35 * s), 0.18 * s, shine)
 
 
 func _draw_overlay(canvas: CanvasItem) -> void:
@@ -1963,6 +2102,8 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 
 	var badges: Array = []
 	for u in state.units:
+		if _rise_hold.has(u.coord) and bool(state.data.unit_type(u.type_id).get("builds", false)):
+			continue  # the builder steps away while the finished tile rises
 		var at: Vector2 = geometry.centers[u.coord]
 		var role := TileArt.unit_role(u.type_id, state.data.unit_type(u.type_id))
 		var role_col := _role_color(role)
@@ -2005,11 +2146,14 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 			_draw_cut_mark(canvas, c)
 	_draw_merged_labels(canvas, zoom)
 	_draw_merge_fx(canvas)
+	_draw_rise_fx(canvas)
 	for city in state.cities:
 		if geometry.centers.has(city.coord):
 			_draw_city_banner(canvas, city, zoom)
 	if _route.size() > 1:
 		_draw_route(canvas)
+	if _attack_arrow.size() > 1:
+		_draw_attack_arrow(canvas)
 
 	if has_hover and geometry.tops.has(hovered) and not (has_selection and hovered == selected):
 		var hv: PackedVector2Array = geometry.tops[hovered]
@@ -2130,6 +2274,39 @@ func _draw_route(canvas: CanvasItem) -> void:
 		var wait := int(_route_rounds[i]) - 1
 		if wait >= 1:
 			_draw_count(canvas, at + Vector2(6, -6), str(wait), col)
+
+
+## The red attack arrow: a thick line from the army through any approach tile,
+## ending in a head that stops short of the target's centre, with a slow pulse
+## so it reads as an order still waiting for the yes.
+func _draw_attack_arrow(canvas: CanvasItem) -> void:
+	var cfg: Dictionary = _cfg.get("attack_arrow", {})
+	var col := _cfg_color_in("attack_arrow", "color", Color("#d8312a"))
+	var width := float(cfg.get("width", 7.0))
+	var pts := PackedVector2Array()
+	for c in _attack_arrow:
+		if not geometry.centers.has(c):
+			return
+		pts.append(geometry.centers[c])
+	var tip := pts[-1]
+	var prev := pts[-2]
+	var dir := (tip - prev).normalized()
+	var head := layout.size * float(cfg.get("head", 0.42))
+	var end := tip - dir * layout.size * float(cfg.get("stop_short", 0.28))
+	pts[-1] = end - dir * head * 0.6
+	var pulse := 0.75 + 0.25 * sin(_arrow_t * TAU * float(cfg.get("pulse_hz", 1.2)))
+	var lit := Color(col.r, col.g, col.b, col.a * pulse)
+	canvas.draw_polyline(pts, Color(0, 0, 0, 0.55), width + 4.0, true)
+	canvas.draw_polyline(pts, lit, width, true)
+	var side := Vector2(-dir.y, dir.x)
+	var tri := PackedVector2Array([end, end - dir * head + side * head * 0.6, end - dir * head - side * head * 0.6])
+	var shadow := PackedVector2Array([tri[0] + dir * 2.0, tri[1] - dir * 1.5 + side * 2.0, tri[2] - dir * 1.5 - side * 2.0])
+	canvas.draw_colored_polygon(shadow, Color(0, 0, 0, 0.55))
+	canvas.draw_colored_polygon(tri, lit)
+	if geometry.tops.has(_attack_arrow[-1]):
+		var ring: PackedVector2Array = geometry.tops[_attack_arrow[-1]].duplicate()
+		ring.append(ring[0])
+		canvas.draw_polyline(ring, Color(col.r, col.g, col.b, 0.5 + 0.4 * pulse), 2.5)
 
 
 ## A military camp (build step 5): the tent figure behind anything standing
@@ -2481,9 +2658,11 @@ func play_merge(c: Vector2i) -> void:
 	if members.size() != 3:
 		return
 	var tile = state.map.get_tile(c)
+	var wait := 0.0
 	for m in members:
 		_merge_hold[m] = true
-	_merge_fx.append({"members": members, "merged": tile.merged, "t": 0.0, "swapped": false})
+		wait = maxf(wait, rise_left(m))  # a tile rising first lands, then the merge plays
+	_merge_fx.append({"members": members, "merged": tile.merged, "t": -wait, "swapped": false})
 	refresh()
 
 
@@ -2540,7 +2719,7 @@ func _draw_merge_fx(canvas: CanvasItem) -> void:
 	for fx in _merge_fx:
 		var t := float(fx["t"])
 		var members: Array = fx["members"]
-		if not geometry.tops.has(members[0]):
+		if t < 0.0 or not geometry.tops.has(members[0]):
 			continue
 		var owner: int = state.map.get_tile(members[0]).owner_id
 		var heat := 0.0  # how gold everything is, 0..1
@@ -2586,6 +2765,164 @@ func _draw_merge_fx(canvas: CanvasItem) -> void:
 			var spark := glow
 			spark.a = heat * (1.0 - life)
 			canvas.draw_circle(p - Vector2(0, life * layout.size * 1.1), 1.2 + 1.8 * (1.0 - life), spark)
+
+
+# --- Finished improvements rising out of the map (Arlo, Dec 17) ---
+
+## The empty socket a rising tile leaves: its walls darkened and a dark pit
+## where its top was.
+func _add_rise_socket(verts: PackedVector2Array, uvs: PackedVector2Array, cols: PackedColorArray, c: Vector2i, wall: Color, white_uv: Vector2) -> void:
+	var cfg: Dictionary = _cfg.get("improvement_rise", {})
+	var pit := Color(str(cfg.get("socket_color", "#120d0a")))
+	var w: Array = geometry.walls[c]
+	_add_poly_uv(verts, uvs, cols, w[0], wall.darkened(0.6), white_uv)
+	_add_poly_uv(verts, uvs, cols, w[1], wall.darkened(0.7), white_uv)
+	var top: PackedVector2Array = geometry.tops[c]
+	_add_poly_uv(verts, uvs, cols, top, pit, white_uv)
+	var center: Vector2 = geometry.centers[c]
+	var inner := PackedVector2Array()
+	for p in top:
+		inner.append(center + (p - center) * 0.7)
+	_add_poly_uv(verts, uvs, cols, inner, pit.darkened(0.5), white_uv)
+
+
+## Play the rise on a tile whose improvement just finished. `delay` seconds
+## before it starts (several finishing in one turn go one after another).
+## Returns the seconds until it has landed, 0 when it doesn't play.
+func play_rise(c: Vector2i, delay: float = 0.0) -> float:
+	if state == null or _rise == null or not bool(_cfg.get("improvement_rise", {}).get("enabled", true)):
+		return 0.0
+	if not geometry.centers.has(c) or _rise_hold.has(c):
+		return 0.0
+	var tile = state.map.get_tile(c)
+	if tile == null or tile.improvement == "":
+		return 0.0
+	_rise_hold[c] = true
+	var season_busy := _wave_old != "" or (_flip != null and _flip.visible) or not _flip_queue.is_empty()
+	if season_busy:
+		_rise_queue.append([c, delay])
+	else:
+		_start_rise(c, delay)
+	refresh()
+	return delay + _rise.duration()
+
+
+func _start_rise(c: Vector2i, delay: float) -> void:
+	var tile = state.map.get_tile(c)
+	var one: Array[Vector2i] = [c]
+	var season := state.season()
+	var imp: String = tile.improvement
+	var merged: String = tile.merged
+	_rise_meshing = true
+	tile.merged = ""  # the building alone; a merge plays after it lands
+	var fresh := _build_band_mesh(one, season)
+	tile.improvement = ""
+	var before := _build_band_mesh(one, season)
+	tile.improvement = imp
+	tile.merged = merged
+	_rise_meshing = false
+	_rise.rises.append({"c": c, "t": -delay, "center": geometry.centers[c], "old": before, "new": fresh})
+	_rise.visible = true
+
+
+## Seconds until the tile at `c` has finished rising, 0 when it isn't.
+func rise_left(c: Vector2i) -> float:
+	if not _rise_hold.has(c) or _rise == null:
+		return 0.0
+	for r in _rise.rises:
+		if r["c"] == c:
+			return maxf(0.0, _rise.duration() - float(r["t"]))
+	for q in _rise_queue:
+		if q[0] == c:
+			return float(q[1]) + _rise.duration()
+	return _rise.duration()
+
+
+## Seconds between several tiles that finish in the same turn.
+func rise_stagger() -> float:
+	return float(_cfg.get("improvement_rise", {}).get("stagger", 0.25))
+
+
+## True while a tile is rising or waiting to (tests and tools).
+## data/view.json as loaded.
+func view_config() -> Dictionary:
+	return _cfg
+
+
+## True while a season flip or a rising tile is playing, so screens that
+## cover the map (the battle screen) can wait for it.
+func effects_busy() -> bool:
+	return rise_active() or _flip_target != "" or not _flip_wanted.is_empty() or (_flip != null and _flip.visible)
+
+
+func rise_active() -> bool:
+	return not _rise_hold.is_empty()
+
+
+func _step_rise(delta: float) -> void:
+	if _rise == null:
+		return
+	if not _rise_queue.is_empty():
+		var season_busy := _wave_old != "" or (_flip != null and _flip.visible) or not _flip_queue.is_empty()
+		if not season_busy:
+			for q in _rise_queue:
+				_start_rise(q[0], float(q[1]))
+			_rise_queue.clear()
+	if not _rise.busy():
+		return
+	var landed := false
+	for r in _rise.rises:
+		r["t"] = float(r["t"]) + minf(delta, 0.05)
+		if float(r["t"]) >= _rise.duration():
+			_rise_hold.erase(r["c"])
+			landed = true
+	_rise.rises = _rise.rises.filter(func(r) -> bool: return float(r["t"]) < _rise.duration())
+	_rise.visible = _rise.busy()
+	_rise.queue_redraw()
+	if landed:
+		refresh()
+	elif _overlay != null:
+		_overlay.queue_redraw()
+
+
+## The light at the top when the old look turns into the new one, and the
+## puff of dust where the tile lands. Drawn on the overlay, over the tile.
+func _draw_rise_fx(canvas: CanvasItem) -> void:
+	if _rise == null or not _rise.busy():
+		return
+	var cfg: Dictionary = _cfg.get("improvement_rise", {})
+	var glow := Color(str(cfg.get("glow", "#fff1b8")))
+	var dust := Color(str(cfg.get("dust", "#b49a78")))
+	var size := layout.size
+	for r in _rise.rises:
+		var t := float(r["t"])
+		if t <= 0.0:
+			continue
+		var c: Vector2 = r["center"]
+		# Burst of light at the swap.
+		var since := t - _rise.swap_time()
+		if since > -0.12 and since < 0.45:
+			var k := clampf((since + 0.12) / 0.57, 0.0, 1.0)
+			var at := c - Vector2(0.0, _rise.height * _rise.rise_of(t))
+			var ring := glow
+			ring.a = 0.9 * (1.0 - k)
+			canvas.draw_arc(at, size * (0.25 + 0.75 * k), 0.0, TAU, 32, ring, 2.0 + 3.0 * (1.0 - k))
+			for i in 10:
+				var ang := TAU * float(i) / 10.0 + 0.3
+				var d := size * (0.2 + 0.8 * k)
+				var mote := glow
+				mote.a = 1.0 - k
+				canvas.draw_circle(at + Vector2(cos(ang), sin(ang) * 0.55) * d - Vector2(0.0, size * 0.4 * k), 1.5 + 2.0 * (1.0 - k), mote)
+		# Dust where it lands.
+		var landed := t - (_rise.lift_time + _rise.hang + _rise.drop_time * 0.85)
+		if landed > 0.0:
+			var k2 := clampf(landed / (_rise.drop_time * 0.15 + 0.35), 0.0, 1.0)
+			for i in 12:
+				var ang := TAU * float(i) / 12.0
+				var d := size * (0.7 + 0.5 * k2)
+				var puff := dust
+				puff.a = 0.55 * (1.0 - k2)
+				canvas.draw_circle(c + Vector2(cos(ang), sin(ang) * 0.5) * d - Vector2(0.0, size * 0.15 * k2), size * (0.08 + 0.1 * k2), puff)
 
 
 ## The name of each merged building on a small plate under it ("Large farm",

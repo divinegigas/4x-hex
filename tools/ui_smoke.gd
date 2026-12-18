@@ -6,6 +6,7 @@
 extends SceneTree
 
 const UiStyle = preload("res://src/ui/ui_style.gd")
+const Hex = preload("res://src/sim/hex.gd")
 
 var main: Node
 var out_dir := "/tmp/ui_shots"
@@ -46,8 +47,10 @@ func _initialize() -> void:
 			main.hud.open_city_tab("economics")
 			main._on_city_action("sell:wood", main.state.cities[0])
 			main.hud.open_city_tab("economics")],
+		["city_stores", _stores],
 		["settler", _settler],
 		["engineer", _engineer],
+		["improvement_rise", _rise],
 		["army", _army],
 		["army_tip_health", _tip_health],
 		["army_lieutenant", _lieutenant],
@@ -58,6 +61,9 @@ func _initialize() -> void:
 			_open_tip_on(main.hud._top_bar.get_child(0).get_child(6))],  # after manpower
 		["nested_tip", _tip_nested],
 		["battle", _battle],
+		["battle_screen", _battle_screen],
+		["attack_move_card", _attack_move_card],
+		["attack_moving", _attack_moving],
 		["message", _message],
 		["city_military", _city_military],
 		["merc_card", _merc_card],
@@ -129,6 +135,57 @@ func _engineer() -> void:
 	main._select(u.coord, false)
 
 
+## A second city joined by road, a caravan on the way and the Stores tab.
+func _stores() -> void:
+	var s = main.state
+	var cap = s.cities[0]
+	var target := Vector2i(999, 999)
+	for c in Hex.ring(cap.coord, 5):
+		if s.is_walkable(c) and s.city_at(c) == null:
+			target = c
+			break
+	if target.x == 999:
+		print("stores: no site for a second city")
+		return
+	var prev := {cap.coord: cap.coord}
+	var open: Array[Vector2i] = [cap.coord]
+	var i := 0
+	while i < open.size() and not prev.has(target):
+		var c: Vector2i = open[i]
+		i += 1
+		for n in Hex.neighbors(c):
+			if not prev.has(n) and s.is_walkable(n) and Hex.distance(n, cap.coord) <= 7:
+				prev[n] = c
+				open.append(n)
+	var second = s.found_city(0, target, "Greyhollow")
+	var step: Vector2i = prev.get(target, cap.coord)
+	while step != cap.coord:
+		s.map.get_tile(step).road_owner = 0
+		step = prev[step]
+	cap.food = maxf(cap.food, 30.0)
+	print("stores: road ", main.Trade.road_distance(s, cap, second), " send ", main.Trade.send(s, cap, second, "food", 10.0), " route ", main.Trade.add_route(s, cap, second, "food", 5.0))
+	main.map_view.refresh()
+	main._refresh_round()
+	main._select(cap.coord, false)
+	if not main.hud.city_screen_open():
+		main._select(cap.coord, true)
+	main.hud.open_city_tab("stores")
+
+
+## A finished farm rising out of the map (Dec 17), caught mid-lift.
+func _rise() -> void:
+	var s = main.state
+	var city = s.cities[0]
+	for n in Hex.within(city.coord, 2):
+		var t = s.map.get_tile(n)
+		if t != null and t.improvement == "" and s.can_place_improvement(city, "farm", n) == "":
+			s.place_improvement(city, "farm", n)
+			main._deselect()
+			print("rise plays: ", main.map_view.play_rise(n) > 0.0, " ", main.map_view.rise_active())
+			return
+	print("rise: no farm tile near the capital")
+
+
 func _army() -> void:
 	var s = main.state
 	var city = s.cities[0]
@@ -145,6 +202,7 @@ func _army() -> void:
 	main.hud.show_resources({"gold": 120, "wood": 40, "stone": 12, "food": 30, "manpower": 4},
 		main.Forecast.turn_changes(s, 0))
 	print("card shown: ", main.hud.card_shown())
+	print("cavalry: ", UiStyle.plain(main._unit_tooltip("cavalry", 1)), " | infantry: ", UiStyle.plain(main._unit_tooltip("infantry", 1)))
 	print(UiStyle.plain(main.hud.resource_tip("gold")))
 	print(UiStyle.plain(main.hud.resource_tip("food")))
 
@@ -221,6 +279,45 @@ func _battle() -> void:
 		main._show_battle_preview(army, targets[0])
 	else:
 		print("no attack target")
+
+
+func _battle_screen() -> void:
+	print("arrow before attack: ", main.map_view.attack_arrow().size())
+	main._on_action("attack")
+	print("battle screen: ", main.hud.battle_open(), " ", main.hud.battle_info().get("banner", ""),
+		" rows ", (main.hud.battle_info().get("left", {}).get("rows", []) as Array).size(), "/", (main.hud.battle_info().get("right", {}).get("rows", []) as Array).size(),
+		" sound ", main.music.sfx_stream("battle") != null)
+
+
+func _attack_move_card() -> void:
+	main.hud.hide_battle()
+	var s = main.state
+	if s.get_unit(army.id) == null:
+		print("army lost, no attack move")
+		return
+	army.moves_left = s.unit_max_moves(army)
+	var far: Variant = null
+	for c in Hex.ring(army.coord, 5):
+		var t = s.map.get_tile(c)
+		if t != null and s.unit_at(c) == null and s.city_at(c) == null and t.stats(s.data, s.season())["passable"] and s.find_path(army.coord, c, [], 0, "army").size() > 0:
+			far = c
+			break
+	if far == null:
+		print("no room for a far target")
+		return
+	var enemy = s.debug_spawn_enemy_army(far, 2)
+	enemy.coord = far
+	main.map_view.refresh()
+	main._select(army.coord, false)
+	print("attack move why: '", s.can_attack(army, far), "' / '", s.can_attack_move(army, far), "'")
+	main._show_attack_move_card(army, far)
+	print("attack move arrow: ", main.map_view.attack_arrow().size())
+
+
+func _attack_moving() -> void:
+	main._on_action("attack_move")
+	print("attack moving: ", army.attack_moving, " marching ", army.marching, " arrow ", main.map_view.attack_arrow().size())
+	print(main.hud.message_text())
 
 
 func _message() -> void:
