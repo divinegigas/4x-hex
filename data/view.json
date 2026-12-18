@@ -234,6 +234,19 @@
     "river": "#d8e0e6",
     "mountains": "#b8b0c4"
   },
+  "swamp_fx": {
+    "_notes": "Swamp fog and gas (Arlo, Dec 17). Every swamp tile gets a low purple haze (the mist cloud of river_falls, fog_color at fog_alpha, fog_width and fog_height in hex sizes, fog_rise lifts it; winter_fog scales the alpha in winter) and gas bubbles that swell and burst on its pools (bubble_color at bubble_alpha, bubble_speed cycles a second; none in winter, when the pools freeze). pools: for each swamp sprite, [x, y, radius] of each pool from the tile centre in hex sizes (from tools/kaykit_bake.json terrain_tiles.swamp, divided by the KayKit hex radius 1.1547). Drawn in the terrain bands by terrain.gdshader, so they cost nothing per frame.",
+    "fog_color": "#8a5cc4",
+    "fog_alpha": 0.5,
+    "fog_width": 1.35,
+    "fog_height": 0.85,
+    "fog_rise": 0.12,
+    "winter_fog": 0.5,
+    "bubble_color": "#dcc0ff",
+    "bubble_alpha": 0.95,
+    "bubble_speed": 0.35,
+    "pools": {"swamp_a": [[-0.26, -0.173, 0.28], [0.303, 0.26, 0.221]], "swamp_b": [[0.087, -0.303, 0.309], [-0.346, 0.303, 0.177]]}
+  },
   "citizen_view": {
     "_notes": "The city's Citizens tab on the map (Arlo, Dec 17). Every tile the city can work shows what a citizen makes there as icons, one per whole unit (at least one), up to max_icons in rows of per_row; icon_size and the offsets are in hex sizes, icon_rise lifts the rows above the tile centre. A dark circle (circle_radius, circle_alpha) sits at circle_offset in the tile's lower left; a golden figure (worker_color) fills it when a citizen works the tile.",
     "max_icons": 8,

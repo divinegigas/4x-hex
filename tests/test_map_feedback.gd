@@ -548,3 +548,16 @@ func test_citizen_view_icons_follow_the_yield() -> void:
 	check_eq(MapView.citizen_icons({"food": 6.0, "stone": 5.0}, 8).size(), 8, "capped")
 	var cfg: Dictionary = MapView.load_view_config()["citizen_view"]
 	check(int(cfg["max_icons"]) >= 4 and int(cfg["per_row"]) >= 2, "room for a few icons")
+
+
+func test_swamp_fx_config_is_sane() -> void:
+	var cfg: Dictionary = MapView.load_view_config()["swamp_fx"]
+	check(float(cfg["fog_alpha"]) > 0.0 and float(cfg["fog_alpha"]) <= 1.0, "fog shows but isn't solid")
+	check(float(cfg["winter_fog"]) >= 0.0 and float(cfg["winter_fog"]) <= 1.0, "winter fog is a share")
+	check(float(cfg["bubble_speed"]) > 0.0, "bubbles move")
+	var pools: Dictionary = cfg["pools"]
+	check(pools.has("swamp_a") and pools.has("swamp_b"), "both swamp tiles have pools")
+	for key in pools:
+		for p in pools[key]:
+			var pos := Vector2(float(p[0]), float(p[1]))
+			check(pos.length() + float(p[2]) < 1.0, "%s pool stays on the tile" % key)

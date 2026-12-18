@@ -1415,6 +1415,7 @@ func _terrain_material() -> ShaderMaterial:
 		_terrain_mat.shader = preload("res://src/view/terrain.gdshader")
 		_terrain_mat.set_shader_parameter("fall_speed", float(_cfg.get("river_falls", {}).get("speed", 1.4)))
 		_terrain_mat.set_shader_parameter("mist_speed", float(_cfg.get("river_falls", {}).get("mist_speed", 0.25)))
+		_terrain_mat.set_shader_parameter("bubble_speed", float(_cfg.get("swamp_fx", {}).get("bubble_speed", 0.35)))
 	return _terrain_mat
 
 
@@ -1515,6 +1516,45 @@ func _add_mist(verts: PackedVector2Array, uvs: PackedVector2Array, cols: PackedC
 		cols.append(color)
 
 
+## Swamp gas (Arlo, Dec 17): bubbles swelling and bursting on each pool of a
+## swamp tile (none in winter, when the pools freeze). Pools per swamp sprite
+## and the look are in view.json swamp_fx; terrain.gdshader animates them.
+func _add_swamp_bubbles(verts: PackedVector2Array, uvs: PackedVector2Array, cols: PackedColorArray, c: Vector2i, sprite: String, center: Vector2, tint: Color) -> void:
+	var cfg: Dictionary = _cfg.get("swamp_fx", {})
+	var color := tint * _cfg_color_in("swamp_fx", "bubble_color", Color("#b48ad8"))
+	color.a = float(cfg.get("bubble_alpha", 0.8))
+	if color.a <= 0.0:
+		return
+	var pools: Array = (cfg.get("pools", {}) as Dictionary).get(sprite.get_slice("@", 0), [])
+	var s := layout.size
+	var n := 0
+	for pool in pools:
+		var at := center + Vector2(float(pool[0]), float(pool[1]) * layout.y_scale) * s
+		var r := float(pool[2]) * s
+		var o := float(posmod(c.x * 7 + c.y * 13 + n * 5, 40))
+		var p := [at + Vector2(-r, -r * layout.y_scale), at + Vector2(r, -r * layout.y_scale), at + Vector2(r, r * layout.y_scale), at + Vector2(-r, r * layout.y_scale)]
+		var u := [Vector2(13, 13 + o * 2.0), Vector2(15, 13 + o * 2.0), Vector2(15, 15 + o * 2.0), Vector2(13, 15 + o * 2.0)]
+		for i in [0, 1, 2, 0, 2, 3]:
+			verts.append(p[i])
+			uvs.append(u[i])
+			cols.append(color)
+		n += 1
+
+
+## Swamp fog (Arlo, Dec 17): a low purple haze over each swamp tile, wide
+## enough that neighbouring tiles' haze runs together. Uses the mist cloud.
+func _add_swamp_fog(verts: PackedVector2Array, uvs: PackedVector2Array, cols: PackedColorArray, c: Vector2i, center: Vector2, tint: Color, winter: bool) -> void:
+	var cfg: Dictionary = _cfg.get("swamp_fx", {})
+	var color := tint * _cfg_color_in("swamp_fx", "fog_color", Color("#8a5cc4"))
+	color.a = float(cfg.get("fog_alpha", 0.4)) * (float(cfg.get("winter_fog", 0.5)) if winter else 1.0)
+	if color.a <= 0.0:
+		return
+	var w := layout.size * float(cfg.get("fog_width", 1.0))
+	var h := layout.size * float(cfg.get("fog_height", 0.6)) * layout.y_scale
+	var lift := layout.size * float(cfg.get("fog_rise", 0.1))
+	_add_mist(verts, uvs, cols, center - Vector2(0, lift), w, h, color)
+
+
 ## The middle of a tile's side facing Hex.DIRECTIONS[d] on its top face.
 static func _side_mid(top: PackedVector2Array, d: int) -> Vector2:
 	# Corners: 0 upper-right, 1 lower-right, 2 bottom, 3 lower-left, 4 upper-left,
@@ -1588,6 +1628,8 @@ func _build_band_mesh(coords: Array[Vector2i], season: String, ranges = null) ->
 			if tile.is_ravaged():
 				tint = tint.darkened(_ravaged_darken)
 		_add_sprite(verts, uvs, cols, ground, center, tint)
+		if terrain == "swamp" and not winter:
+			_add_swamp_bubbles(verts, uvs, cols, c, ground, center, _world_tint * season_tint)
 		if _falls.has(c) or _foam.has(c) or _rapids.has(c):
 			_add_river_falls(verts, uvs, cols, c, _world_tint * season_tint, winter)
 		var top: PackedVector2Array = geometry.tops[c]
@@ -1630,6 +1672,8 @@ func _build_band_mesh(coords: Array[Vector2i], season: String, ranges = null) ->
 				if tile.is_ravaged():
 					btint = btint.darkened(_ravaged_darken)
 				_add_sprite(verts, uvs, cols, building, center + Vector2(float(off[0]), float(off[1])), btint)
+		if terrain == "swamp":
+			_add_swamp_fog(verts, uvs, cols, c, center, _world_tint * season_tint, winter)
 		if ranges != null and verts.size() > first:
 			ranges[c] = Vector2i(first, verts.size())
 	if verts.is_empty():
