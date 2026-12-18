@@ -1,0 +1,96 @@
+{
+  "_notes": "New game setup screen (main menu > New game, Arlo Dec 17: pick the map, number of opponents, number of city states and savage frequency). src/sim/game_options.gd turns the choices into a per-game copy of the data, so the rules read them as usual. defaults: what the screen starts on (map_type is a map_types.json type; seed 0 = a random map). map_sizes (in map_size_order): width x height in tiles. The usual size is the one setup.json uses; on other sizes savage lair tiles scale with the map's area and the rival and city state spacing (rivals.json and city_states.json setup distances) with the square root of the area, so a small map still has room. rivals: how many rival kingdoms (max is also capped by the races in rivals.json, one kingdom each). city_states: how many city states. savages (in savage_order): lairs = share of the usual lair tiles (setup.json savage_spawn_tiles); spawn_every = multiplier on how many rounds a lair waits between bands (savages.json spawn_every and winter_spawn_every; bigger = fewer bands); max_bands = multiplier on the bands allowed on the map at once; first_spawn_round = rounds added to (or taken from) savages.json first_spawn_round; a level with lairs 0 turns savages off (no lairs, no bands; rebels still rise from unhappy cities and turn mercenary). text is the line the New game screen shows under the choice. All numbers are placeholders (Dec 17).",
+  "defaults": {
+    "map_type": "continents",
+    "map_size": "large",
+    "seed": 0,
+    "rivals": 3,
+    "city_states": 6,
+    "savages": "normal"
+  },
+  "map_size_order": [
+    "small",
+    "medium",
+    "large",
+    "huge"
+  ],
+  "map_sizes": {
+    "small": {
+      "name": "Small",
+      "width": 120,
+      "height": 82
+    },
+    "medium": {
+      "name": "Medium",
+      "width": 156,
+      "height": 107
+    },
+    "large": {
+      "name": "Large",
+      "width": 191,
+      "height": 131
+    },
+    "huge": {
+      "name": "Huge",
+      "width": 234,
+      "height": 160
+    }
+  },
+  "rivals": {
+    "min": 0,
+    "max": 3
+  },
+  "city_states": {
+    "min": 0,
+    "max": 12
+  },
+  "savage_order": [
+    "none",
+    "few",
+    "normal",
+    "many",
+    "swarming"
+  ],
+  "savages": {
+    "none": {
+      "name": "None",
+      "lairs": 0.0,
+      "spawn_every": 1.0,
+      "max_bands": 0.0,
+      "first_spawn_round": 0,
+      "text": "No lairs and no bands. Rebels can still rise from unhappy cities."
+    },
+    "few": {
+      "name": "Few",
+      "lairs": 0.5,
+      "spawn_every": 1.5,
+      "max_bands": 0.5,
+      "first_spawn_round": 6,
+      "text": "Half the lairs, bands come more slowly and later."
+    },
+    "normal": {
+      "name": "Normal",
+      "lairs": 1.0,
+      "spawn_every": 1.0,
+      "max_bands": 1.0,
+      "first_spawn_round": 0,
+      "text": "The usual number of lairs and bands."
+    },
+    "many": {
+      "name": "Many",
+      "lairs": 1.5,
+      "spawn_every": 0.75,
+      "max_bands": 1.5,
+      "first_spawn_round": -3,
+      "text": "More lairs, bands come sooner and more often."
+    },
+    "swarming": {
+      "name": "Swarming",
+      "lairs": 2.0,
+      "spawn_every": 0.5,
+      "max_bands": 2.0,
+      "first_spawn_round": -6,
+      "text": "Twice the lairs, bands from early on and often."
+    }
+  }
+}

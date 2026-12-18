@@ -1,6 +1,7 @@
 ## PC-first HUD, built in code: a top bar (season and turn, treasury with each
-## resource's change next turn, controls, Options), a bottom-left tile-info
-## panel, the unit card for the selected unit bottom right (unit_card.gd), a
+## resource's change next turn, controls, Menu), a bottom-left tile-info
+## panel, the skull next-turn button in the bottom-right corner
+## (turn_button.gd), the unit card for the selected unit left of it (unit_card.gd), a
 ## tabbed city screen on the right for the selected city (Production, Military,
 ## Citizens, Population, Agriculture, Economics), and a short message line.
 ## Buttons take no keyboard focus, so keys reach the game (main.gd). Emits
@@ -15,10 +16,12 @@ extends CanvasLayer
 const UiStyle = preload("res://src/ui/ui_style.gd")
 const Tooltips = preload("res://src/ui/tooltips.gd")
 const UnitCard = preload("res://src/ui/unit_card.gd")
+const TurnButton = preload("res://src/ui/turn_button.gd")
 
-signal end_round_pressed
-signal new_map_pressed
-signal map_type_pressed
+## The skull button or Enter; `force` (Shift) ends the turn without visiting idle units.
+signal end_round_pressed(force: bool)
+## The Menu button: main.gd opens the menus (menus.gd).
+signal menu_pressed
 signal ravage_pressed
 ## Debug (build step 7): spawn an enemy "army", "camp" or "town" near the selected
 ## tile; "level" (build step 8) levels up the selected army's general.
@@ -29,11 +32,6 @@ signal action_pressed(action_id: String)
 signal city_screen_closed
 signal next_unit_pressed
 signal supply_pressed
-## Options panel (music and season effects); main.gd applies and saves them.
-signal music_volume_changed(value: float)
-signal music_muted_changed(muted: bool)
-signal effects_toggled(on: bool)
-signal transition_toggled(on: bool)
 
 ## Resources on the top bar, in order. Their tooltips are where next turn's
 ## change comes from (Forecast lines) plus the glossary entry.
@@ -58,7 +56,6 @@ var _resource_values := {}  # resource -> Label with the amount
 var _resource_deltas := {}  # resource -> Label with next turn's change
 var _amounts := {}  # resource -> float, last shown
 var _changes := {}  # resource -> Forecast entry {"total", "lines"}
-var _map_type_button: Button
 var _tile_panel: PanelContainer
 var _tile_label: RichTextLabel
 var _city_panel: PanelContainer
@@ -74,11 +71,8 @@ var _card: UnitCard
 var _message_panel: PanelContainer
 var _message_label: RichTextLabel
 var _message_tween: Tween
-var _options_panel: PanelContainer
-var _music_slider: HSlider
-var _mute_box: CheckBox
-var _effects_box: CheckBox
-var _transition_box: CheckBox
+var _debug_row: HFlowContainer
+var turn_button: TurnButton
 var _tips: Tooltips  # the top child, so tooltips draw over everything
 
 
@@ -110,19 +104,9 @@ func _ready() -> void:
 	_supply_button.toggle_mode = true
 	_tips.attach(_supply_button, "[b]Supply view[/b]   [L]\nShow your [url=term:supply]supply[/url] zone, supply lines and cut-off camps.")
 	row.add_child(_supply_button)
-	var opts := Button.new()
-	opts.text = "Options"
-	opts.custom_minimum_size = Vector2(0, BUTTON_HEIGHT)
-	opts.focus_mode = Control.FOCUS_NONE
-	_tips.attach(opts, "[b]Options[/b]\nMusic volume, season effects and a new map.   [M] mutes the music.")
-	opts.pressed.connect(func() -> void: _options_panel.visible = not _options_panel.visible)
-	row.add_child(opts)
-	var end := _make_button("End turn  [Enter]", end_round_pressed)
-	end.add_theme_font_override("font", UiStyle.medium_font())
-	end.add_theme_color_override("font_color", UiStyle.GOLD)
-	end.add_theme_color_override("font_hover_color", UiStyle.GOLD)
-	_tips.attach(end, func() -> String: return _end_turn_tip())
-	row.add_child(end)
+	var menu := _make_button("Menu  [Esc]", menu_pressed)
+	_tips.attach(menu, "[b]Menu[/b]   [Esc]\nNew game, settings, and back to the main menu.   [M] mutes the music.")
+	row.add_child(menu)
 
 	_tile_panel = PanelContainer.new()
 	_tile_panel.theme = theme
@@ -134,7 +118,10 @@ func _ready() -> void:
 	_tile_panel.add_child(col)
 	_tile_label = _make_rich(TILE_WIDTH, UiStyle.SMALL, UiStyle.BONE)
 	col.add_child(_tile_label)
-	var debug_row := HBoxContainer.new()
+	var debug_row := HFlowContainer.new()  # wraps, so the tile panel stays narrow beside the unit card
+	debug_row.custom_minimum_size = Vector2(TILE_WIDTH, 0)
+	debug_row.add_theme_constant_override("v_separation", 4)
+	_debug_row = debug_row
 	debug_row.add_theme_constant_override("separation", 4)
 	var debug_label := Label.new()
 	debug_label.text = "Debug:"
@@ -184,8 +171,20 @@ func _ready() -> void:
 	_card.action_pressed.connect(func(id: String) -> void: action_pressed.emit(id))
 	add_child(_card)
 
+	turn_button = TurnButton.new()
+	turn_button.pressed.connect(func(force: bool) -> void: end_round_pressed.emit(force))
+	_tips.attach(turn_button, func() -> String: return _end_turn_tip())
+	add_child(turn_button)
+	turn_button.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	turn_button.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	turn_button.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	turn_button.offset_right = -8.0
+	turn_button.offset_bottom = -6.0
+	turn_button.offset_left = turn_button.offset_right - turn_button.custom_minimum_size.x
+	turn_button.offset_top = turn_button.offset_bottom - turn_button.custom_minimum_size.y
+	_card.right_gap = turn_button.custom_minimum_size.x + 6.0
+
 	_build_city_screen(theme)
-	_build_options(theme)
 
 	_message_panel = PanelContainer.new()
 	_message_panel.theme = theme
@@ -206,6 +205,10 @@ func _ready() -> void:
 	if is_inside_tree():  # tests build the HUD outside a running scene
 		get_viewport().size_changed.connect(_place_under_top_bar)
 		_place_under_top_bar.call_deferred()
+		# The HUD stays hidden under the main menu until a game starts; its bar has no height till then.
+		visibility_changed.connect(func() -> void:
+			if visible:
+				_place_under_top_bar.call_deferred())
 
 
 ## One top-bar resource: its icon, the amount in its colour, and next turn's
@@ -268,83 +271,34 @@ func _end_turn_tip() -> String:
 		var ch: Dictionary = _changes.get(key, {})
 		if not ch.is_empty():
 			parts.append("{%s} %s" % [key, UiStyle.delta_bb(float(ch.get("total", 0.0)))])
-	var text := "[b]End turn[/b]   [Enter]\nEverything moves on one month: cities grow and work, armies march and eat, and battles are fought."
+	var text := "[b]End turn[/b]   [Enter]\nEverything moves on one month: cities grow and work, armies march and eat, and battles are fought. While the skull's eyes burn the other sides are moving."
+	if turn_button != null and turn_button.idle_count > 0:
+		text += "\n%d of your units are waiting for orders: pressing it shows them one by one (or Skip or Hold them). Shift+click ends the turn now." % turn_button.idle_count
 	if not parts.is_empty():
 		text += "\nNext turn: " + "   ".join(parts)
 	return text
 
 
-## The Options panel under the top bar's right end: music volume, mute, the
-## season effects and season change switches, and the map controls.
-func _build_options(theme: Theme) -> void:
-	_options_panel = PanelContainer.new()
-	_options_panel.theme = theme
-	_options_panel.visible = false
-	add_child(_options_panel)
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 6)
-	_options_panel.add_child(col)
-	col.add_child(_section_label("Music volume"))
-	_music_slider = HSlider.new()
-	_music_slider.min_value = 0.0
-	_music_slider.max_value = 1.0
-	_music_slider.step = 0.05
-	_music_slider.custom_minimum_size = Vector2(240, 26)
-	_music_slider.focus_mode = Control.FOCUS_NONE
-	_music_slider.value_changed.connect(func(v: float) -> void: music_volume_changed.emit(v))
-	col.add_child(_music_slider)
-	_mute_box = _make_check("Mute music  [M]", func(on: bool) -> void: music_muted_changed.emit(on))
-	col.add_child(_mute_box)
-	_effects_box = _make_check("Season effects (petals, leaves, snow, sun)", func(on: bool) -> void: effects_toggled.emit(on))
-	col.add_child(_effects_box)
-	_transition_box = _make_check("Season change blur and title", func(on: bool) -> void: transition_toggled.emit(on))
-	col.add_child(_transition_box)
-	col.add_child(_section_label("Map"))
-	var maps := HBoxContainer.new()
-	maps.add_theme_constant_override("separation", 6)
-	_map_type_button = _make_button("Continents", map_type_pressed)
-	_tips.attach(_map_type_button, "[b]Map type[/b]\nSwitch map type and start a new map.")
-	maps.add_child(_map_type_button)
-	var new_map := _make_button("New map", new_map_pressed)
-	_tips.attach(new_map, "[b]New map[/b]\nStart again on a fresh map of this type.")
-	maps.add_child(new_map)
-	col.add_child(maps)
-	_options_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_options_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
-
-
 ## Panels that hang under the top bar follow its height (which follows the font).
 func _place_under_top_bar() -> void:
 	var top := _top_bar.size.y + 10.0
-	_options_panel.offset_top = top
 	_city_panel.offset_top = top
 	if _city_panel.visible:
 		_fit_city_panel()
 
 
-func _section_label(text: String) -> Label:
-	var l := Label.new()
-	l.text = text
-	l.add_theme_font_override("font", UiStyle.medium_font())
-	l.add_theme_color_override("font_color", UiStyle.GOLD)
-	return l
+## Show or hide the Debug row on the tile panel (Settings > Show the debug buttons).
+func set_debug_visible(on: bool) -> void:
+	_debug_row.visible = on
 
 
-func _make_check(text: String, on_toggle: Callable) -> CheckBox:
-	var c := CheckBox.new()
-	c.text = text
-	c.focus_mode = Control.FOCUS_NONE
-	c.add_theme_font_size_override("font_size", UiStyle.SMALL)
-	c.toggled.connect(on_toggle)
-	return c
+func hide_tips() -> void:
+	_tips.close_all()
 
 
-## Put the saved settings into the Options panel (sends no signals).
-func set_options(volume: float, muted: bool, effects: bool, transition: bool) -> void:
-	_music_slider.set_value_no_signal(volume)
-	_mute_box.set_pressed_no_signal(muted)
-	_effects_box.set_pressed_no_signal(effects)
-	_transition_box.set_pressed_no_signal(transition)
+## The computer's turn: the skull's eyes burn (turn_button.gd).
+func set_turn_busy(on: bool) -> void:
+	turn_button.set_busy(on)
 
 
 ## Keep the Supply button's pressed look in step with the L key.
@@ -352,16 +306,8 @@ func set_supply_shown(on: bool) -> void:
 	_supply_button.set_pressed_no_signal(on)
 
 
-func set_muted(muted: bool) -> void:
-	_mute_box.set_pressed_no_signal(muted)
-
-
 func show_round(text: String) -> void:
 	_season_label.text = text
-
-
-func show_map_type(text: String) -> void:
-	_map_type_button.text = text
 
 
 ## Top-bar numbers, one per resource beside its icon (RESOURCES), and next
@@ -499,6 +445,7 @@ func _build_city_screen(theme: Theme) -> void:
 ## The open tab stays open when the screen is refreshed. A title like
 ## "Ashford  ·  click the tile again..." shows the name large and the rest small.
 func show_city_screen(title: String, pages: Dictionary) -> void:
+	turn_button.visible = false  # the city screen runs to the bottom; Enter still ends the turn
 	var at := title.find("  ·  ")
 	_city_title.text = title if at < 0 else title.substr(0, at)
 	_city_hint.text = "" if at < 0 else title.substr(at + 5)
@@ -593,6 +540,7 @@ func _make_action_row(a: Dictionary, index: int, width: float) -> Button:
 
 
 func hide_city_screen() -> void:
+	turn_button.visible = true
 	_city_panel.visible = false
 
 
@@ -658,7 +606,9 @@ func message_text() -> String:
 func covers(screen_pos: Vector2) -> bool:
 	if _tips.covers(screen_pos):
 		return true
-	for panel in [_top_bar, _tile_panel, _card, _city_panel, _options_panel]:
+	if turn_button.visible and turn_button.get_global_rect().has_point(screen_pos):
+		return turn_button._has_point(screen_pos - turn_button.get_global_rect().position)
+	for panel in [_top_bar, _tile_panel, _card, _city_panel]:
 		if panel.visible and panel.get_global_rect().has_point(screen_pos):
 			return true
 	return false

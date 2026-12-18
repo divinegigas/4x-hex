@@ -20,6 +20,8 @@ const Music = preload("res://src/audio/music.gd")
 const UiStyle = preload("res://src/ui/ui_style.gd")
 const Forecast = preload("res://src/sim/forecast.gd")
 const TileArt = preload("res://src/view/tile_art.gd")
+const GameOptions = preload("res://src/sim/game_options.gd")
+const Menus = preload("res://src/ui/menus.gd")
 const SETTINGS_PATH := "user://settings.cfg"
 
 var data: GameData
@@ -29,7 +31,18 @@ var camera: CameraController
 var hud: Hud
 var season_fx: SeasonFx
 var music: Music
-var map_type: String
+## Main menu, New game and Settings (Arlo, Dec 17). The game opens on it.
+var menus: Menus
+## True while the other sides take their turn (the skull's eyes burn).
+var _turn_running := false
+## Idle units already shown by the end-turn prompt this turn (unit id -> true).
+var _prompted := {}
+## Settings > Play and Effects (saved in user://settings.cfg).
+var _idle_prompt := true
+var _turn_banner := true
+var _show_debug := true
+var _fullscreen := false
+var _ui_scale := 1.0
 ## Selected player unit (its reach is highlighted; right-click moves it).
 var selected_unit_id: int = -1
 var _watch_index := -1  # debug Watch rivals: which rival piece was shown last
@@ -76,78 +89,65 @@ func _ready() -> void:
 	add_child(music)
 	hud = Hud.new()
 	hud.layer = 3
+	hud.visible = false  # until a game starts
 	add_child(hud)
+	menus = Menus.new(data)
+	add_child(menus)
 	_load_settings()
 
-	camera.ui_hit_test = hud.covers
+	camera.ui_hit_test = func(p: Vector2) -> bool: return state == null or menus.is_open() or hud.covers(p)
 	camera.tapped.connect(_on_tapped)
 	camera.clicked.connect(_on_clicked)
 	camera.right_clicked.connect(_on_right_clicked)
 	camera.hovered.connect(_on_hovered)
 	hud.end_round_pressed.connect(_on_end_round)
-	hud.new_map_pressed.connect(func() -> void: _start_game(0))
-	hud.map_type_pressed.connect(_on_map_type_pressed)
+	hud.menu_pressed.connect(_open_menu)
 	hud.next_unit_pressed.connect(_select_next_unit)
 	hud.supply_pressed.connect(_toggle_supply)
-	map_type = str(data.setup.get("map_type", "continents"))
-	hud.show_map_type(data.map_type_name(map_type))
 	hud.ravage_pressed.connect(_on_ravage)
 	hud.debug_enemy_pressed.connect(_on_debug_enemy)
 	hud.action_pressed.connect(_on_action)
 	hud.city_screen_closed.connect(_deselect)
-	hud.music_volume_changed.connect(func(v: float) -> void:
-		music.set_volume(v)
-		if v > 0.0 and music.muted:
-			music.set_muted(false)
-			hud.set_muted(false)
-		_save_settings())
-	hud.music_muted_changed.connect(func(m: bool) -> void:
-		music.set_muted(m)
-		_save_settings())
-	hud.effects_toggled.connect(func(on: bool) -> void:
-		season_fx.effects_enabled = on
-		_save_settings())
-	hud.transition_toggled.connect(func(on: bool) -> void:
-		season_fx.transition_enabled = on
-		map_view.animate_seasons = on
-		map_view.finish_season_sweep()
-		_save_settings())
-
-	_start_game(int(data.setup.get("seed", 0)))
+	hud.turn_button.idle_source = func() -> int: return 0 if state == null else state.idle_units(0).size()
+	menus.start_requested.connect(func(opts: Dictionary, map: Variant) -> void: start_new_game(opts, map))
+	menus.resume_requested.connect(func() -> void: menus.hide_menus())
+	menus.quit_requested.connect(func() -> void: get_tree().quit())
+	menus.setting_changed.connect(_on_setting_changed)
+	menus.shown_changed.connect(func(on: bool) -> void:
+		camera.set_process(not on)  # no keyboard panning under a menu
+		if on:
+			hud.hide_tips())
+	camera.set_process(false)
 
 
-## map_seed 0 picks a random seed.
-func _start_game(map_seed: int) -> void:
-	if map_seed == 0:
-		map_seed = randi_range(1, 2147483647)
-	var map := MapGenerator.generate(data, map_seed, {"map_type": map_type})
-	state = GameSetup.start(data, map)
+func _open_menu() -> void:
+	if state != null and not _turn_running:
+		menus.show_screen("main")
+
+
+## Start a game with the New game screen's choices (data/new_game.json keys;
+## see src/sim/game_options.gd). `map`, when given, is the previewed map.
+func start_new_game(opts: Dictionary, map: Variant = null) -> void:
+	state = GameOptions.start(data, opts, map)
 	state.season_changed.connect(_on_season_changed)
+	_prompted = {}
 	map_view.bind(state)
 	map_view.animate_seasons = season_fx.transition_enabled
 	season_fx.show_season(state.season(), false)
 	camera.frame(map_view.world_rect())
 	selected_unit_id = -1
-	map_view.clear_highlights()
-	hud.hide_tile()
-	hud.hide_actions()
+	_deselect()
+	hud.visible = true
 	_refresh_round()
+	menus.set_game_running(true)
+	menus.hide_menus()
 	# Start looking at the capital, with it selected so its numbers are visible.
 	if not state.cities.is_empty():
 		var capital := state.cities[0]
 		camera.position = map_view.world_pos_of(capital.coord)
 		camera.zoom = Vector2.ONE
 		_select(capital.coord)
-	print("New %s map, seed %d" % [data.map_type_name(map_type), map_seed])
-
-
-## Cycle to the next map type and generate a fresh map of it.
-func _on_map_type_pressed() -> void:
-	var ids := data.map_type_ids()
-	var i := ids.find(map_type)
-	map_type = ids[(i + 1) % ids.size()]
-	hud.show_map_type(data.map_type_name(map_type))
-	_start_game(0)
+	print("New game: %s, seed %d" % [GameOptions.summary(data, state.game_options), int(state.game_options.get("seed", 0))])
 
 
 # --- Pointer and keyboard ---
@@ -159,6 +159,8 @@ func _tile_under(screen_pos: Vector2) -> Variant:
 ## PC left click: select whatever is on the tile. With a city's Citizens tab
 ## open, a click on that city's land moves a citizen there (or takes them off).
 func _on_clicked(screen_pos: Vector2) -> void:
+	if state == null or _turn_running:
+		return
 	var c = _tile_under(screen_pos)
 	if c != null and not _toggle_citizen_at(c):
 		_select(c)
@@ -190,6 +192,8 @@ func _toggle_citizen_at(c: Vector2i) -> bool:
 
 ## PC right click: move the selected unit there.
 func _on_right_clicked(screen_pos: Vector2) -> void:
+	if state == null or _turn_running:
+		return
 	var c = _tile_under(screen_pos)
 	var unit = state.get_unit(selected_unit_id)
 	if c == null or unit == null or c == unit.coord:
@@ -226,6 +230,8 @@ func _on_right_clicked(screen_pos: Vector2) -> void:
 ## Touch (Android, later): a tap on a reachable tile moves the selected unit,
 ## any other tap selects.
 func _on_tapped(screen_pos: Vector2) -> void:
+	if state == null or _turn_running:
+		return
 	var c = _tile_under(screen_pos)
 	if c == null:
 		return
@@ -241,6 +247,8 @@ func _on_tapped(screen_pos: Vector2) -> void:
 
 
 func _on_hovered(screen_pos: Vector2) -> void:
+	if state == null or _turn_running:
+		return
 	var c = null if hud.covers(screen_pos) else _tile_under(screen_pos)
 	map_view.set_hover(c)
 	_preview_route(c)
@@ -353,9 +361,14 @@ func _show_unit_route(unit) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
+	if state == null or menus.is_open():
+		return
+	if _turn_running:
+		get_viewport().set_input_as_handled()
+		return
 	var key: int = event.keycode
 	if key == KEY_ENTER or key == KEY_KP_ENTER or key == KEY_SPACE:
-		_on_end_round()
+		_on_end_round(event.shift_pressed)
 	elif key == KEY_TAB and event.shift_pressed:
 		_select_next_unit(true)
 	elif key == KEY_TAB:
@@ -365,8 +378,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		hud.show_message("Road cancelled")
 		if map_view.has_selection:
 			_show_selection(map_view.selected)
-	elif key == KEY_ESCAPE:
+	elif key == KEY_ESCAPE and (map_view.has_selection or hud.city_screen_open()):
 		_deselect()
+	elif key == KEY_ESCAPE:
+		_open_menu()
 	elif key == KEY_L:
 		_toggle_supply()
 	elif key >= KEY_1 and key <= KEY_9:
@@ -380,7 +395,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_on_action(str(_actions[i]["id"]))
 	elif key == KEY_M:
 		music.set_muted(not music.muted)
-		hud.set_muted(music.muted)
+		menus.set_settings(_settings())
 		hud.show_message("Music off" if music.muted else "Music on")
 		_save_settings()
 	elif (key == KEY_Q or key == KEY_E) and hud.city_screen_open():
@@ -435,7 +450,7 @@ func _select_next_unit(armies_only := false) -> void:
 	if armies_only:
 		mine = state.units.filter(func(u) -> bool: return u.owner_id == 0 and u.type_id == "army")
 	else:
-		mine = state.units.filter(func(u) -> bool: return u.owner_id == 0 and u.job == "" and u.moves_left > 0.0 and u.type_id != "detachment" and not u.marching)
+		mine = state.idle_units(0)
 	if mine.is_empty():
 		hud.show_message("You have no armies yet. Lead one out from a city's Military tab" if armies_only else "No units can act. Press Enter to end the turn")
 		return
@@ -448,13 +463,65 @@ func _select_next_unit(armies_only := false) -> void:
 	_select(pick.coord, false)
 
 
-func _on_end_round() -> void:
+## The skull button or Enter. With the idle-unit reminder on, each press first
+## shows the next unit still waiting for orders this turn (Arlo, Dec 17); once
+## each has been shown, or with `force` (Shift), the turn ends.
+func _on_end_round(force := false) -> void:
+	if state == null or _turn_running or menus.is_open():
+		return
+	if _idle_prompt and not force:
+		var waiting: Array = state.idle_units(0)
+		var unseen := waiting.filter(func(u) -> bool: return not _prompted.has(u.id))
+		if not unseen.is_empty():
+			var u = unseen[0]
+			_prompted[u.id] = true
+			camera.position = map_view.world_pos_of(u.coord)
+			_select(u.coord, false)
+			var more := unseen.size() - 1
+			hud.show_message("Waiting for orders: %s%s. Give an order, Skip or Hold, or press End turn again %s. Shift+click ends the turn now" % [
+				state.unit_label(u), (" (%d more after this)" % more) if more > 0 else "", "for the next" if more > 0 else "to end the turn"])
+			return
+	_run_turn()
+
+
+## End the turn with the other sides' moves spread over frames, so the skull's
+## eyes burn and the chains turn while they move (at least min_burn seconds).
+func _run_turn() -> void:
+	_turn_running = true
+	var s := state
+	hud.set_turn_busy(true)
+	hud.hide_tips()
+	var started := Time.get_ticks_msec()
+	await get_tree().process_frame
+	for step in s.end_round_steps():
+		step.call()
+		await get_tree().process_frame
+	var min_burn := float(hud.turn_button.cfg.get("min_burn", 0.9))
+	var left := min_burn - float(Time.get_ticks_msec() - started) / 1000.0
+	if left > 0.0:
+		await get_tree().create_timer(left).timeout
+	hud.set_turn_busy(false)
+	_turn_running = false
+	if state == s:
+		_after_round()
+
+
+## End the turn at once (tools/ui_smoke.gd and debug runs).
+func end_turn_now() -> void:
 	state.end_round()
+	_after_round()
+
+
+## What a new turn shows: merges, the top bar, the turn banner and the news.
+func _after_round() -> void:
+	_prompted = {}
+	if map_view.has_selection:
+		_show_selection(map_view.selected)
 	for e in state.last_round_events:
 		if e["kind"] == "merged":
 			map_view.play_merge(e["coord"])  # the three tiles turn gold, then the larger building shows
 	_refresh_round()
-	if not state.last_round_events.any(func(e) -> bool: return e["kind"] == "season"):
+	if _turn_banner and not state.last_round_events.any(func(e) -> bool: return e["kind"] == "season"):
 		season_fx.show_turn("Turn %d" % state.round_number)
 	var news: PackedStringArray = []
 	for e in state.last_round_events:
@@ -679,6 +746,7 @@ func _show_selection(c: Vector2i) -> void:
 				var why := state.can_build(unit, imp_id)
 				actions.append({"id": "build:" + imp_id, "label": "Build %s" % str(imp.get("name", imp_id)).to_lower(),
 					"detail": _cost_text(imp.get("cost", {}), 0.0, state.build_rounds(imp_id, _builder_city(unit, imp_id))), "enabled": why == "", "why": why})
+		_wait_actions(unit, actions)
 		if both:
 			notes.append("Click the tile again for %s" % city.city_name)
 	else:
@@ -710,6 +778,19 @@ func _show_selection(c: Vector2i) -> void:
 	hud.show_card(card, _actions)
 
 
+## Skip turn and Hold for a unit with nothing to do (Arlo, Dec 17: the end-turn
+## button points you to idle units; these tell it to leave one be).
+func _wait_actions(unit, actions: Array) -> void:
+	if unit.type_id == "detachment" or unit.job != "" or unit.marching or unit.laying_road:
+		return
+	if unit.holding:
+		actions.append({"id": "unhold", "label": "Stop holding", "detail": "End turn will point to it again when it can move"})
+		return
+	if unit.moves_left > 0.0 and unit.skipped_round != state.round_number:
+		actions.append({"id": "skip_turn", "label": "Skip this turn", "detail": "End turn won't point to it until next turn"})
+	actions.append({"id": "hold", "label": "Hold here", "detail": "Stays put and End turn stops pointing to it, until you give it an order"})
+
+
 ## Icon and short button name for each action id (unit card and city rows).
 ## Ids with a ":" look up the part before it; "build:<improvement>" uses the
 ## improvement's own icon and name. An action's own "icon" / "short" win.
@@ -724,6 +805,7 @@ const ACTION_LOOK := {
 	"split": ["army", ""], "join": ["add", ""], "appoint": ["general", ""],
 	"work": ["population", ""], "unwork": ["population", ""], "buy_border": ["gold", ""], "reassign": ["population", ""],
 	"cs_gift": ["gold", ""], "cs_pact": ["market", "Trade pact"], "cs_pact_end": ["disband", "End pact"],
+	"skip_turn": ["turns", "Skip turn"], "hold": ["station", "Hold"], "unhold": ["march", "Stop holding"],
 	"merc_hire": ["gold", "Hire"], "merc_extend": ["turns", "Extend"], "merc_dismiss": ["disband", "Dismiss"], "bounty": ["gold", ""],
 }
 
@@ -1858,9 +1940,22 @@ func _command_actions(army, notes: PackedStringArray, actions: Array) -> void:
 
 
 func _on_action(action_id: String) -> void:
-	if not map_view.has_selection:
+	if state == null or _turn_running or not map_view.has_selection:
 		return
 	var c: Vector2i = map_view.selected
+	if action_id in ["skip_turn", "hold", "unhold"]:
+		var wu = state.get_unit(selected_unit_id)
+		if wu == null:
+			return
+		if action_id == "skip_turn":
+			state.skip_unit(wu)
+		else:
+			state.hold_unit(wu, action_id == "hold")
+		if action_id != "unhold" and not state.idle_units(0).is_empty():
+			_select_next_unit()
+		else:
+			_show_selection(c)
+		return
 	for prefix in ["work:", "unwork:", "focus:", "reassign"]:
 		if action_id.begins_with(prefix) and state.city_at(c) != null:
 			_on_city_action(action_id, state.city_at(c))
@@ -2496,7 +2591,64 @@ func _load_settings() -> void:
 	music.set_muted(bool(cfg.get_value("audio", "music_muted", false)))
 	season_fx.effects_enabled = bool(cfg.get_value("view", "season_effects", true))
 	season_fx.transition_enabled = bool(cfg.get_value("view", "season_transition", season_fx.transition_enabled))
-	hud.set_options(music.volume, music.muted, season_fx.effects_enabled, season_fx.transition_enabled)
+	_turn_banner = bool(cfg.get_value("view", "turn_banner", true))
+	_idle_prompt = bool(cfg.get_value("play", "idle_prompt", true))
+	_show_debug = bool(cfg.get_value("play", "show_debug", true))
+	_fullscreen = bool(cfg.get_value("screen", "fullscreen", false))
+	_ui_scale = float(cfg.get_value("screen", "ui_scale", 1.0))
+	for key in ["fullscreen", "ui_scale", "show_debug"]:
+		_apply_setting(key)
+	menus.set_settings(_settings())
+
+
+func _settings() -> Dictionary:
+	return {
+		"music_volume": music.volume, "music_muted": music.muted,
+		"season_effects": season_fx.effects_enabled, "season_transition": season_fx.transition_enabled,
+		"turn_banner": _turn_banner, "idle_prompt": _idle_prompt, "show_debug": _show_debug,
+		"fullscreen": _fullscreen, "ui_scale": _ui_scale,
+	}
+
+
+## A change on the Settings screen (menus.gd): apply it and save.
+func _on_setting_changed(key: String, value: Variant) -> void:
+	match key:
+		"music_volume":
+			music.set_volume(float(value))
+			if float(value) > 0.0 and music.muted:
+				music.set_muted(false)
+				menus.set_settings(_settings())
+		"music_muted":
+			music.set_muted(bool(value))
+		"season_effects":
+			season_fx.effects_enabled = bool(value)
+		"season_transition":
+			season_fx.transition_enabled = bool(value)
+			map_view.animate_seasons = bool(value)
+			map_view.finish_season_sweep()
+		"turn_banner":
+			_turn_banner = bool(value)
+		"idle_prompt":
+			_idle_prompt = bool(value)
+		"show_debug":
+			_show_debug = bool(value)
+		"fullscreen":
+			_fullscreen = bool(value)
+		"ui_scale":
+			_ui_scale = float(value)
+	_apply_setting(key)
+	_save_settings()
+
+
+func _apply_setting(key: String) -> void:
+	match key:
+		"show_debug":
+			hud.set_debug_visible(_show_debug)
+		"fullscreen":
+			if _fullscreen != (DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN):
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if _fullscreen else DisplayServer.WINDOW_MODE_WINDOWED)
+		"ui_scale":
+			get_tree().root.content_scale_factor = clampf(_ui_scale, 0.75, 1.5)
 
 
 func _save_settings() -> void:
@@ -2505,4 +2657,9 @@ func _save_settings() -> void:
 	cfg.set_value("audio", "music_muted", music.muted)
 	cfg.set_value("view", "season_effects", season_fx.effects_enabled)
 	cfg.set_value("view", "season_transition", season_fx.transition_enabled)
+	cfg.set_value("view", "turn_banner", _turn_banner)
+	cfg.set_value("play", "idle_prompt", _idle_prompt)
+	cfg.set_value("play", "show_debug", _show_debug)
+	cfg.set_value("screen", "fullscreen", _fullscreen)
+	cfg.set_value("screen", "ui_scale", _ui_scale)
 	cfg.save(SETTINGS_PATH)

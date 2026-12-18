@@ -38,6 +38,9 @@ var bounties: Dictionary = {}
 var city_states: Dictionary = {}
 ## rivals.json: rival kingdoms with the full AI (build step 12).
 var rivals: Dictionary = {}
+## new_game.json: the choices on the New game screen (map size, rivals, city
+## states, savages); src/sim/game_options.gd applies them.
+var new_game: Dictionary = {}
 ## City improvements (improvements.json "improvements").
 var improvements: Dictionary = {}
 ## The whole improvements.json (its "clearing" block too).
@@ -46,7 +49,10 @@ var improvement_doc: Dictionary = {}
 var errors: PackedStringArray = []
 
 
+## `data_dir` "" makes an empty GameData for clone() to fill.
 func _init(data_dir: String = "res://data") -> void:
+	if data_dir == "":
+		return
 	var terrain_doc := _load_json(data_dir.path_join("terrain.json"))
 	terrains = terrain_doc.get("terrains", {})
 	var season_doc := _load_json(data_dir.path_join("seasons.json"))
@@ -73,9 +79,21 @@ func _init(data_dir: String = "res://data") -> void:
 	bounties = _load_json(data_dir.path_join("bounties.json"))
 	city_states = _load_json(data_dir.path_join("city_states.json"))
 	rivals = _load_json(data_dir.path_join("rivals.json"))
+	new_game = _load_json(data_dir.path_join("new_game.json"))
 	improvement_doc = _load_json(data_dir.path_join("improvements.json"))
 	improvements = improvement_doc.get("improvements", {})
 	_validate()
+
+
+## A copy that shares every table with this one (no files read). Callers that
+## change a table for one game replace it with their own deep copy first
+## (GameOptions.apply), so the loaded data stays as it was.
+func clone():
+	var c = get_script().new("")
+	for p in get_property_list():
+		if int(p["usage"]) & PROPERTY_USAGE_SCRIPT_VARIABLE:
+			c.set(p["name"], get(p["name"]))
+	return c
 
 
 func has_terrain(id: String) -> bool:
@@ -466,7 +484,39 @@ func _load_json(path: String) -> Dictionary:
 	return parsed
 
 
+func _validate_new_game() -> void:
+	if new_game.is_empty():
+		return
+	var d: Dictionary = new_game.get("defaults", {})
+	var sizes: Dictionary = new_game.get("map_sizes", {})
+	for id in new_game.get("map_size_order", []):
+		var sz: Dictionary = sizes.get(str(id), {})
+		if int(sz.get("width", 0)) < 20 or int(sz.get("height", 0)) < 20:
+			errors.append("new_game.json: map size '%s' needs a width and height of at least 20" % id)
+	if not sizes.has(str(d.get("map_size", ""))):
+		errors.append("new_game.json: defaults.map_size is not one of map_sizes")
+	if not (map_types.get("types", {}) as Dictionary).has(str(d.get("map_type", ""))):
+		errors.append("new_game.json: defaults.map_type is not a map_types.json type")
+	var levels: Dictionary = new_game.get("savages", {})
+	for id in new_game.get("savage_order", []):
+		var lv: Dictionary = levels.get(str(id), {})
+		for k in ["lairs", "spawn_every", "max_bands"]:
+			if not lv.has(k) or float(lv[k]) < 0.0:
+				errors.append("new_game.json: savages '%s' needs %s of 0 or more" % [id, k])
+		if float(lv.get("spawn_every", 1.0)) <= 0.0:
+			errors.append("new_game.json: savages '%s' spawn_every must be above 0" % id)
+	if not levels.has(str(d.get("savages", ""))):
+		errors.append("new_game.json: defaults.savages is not one of savages")
+	for k in ["rivals", "city_states"]:
+		var r: Dictionary = new_game.get(k, {})
+		if int(r.get("min", 0)) < 0 or int(r.get("max", 0)) < int(r.get("min", 0)):
+			errors.append("new_game.json: %s needs 0 <= min <= max" % k)
+		if int(d.get(k, 0)) < int(r.get("min", 0)) or int(d.get(k, 0)) > int(r.get("max", 0)):
+			errors.append("new_game.json: defaults.%s is outside its min and max" % k)
+
+
 func _validate() -> void:
+	_validate_new_game()
 	if season_order.is_empty():
 		errors.append("seasons.json: 'order' is empty")
 	if rounds_per_season < 1:

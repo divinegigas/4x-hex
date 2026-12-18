@@ -1,0 +1,16 @@
+{
+  "_notes": "Written by tools/bake_turn_button.gd. size: the PNGs' side in pixels; eyes: centre and radius of each eye socket in those pixels (left eye first, as seen).",
+  "eyes": [
+    {
+      "r": 9,
+      "x": 128.1,
+      "y": 172.6
+    },
+    {
+      "r": 9,
+      "x": 191.9,
+      "y": 172.6
+    }
+  ],
+  "size": 320
+}

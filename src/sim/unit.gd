@@ -55,6 +55,11 @@ var road_to: Vector2i = Vector2i.ZERO
 ## the start of every round until it arrives or the way is blocked.
 var marching: bool = false
 var march_to: Vector2i = Vector2i.ZERO
+## Orders for the idle-unit prompt (next-turn button, Dec 17): a held piece
+## stays put and isn't counted as idle until it is given an order; a skipped
+## one isn't counted for the round it was skipped in.
+var holding: bool = false
+var skipped_round: int = 0
 
 
 func _init(unit_id: int = 0, unit_type: String = "", owner: int = -1, at: Vector2i = Vector2i.ZERO) -> void:
