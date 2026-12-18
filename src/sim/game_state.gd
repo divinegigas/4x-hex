@@ -24,6 +24,7 @@ const Mercenaries = preload("res://src/sim/mercenaries.gd")
 const Bounties = preload("res://src/sim/bounties.gd")
 const CityStates = preload("res://src/sim/city_states.gd")
 const Rivals = preload("res://src/sim/rivals.gd")
+const Market = preload("res://src/sim/market.gd")
 
 ## "No tile" for functions that return a coordinate.
 const NO_TILE := Vector2i(-99999, -99999)
@@ -52,6 +53,9 @@ var _next_camp_id: int = 0
 ## The bounty purse (build step 10, src/sim/bounties.gd): open bounties.
 var bounties: Array = []
 var _next_bounty_id: int = 0
+## The world market (src/sim/market.gd): good -> current price in gold per
+## unit; a good at its base price has no entry.
+var market_prices: Dictionary = {}
 ## How many mercenaries.json company names have been handed out.
 var merc_names_used: int = 0
 ## What finished in the last end_round, for the HUD: dictionaries
@@ -497,6 +501,12 @@ func project_city(city: City) -> Dictionary:
 ## Production the city puts into training and building each round.
 func production_rate(city: City) -> float:
 	return float(Economy.production_rate(data, map, city)["rate"])
+
+
+## The city's production rate and how it is made up (Economy.production_rate):
+## {base, from_population, from_districts, multiplier, rate}.
+func production_breakdown(city: City) -> Dictionary:
+	return Economy.production_rate(data, map, city)
 
 
 ## Rounds to finish `work` more production at the city's current rate.
@@ -3374,6 +3384,7 @@ func _resolve_end_of_round() -> void:
 		Savages.spawn_from_lairs(self)
 	Mercenaries.muster(self)
 	Bounties.tidy(self)
+	Market.end_round(self)
 
 
 func _begin_round() -> void:

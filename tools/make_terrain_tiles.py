@@ -90,6 +90,17 @@ def dune_height(x, z, v, rim):
     return v["height"] * h * fade, h
 
 
+def swell_height(x, z, v):
+    """Broad, soft dunes under the ripples (0..1). A cosine along a lattice
+    direction with a whole-number frequency, so it runs on from tile to tile."""
+    s = v.get("swell")
+    if not s:
+        return 0.0
+    ang = math.radians(s["wind_deg"])
+    t = (x * math.cos(ang) + z * math.sin(ang)) * s["frequency"]
+    return 0.5 - 0.5 * math.cos(2.0 * math.pi * t)
+
+
 def swamp_height(x, z, v, cfg):
     """Ground with hummocks; returns (height, colour, wet)."""
     cols = cfg["_cols"]
@@ -202,9 +213,16 @@ def main():
     for v in dunes["variants"]:
         def top(x, z, v=v):
             h, ridge = dune_height(x, z, v, float(dunes["rim"]))
-            # Light on the crests and windward faces, shade in the troughs.
+            sw = swell_height(x, z, v)
+            if v.get("swell"):
+                h += v["swell"]["height"] * sw * smooth(0.0, float(dunes["rim"]), edge_distance(x, z))
+            # Light on the crests and windward faces, shade in the troughs;
+            # the broad swells lighter on top and darker between.
             c = lerp(dcols["trough"], dcols["sand"], smooth(0.0, 0.35, ridge))
             c = lerp(c, dcols["crest"], smooth(0.7, 1.0, ridge) * smooth(0.0, 0.3, edge_distance(x, z)))
+            if v.get("swell"):
+                c = lerp(dcols["trough"], c, 0.55 + 0.45 * sw)
+                c = lerp(c, dcols["crest"], 0.5 * smooth(0.6, 1.0, sw))
             return h, c, False
         bpy.ops.wm.read_factory_settings(use_empty=True)
         export(build(v["name"], top, dunes, n_sub))

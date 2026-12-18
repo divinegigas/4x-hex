@@ -19,6 +19,7 @@ const TEST_FILES := [
 	"res://tests/test_bounties.gd",
 	"res://tests/test_city_states.gd",
 	"res://tests/test_rivals.gd",
+	"res://tests/test_market.gd",
 	"res://tests/test_borders.gd",
 	"res://tests/test_map_feedback.gd",
 	"res://tests/test_citizens.gd",

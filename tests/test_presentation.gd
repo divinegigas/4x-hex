@@ -80,7 +80,8 @@ func test_card_flip_settings_fit_the_timeline() -> void:
 	var tr: Dictionary = MapView.load_view_config().get("season_transition", {})
 	check(float(tr.get("flip_tile_time", 0.0)) < float(tr.get("flip_time", 0.0)), "one tile flips faster than the ripple")
 	check(float(tr.get("flip_start", 0.0)) + float(tr.get("flip_time", 0.0)) <= float(tr.get("title_hold", 0.0)) + float(tr.get("title_fade", 0.0)) + 0.01, "the title stays up while tiles flip")
-	check(int(tr.get("flip_max_tiles", 0)) > 500, "a normal screen of tiles flips")
+	check(int(tr.get("flip_max_cards", 0)) > 300, "enough cards for a normal screen of single tiles")
+	check(float(tr.get("flip_max_step", 0.0)) > 0.0 and float(tr.get("flip_max_step", 1.0)) < 0.1, "a slow frame cannot skip the flip")
 
 
 func test_tiles_flip_from_left_to_right() -> void:

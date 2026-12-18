@@ -38,6 +38,8 @@ var bounties: Dictionary = {}
 var city_states: Dictionary = {}
 ## rivals.json: rival kingdoms with the full AI (build step 12).
 var rivals: Dictionary = {}
+## market.json: buying and selling goods for gold (src/sim/market.gd).
+var market: Dictionary = {}
 ## new_game.json: the choices on the New game screen (map size, rivals, city
 ## states, savages); src/sim/game_options.gd applies them.
 var new_game: Dictionary = {}
@@ -79,6 +81,7 @@ func _init(data_dir: String = "res://data") -> void:
 	bounties = _load_json(data_dir.path_join("bounties.json"))
 	city_states = _load_json(data_dir.path_join("city_states.json"))
 	rivals = _load_json(data_dir.path_join("rivals.json"))
+	market = _load_json(data_dir.path_join("market.json"))
 	new_game = _load_json(data_dir.path_join("new_game.json"))
 	improvement_doc = _load_json(data_dir.path_join("improvements.json"))
 	improvements = improvement_doc.get("improvements", {})
@@ -385,6 +388,34 @@ func _validate_city_states(errors: Array) -> void:
 		errors.append("city_states.json: pact.break_below is above pact.min_attitude")
 
 
+## market.json: every good has a base price, the price limits make sense and
+## the market districts are improvements.
+func _validate_market(errors: Array) -> void:
+	if market.is_empty():
+		errors.append("market.json: missing or empty")
+		return
+	var goods: Dictionary = market.get("goods", {})
+	for k in market.get("order", []):
+		if not goods.has(k):
+			errors.append("market.json: order has '%s', which is not in goods" % k)
+	for k in goods:
+		if not ["food", "wood", "stone"].has(str(k)):
+			errors.append("market.json: good '%s' can't be traded (food, wood or stone)" % k)
+		if float((goods[k] as Dictionary).get("base", 0.0)) <= 0.0:
+			errors.append("market.json: good '%s' needs a base price above 0" % k)
+	if int(market.get("lot_size", 0)) < 1:
+		errors.append("market.json: lot_size must be at least 1")
+	if float(market.get("min_mult", 0.0)) <= 0.0 or float(market.get("min_mult", 0.0)) > 1.0 or float(market.get("max_mult", 0.0)) < 1.0:
+		errors.append("market.json: min_mult must be above 0 and at most 1, max_mult at least 1")
+	for key in ["spread", "market_spread", "sell_drop", "buy_rise", "recover"]:
+		var v := float(market.get(key, -1.0))
+		if v < 0.0 or v >= 1.0:
+			errors.append("market.json: %s must be from 0 up to (not including) 1" % key)
+	for imp in market.get("market_districts", []):
+		if not improvements.has(str(imp)):
+			errors.append("market.json: market_districts has '%s', which is not an improvement" % imp)
+
+
 ## rivals.json (build step 12): races exist, unit and improvement lists name
 ## real ones, and the chances make sense.
 func _validate_rivals(errors: Array) -> void:
@@ -642,6 +673,7 @@ func _validate() -> void:
 	_validate_mercenaries(errors)
 	_validate_city_states(errors)
 	_validate_rivals(errors)
+	_validate_market(errors)
 	if float(battle.get("break_share", 0.4)) < 0.0 or float(battle.get("break_share", 0.4)) >= 1.0:
 		errors.append("battle.json: break_share must be from 0 up to (not including) 1")
 	for side in battle.get("season", {}):

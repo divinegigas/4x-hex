@@ -1340,35 +1340,45 @@
     }
   },
   "terrain_tiles": {
-    "_why": "Desert dune and swamp tiles made by tools/make_terrain_tiles.py (Blender) into tools/terrain_source. Named hex_* so the bake squashes them by base_y_scale like the KayKit tiles; top 0 at the rim (KayKit grass height), bottom -1. dunes: height = crest height before squashing, frequency = ridges per unit, crest = where along a ridge the crest sits (low = long windward slope, steep lee face), bend = how much the ridges curve, wind_deg = ridge direction, rim = distance from the rim over which the dunes flatten so tiles join. swamp: hummock = moss mound height, pool_depth = mud dip at the pool rim, water_height = pool surface, pools = [x, z, radius] in tile units. Re-run make_terrain_tiles.py and then the bake after changing these.",
+    "_why": "Desert dune and swamp tiles made by tools/make_terrain_tiles.py (Blender) into tools/terrain_source. Named hex_* so the bake squashes them by base_y_scale like the KayKit tiles; top 0 at the rim (KayKit grass height), bottom -1. dunes: height = crest height before squashing, frequency = ridges per unit, crest = where along a ridge the crest sits (low = long windward slope, steep lee face), bend = how much the ridges curve, wind_deg = ridge direction (Dec 18: both variants share wind_deg 60 and a whole-number frequency so the ridges line up from tile to tile and a desert reads as one even sea of dunes; other angles or frequencies break the line at the tile edges), swell = broad soft dunes under the ripples (a cosine along wind_deg 0, 60 or 120 with a whole-number frequency, so they also run on from tile to tile), rim = distance from the rim over which the dunes flatten so tiles join. swamp: hummock = moss mound height, pool_depth = mud dip at the pool rim, water_height = pool surface, pools = [x, z, radius] in tile units. Re-run make_terrain_tiles.py and then the bake after changing these.",
     "subdiv": 36,
     "dunes": {
       "bottom": -1.0,
-      "rim": 0.35,
+      "rim": 0.14,
       "wall_color": "#8a7448",
       "colors": {
-        "sand": "#ad8c56",
-        "crest": "#c9ab74",
-        "trough": "#77593a"
+        "sand": "#bb9a60",
+        "crest": "#d1b47c",
+        "trough": "#9a7948"
       },
       "variants": [
         {
           "name": "hex_dunes_a",
           "seed": 3,
-          "height": 0.55,
-          "frequency": 1.6,
-          "crest": 0.72,
-          "bend": 1.0,
-          "wind_deg": 20
+          "height": 0.08,
+          "frequency": 3.0,
+          "crest": 0.7,
+          "bend": 0.0,
+          "wind_deg": 60,
+          "swell": {
+            "height": 0.22,
+            "frequency": 1.0,
+            "wind_deg": 0
+          }
         },
         {
           "name": "hex_dunes_b",
           "seed": 11,
-          "height": 0.5,
-          "frequency": 1.9,
-          "crest": 0.68,
-          "bend": 1.3,
-          "wind_deg": -15
+          "height": 0.08,
+          "frequency": 3.0,
+          "crest": 0.7,
+          "bend": 0.0,
+          "wind_deg": 60,
+          "swell": {
+            "height": 0.2,
+            "frequency": 1.0,
+            "wind_deg": 0
+          }
         }
       ]
     },

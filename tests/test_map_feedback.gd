@@ -504,3 +504,60 @@ func test_lake_shores_have_their_own_low_tiles() -> void:
 	check(art.is_shore(lake), "and they count as shore tiles")
 	check(art.estuary_sprite(7, 4, false, true) != art.estuary_sprite(7, 4), "lake river mouths too")
 	check(art.estuary_sprite(7, 4, true, true).ends_with("@winter"), "with a winter version")
+
+
+## The season flip cuts the tiles out of the band meshes already built, so
+## each tile's vertex range has to cover the band exactly, in order.
+func test_flip_cards_slice_the_band_meshes() -> void:
+	var view := _view()
+	view.state = _falls_state()
+	view._plan_rivers()
+	view.geometry.build(view.state.map.tiles.keys(), view.draw_elevation)
+	var coords: Array[Vector2i] = []
+	for c in view.geometry.order:
+		coords.append(c)
+	var ranges := {}
+	var mesh := view._build_band_mesh(coords, "spring", ranges)
+	var arrays: Array = mesh.surface_get_arrays(0)
+	var total: int = (arrays[Mesh.ARRAY_VERTEX] as PackedVector2Array).size()
+	check_eq(ranges.size(), coords.size(), "every tile has a range")
+	var at := 0
+	for c in coords:
+		var r: Vector2i = ranges[c]
+		check_eq(r.x, at, "ranges follow on with no gaps")
+		check(r.y > r.x, "and are not empty")
+		at = r.y
+	check_eq(at, total, "and end at the last vertex")
+	var band_of := {}
+	for c in coords:
+		band_of[c] = 0
+	var one: Array[Vector2i] = [coords[3]]
+	var cut: ArrayMesh = view._slice_mesh(one, band_of, {0: [arrays, ranges]})
+	var alone := view._build_band_mesh(one, "spring")
+	check_eq(cut.surface_get_arrays(0)[Mesh.ARRAY_VERTEX], alone.surface_get_arrays(0)[Mesh.ARRAY_VERTEX],
+		"a cut-out tile matches the same tile built alone")
+	view.free()
+
+
+## Citizens tab (Arlo, Dec 17): one icon per whole unit a tile makes, at
+## least one for any yield, never more than the cap.
+func test_citizen_view_icons_follow_the_yield() -> void:
+	check_eq(MapView.citizen_icons({"food": 2.0, "wood": 1.0}, 8), ["food", "food", "wood"] as Array[String])
+	check_eq(MapView.citizen_icons({"gold": 0.5}, 8), ["gold"] as Array[String], "a little still shows")
+	check_eq(MapView.citizen_icons({"food": 0.0}, 8).size(), 0, "nothing made, no icons")
+	check_eq(MapView.citizen_icons({"food": 6.0, "stone": 5.0}, 8).size(), 8, "capped")
+	var cfg: Dictionary = MapView.load_view_config()["citizen_view"]
+	check(int(cfg["max_icons"]) >= 4 and int(cfg["per_row"]) >= 2, "room for a few icons")
+
+
+func test_swamp_fx_config_is_sane() -> void:
+	var cfg: Dictionary = MapView.load_view_config()["swamp_fx"]
+	check(float(cfg["fog_alpha"]) > 0.0 and float(cfg["fog_alpha"]) <= 1.0, "fog shows but isn't solid")
+	check(float(cfg["winter_fog"]) >= 0.0 and float(cfg["winter_fog"]) <= 1.0, "winter fog is a share")
+	check(float(cfg["bubble_speed"]) > 0.0, "bubbles move")
+	var pools: Dictionary = cfg["pools"]
+	check(pools.has("swamp_a") and pools.has("swamp_b"), "both swamp tiles have pools")
+	for key in pools:
+		for p in pools[key]:
+			var pos := Vector2(float(p[0]), float(p[1]))
+			check(pos.length() + float(p[2]) < 1.0, "%s pool stays on the tile" % key)

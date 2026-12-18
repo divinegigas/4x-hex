@@ -179,7 +179,19 @@ Citizens, production and districts (Dec 12, on top of borders):
   `tile_score` = season-neutral yields x the city focus weights (`economy.json` `citizens.focus`;
   ties go to the lower coordinate). `work_tile` / `stop_working` / `set_city_focus` /
   `reassign_citizens` are the player's controls (Citizens tab; a map click on the city's land
-  toggles a tile while that tab is open).
+  toggles a tile while that tab is open). Citizens view (Dec 18, Arlo): while that tab is open
+  `MapView.set_citizen_view` draws each workable tile's yield as icons (one per whole unit, at
+  least one, `MapView.citizen_icons`) and a dark circle bottom-left with a golden figure when the
+  tile is worked (`view.json` `citizen_view`). HUD emits `city_tab_changed`.
+- Production on the top bar (Dec 18): `GameState.production_breakdown(city)` feeds
+  `HUD.show_production` (total per turn, per-city tooltip).
+- Market (Dec 18, Arlo: more sold = cheaper, more bought = dearer): `src/sim/market.gd`, tunables
+  in `data/market.json`. Every city's Economics tab can sell or buy one lot of food, wood or stone
+  for gold. Prices are shared by everyone (`GameState.market_prices`, a multiplier on the base),
+  fall by `sell_drop` per lot sold and rise by `buy_rise` per lot bought, clamped to
+  `min_mult..max_mult`, and drift back by `recover` each round (`Market.end_round`). Buying costs
+  more than selling pays (`spread`); a city with a market district gets `market_spread` instead.
+  Food comes from and goes to the city's stores, wood and stone the treasury.
 - Production: `Economy.production_rate` = (base + per_population x population + district
   `production`) x pace x morale, at least `min` (`economy.json` `production`). Units need
   `train_work` (`units.json`) and improvements `build_work` (`improvements.json`); each round
@@ -220,7 +232,12 @@ also works: `blender -b -P tools/make_shores.py`), then re-bake and re-import.
 Desert dune and swamp tiles (Dec 14) come the same way from `tools/make_terrain_tiles.py`
 (`kaykit_bake.json` `terrain_tiles`) into `tools/terrain_source`, named `hex_*` so the bake squashes
 them like the KayKit tiles; their rim sits at the grass height so they join flat land. Deserts
-bake no winter sprite (no snow on the dunes); swamp pools freeze. City models (Dec 14) are four
+bake no winter sprite (no snow on the dunes); swamp pools freeze. Desert (Dec 18, Arlo: more
+uniform): small ripples plus a broad swell (`dunes.*.swell`), both with wind at 0/60/120 degrees
+and whole-number frequencies so they run on across tile edges. Swamps (Dec 18): purple fog
+(`_add_swamp_fog`, thinner in winter) and gas bubbles on the pools (`_add_swamp_bubbles`, UVs
+13-15, none in winter) are drawn by `terrain.gdshader`, not baked, so the atlas doesn't grow;
+pool spots and look are in `view.json` `swamp_fx`. City models (Dec 14) are four
 tiers composed from Medieval Hexagon buildings (`buildings.city_1..city_4` in `kaykit_bake.json`,
 a `parts` list with `{color}`; the extra models were copied from the `kaykit-hex-extra` branch
 into `tools/kaykit_source`), picked by population (`view.json` `city_tiers`).
@@ -348,11 +365,15 @@ Presentation (Dec 13, after step 5):
   shows "Season, Year n" in the middle in Grenze Gotisch (`assets/fonts`, OFL) with a glow made of
   wide faint outlines on copies of the label, and at full blur calls back so
   `MapView.start_season_sweep(wait, time)` sets up the card flip (`hold_season_change` first). The
-  card flip (`FlipLayer`): each tile on screen gets old and new single-tile meshes and turns over
-  around its vertical axis (x scale about its centre, lifted mid-turn) in a ripple from the screen
-  centre while the blur clears; the bands on screen are hidden meanwhile and rebuilt one a frame
-  afterwards (`_card_flip_step`, ~20 ms a band, so never all at once). Above `flip_max_tiles` it
-  falls back to the band sweep (`band_season(i)`). Each season has a light
+  card flip (`FlipLayer`, made lighter Dec 18): `hold_season_change` queues the bands on screen and
+  `_process` builds them in the new season one a frame (`_prepare_flip_band`) while the turn and blur
+  play; the flip starts once they are ready (`_try_begin_card_flip`). Each card's old look is sliced
+  from the band mesh on screen (`TerrainBand.ranges` = each tile's vertex range, filled by
+  `_build_band_mesh(..., ranges)`), its new look from the prepared band, and the prepared bands then
+  become the map (`_card_flip_step`), so nothing is built twice. Above `flip_max_cards` tiles,
+  neighbouring tiles turn together as k-by-k cards; the clock moves at most `flip_max_step` a frame.
+  Cards turn around their vertical axis (x scale about the centre, lifted mid-turn) in a sweep while
+  the blur clears. With no flip layer it falls back to the band sweep (`band_season(i)`). Each season has a light
   effect (`view.json` `season_fx`: petals, sun rays via `sun_rays.gdshader`, leaves, snow) as
   CPUParticles2D with procedural textures. Both can be switched off in Settings.
 - End of turn (Dec 14): `SeasonFx.show_turn("Turn n")` dims the screen a little and shows the turn
@@ -375,7 +396,7 @@ Presentation (Dec 13, after step 5):
   and foam marks where they land. Mist (Dec 15, Arlo: hide the sharp edges): a soft drifting
   cloud (`_add_mist`, UVs 9-11, `river_falls.mist_*`) over the foot of each fall and over the
   edge where a river drops out of sight; none in winter. `src/view/terrain.gdshader` (the bands' material) animates
-  the water: fall quads carry UVs from 2 up, foam from 5 to 7; the atlas is drawn as before.
+  the water: fall quads carry UVs from 2 up, foam from 5 to 7, mist 9-11, swamp bubbles 13-15; the atlas is drawn as before.
 - Inland lakes (Dec 15, Arlo: lakes sat low, then the river "magically raises"): `MapView._plan_lakes`
   (view only) draws each lake body at one level, `lakes.below_land` under its lowest land
   neighbour, so lakes in grassland sit just under the grass and hill or mountain lakes sit high.

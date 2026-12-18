@@ -4,11 +4,13 @@ shader_type canvas_item;
 // UVs from 2 up: x 2-3 across the fall, y from 2 down the fall in stripe units
 // (from 50 when frozen, which stops it). A foam pool carries UVs around (6, 6),
 // 1 at its rim. A mist cloud carries UVs with x 9-11 and y 9-11 plus twice a
-// whole-number seed. None of these samples the atlas: their colour is the
-// vertex colour.
+// whole-number seed. A swamp pool's gas bubbles (Dec 18) carry UVs with x
+// 13-15 and y 13-15 plus twice a whole-number seed. None of these samples the
+// atlas: their colour is the vertex colour.
 
 uniform float fall_speed = 1.4;
 uniform float mist_speed = 0.25;
+uniform float bubble_speed = 0.35;
 
 varying vec4 vcol;
 
@@ -32,7 +34,38 @@ float noise(vec2 p) {
 }
 
 void fragment() {
-	if (UV.x > 8.5) {
+	if (UV.x > 12.5) {
+		// Swamp gas: a few bubbles swell on the pool, each at its own spot and
+		// pace, then burst into a fading ring.
+		float k = (UV.y - 13.0) * 0.5;
+		float seed = floor(k);
+		vec2 p = vec2(UV.x - 14.0, fract(k) * 2.0 - 1.0);
+		float a = 0.0;
+		float lit = 0.0;
+		for (int i = 0; i < 3; i++) {
+			float fi = float(i);
+			float life = TIME * bubble_speed * (0.7 + 0.6 * hash(seed * 7.1 + fi)) + hash(seed * 3.3 + fi * 5.7);
+			float cycle = floor(life);
+			float ph = fract(life);
+			vec2 at = vec2(hash(seed + fi * 13.0 + cycle * 1.7), hash(seed * 2.0 + fi * 17.0 + cycle * 2.3)) * 1.1 - 0.55;
+			float d = length(p - at);
+			float grow = smoothstep(0.0, 0.7, ph);
+			float r = 0.07 + 0.22 * grow;
+			if (ph < 0.82) {
+				// The bubble: a rim with a bright speck up and left.
+				float rim = smoothstep(r, r - 0.05, d) * (0.45 + 0.55 * smoothstep(r - 0.1, r, d));
+				a = max(a, rim * smoothstep(0.0, 0.1, ph));
+				lit = max(lit, smoothstep(0.05, 0.0, length(p - at + vec2(r * 0.4, r * 0.45))) * grow);
+			} else {
+				// The burst: a thin ring running outward and fading.
+				float q = (ph - 0.82) / 0.18;
+				float rr = r + q * 0.18;
+				a = max(a, smoothstep(0.045, 0.0, abs(d - rr)) * (1.0 - q));
+			}
+		}
+		float edge = 1.0 - smoothstep(0.75, 1.0, length(p));
+		COLOR = vec4(mix(vcol.rgb, vec3(1.0), lit * 0.6), vcol.a * a * edge);
+	} else if (UV.x > 8.5) {
 		// Mist: soft round haze with slow puffs drifting up through it.
 		float k = (UV.y - 9.0) * 0.5;
 		float seed = floor(k);

@@ -19,6 +19,7 @@ const SeasonFx = preload("res://src/view/season_fx.gd")
 const Music = preload("res://src/audio/music.gd")
 const UiStyle = preload("res://src/ui/ui_style.gd")
 const Forecast = preload("res://src/sim/forecast.gd")
+const Market = preload("res://src/sim/market.gd")
 const TileArt = preload("res://src/view/tile_art.gd")
 const GameOptions = preload("res://src/sim/game_options.gd")
 const Menus = preload("res://src/ui/menus.gd")
@@ -100,6 +101,7 @@ func _ready() -> void:
 	camera.clicked.connect(_on_clicked)
 	camera.right_clicked.connect(_on_right_clicked)
 	camera.hovered.connect(_on_hovered)
+	hud.city_tab_changed.connect(_on_city_tab_changed)
 	hud.end_round_pressed.connect(_on_end_round)
 	hud.menu_pressed.connect(_open_menu)
 	hud.next_unit_pressed.connect(_select_next_unit)
@@ -765,7 +767,7 @@ func _show_selection(c: Vector2i) -> void:
 			title += "  ·  click the tile again for %s" % (state.unit_label(unit) if unit.type_id == "army" else "the " + data.unit_name(unit.type_id).to_lower())
 		hud.show_city_screen(title, pages)
 		map_view.set_highlights(_border_tiles(city), CITY_COLOR)
-		map_view.set_citizen_marks(city.worked, _faction_color(city.owner_id))
+		_show_citizen_view(city)
 		return
 	hud.hide_city_screen()
 	_actions = _dress(actions)
@@ -1857,8 +1859,51 @@ func _city_pages(city) -> Dictionary:
 	else:
 		dlines.append("Districts need no citizens to work them.")
 	economics.append({"text": "\n".join(dlines)})
+	if city.owner_id == 0:
+		_market_section(city, economics)
 
 	return {"production": production, "military": _military_page(city), "citizens": citizens, "population": population, "agriculture": agriculture, "economics": economics}
+
+
+## The market on the Economics tab (Arlo, Dec 17): a sell and a buy button for
+## each good, a lot at a time, at prices that move with every trade
+## (src/sim/market.gd, data/market.json).
+func _market_section(city, page: Array) -> void:
+	page.append({"heading": "Market"})
+	var n := Market.lot(data)
+	var lines: PackedStringArray = []
+	var where := "This city has a market district, so it trades at a better rate." if Market.has_market(state, city) else "A market district here would get you a better rate."
+	lines.append("Trade %d at a time for {gold} at the [url=term:market]market[/url]. Selling drops the price, buying raises it, and prices drift back each turn. %s" % [n, where])
+	var actions: Array = []
+	for good in Market.goods(data):
+		lines.append("{%s} %s: worth {gold %s} each, %s" % [good, good.capitalize(), UiStyle.num(snappedf(Market.price(state, good), 0.01)), Market.trend(state, good)])
+		var swhy := Market.can_sell(state, city, good)
+		var bwhy := Market.can_buy(state, city, good)
+		actions.append({"id": "sell:" + good, "label": "Sell %d %s" % [n, good], "detail": "for {gold %d}" % Market.sell_gold(state, city, good), "enabled": swhy == "", "why": swhy})
+		actions.append({"id": "buy:" + good, "label": "Buy %d %s" % [n, good], "detail": "for {gold %d}" % Market.buy_gold(state, city, good), "enabled": bwhy == "", "why": bwhy})
+	page.append({"text": "\n".join(lines)})
+	page.append({"actions": actions})
+
+
+## The Citizens tab on the map: every tile the city can work shows its yields
+## as icons and whether a citizen works it (map_view.set_citizen_view). Only
+## while that tab is open; other tabs show the plain map.
+func _show_citizen_view(city) -> void:
+	if hud.current_city_tab() != "citizens" or city.owner_id != 0:
+		map_view.set_citizen_view([])
+		return
+	var season := state.season()
+	var entries: Array = [[city.coord, state.map.get_tile(city.coord).stats(data, season), true]]
+	for c in state.workable_tiles(city):
+		if c != city.coord:
+			entries.append([c, state.map.get_tile(c).stats(data, season), city.worked.has(c)])
+	map_view.set_citizen_view(entries)
+
+
+func _on_city_tab_changed(_tab_id: String) -> void:
+	var city = _open_city()
+	if city != null:
+		_show_citizen_view(city)
 
 
 ## "Grassland (3, -2)" for the citizens list.
@@ -1914,6 +1959,14 @@ func _on_city_action(action_id: String, city) -> void:
 			hud.show_message("%s now favours %s" % [city.city_name, state.focus_name(city.focus).to_lower()])
 	elif action_id == "reassign":
 		state.reassign_citizens(city)
+	elif action_id.begins_with("sell:") or action_id.begins_with("buy:"):
+		var good := action_id.get_slice(":", 1)
+		var selling := action_id.begins_with("sell:")
+		var gold := Market.sell(state, city, good) if selling else Market.buy(state, city, good)
+		if gold == 0:
+			hud.show_message(Market.can_sell(state, city, good) if selling else Market.can_buy(state, city, good))
+		else:
+			hud.show_message("%s %d %s for {gold %d}. The price is now {gold %s} each" % ["Sold" if selling else "Bought", Market.lot(data), good, gold, UiStyle.num(snappedf(Market.price(state, good), 0.01))])
 	_refresh_round()
 	map_view.refresh()
 	_show_selection(city.coord)
@@ -1956,7 +2009,7 @@ func _on_action(action_id: String) -> void:
 		else:
 			_show_selection(c)
 		return
-	for prefix in ["work:", "unwork:", "focus:", "reassign"]:
+	for prefix in ["work:", "unwork:", "focus:", "reassign", "sell:", "buy:"]:
 		if action_id.begins_with(prefix) and state.city_at(c) != null:
 			_on_city_action(action_id, state.city_at(c))
 			return
@@ -2495,6 +2548,15 @@ func _refresh_round() -> void:
 			"gold": player.treasury["gold"], "wood": player.treasury["wood"],
 			"stone": player.treasury["stone"], "food": food, "manpower": manpower,
 		}, Forecast.turn_changes(state, player.id))
+		var total := 0.0
+		var per_city: Array = []
+		for city in state.cities:
+			if city.owner_id == player.id:
+				var r: Dictionary = state.production_breakdown(city)
+				total += float(r["rate"])
+				r["name"] = city.city_name
+				per_city.append(r)
+		hud.show_production(total, per_city)
 	hud.show_round("Year %d  ·  Month %d, %s  ·  Turn %d" % [
 		state.year(), state.month_of_year(), data.season_name(state.season()), state.round_number])
 
