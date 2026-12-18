@@ -62,6 +62,8 @@ var _supply_on := false
 var _road_pick := false
 ## The enemy tile whose battle preview is showing (build step 7), or null.
 var _attack_tile: Variant = null
+## Battles from the last turn waiting to show on the battle screen, oldest first.
+var _battle_queue: Array = []
 
 const REACH_COLOR := Color("#9fd3ff")
 const BUILD_COLOR := Color("#7ee07e")
@@ -69,6 +71,15 @@ const CITY_COLOR := Color(0.91, 0.76, 0.35, 0.55)
 const ROUTE_COLOR := Color("#e8c46a")
 const ROAD_COLOR := Color("#e0a050")
 const ATTACK_COLOR := Color("#e0503c")
+
+
+## Shows waiting battles one at a time, once the map's effects are done.
+func _process(_delta: float) -> void:
+	if _battle_queue.is_empty() or hud == null or hud.battle_open() or _turn_running:
+		return
+	if map_view != null and map_view.effects_busy():
+		return
+	_show_battle_screen(_battle_queue.pop_front())
 
 
 func _ready() -> void:
@@ -111,6 +122,9 @@ func _ready() -> void:
 	hud.debug_enemy_pressed.connect(_on_debug_enemy)
 	hud.action_pressed.connect(_on_action)
 	hud.city_screen_closed.connect(_deselect)
+	hud.battle_closed.connect(func() -> void:
+		if map_view.has_selection:
+			_show_selection(map_view.selected))
 	hud.turn_button.idle_source = func() -> int: return 0 if state == null else state.idle_units(0).size()
 	menus.start_requested.connect(func(opts: Dictionary, map: Variant) -> void: start_new_game(opts, map))
 	menus.resume_requested.connect(func() -> void: menus.hide_menus())
@@ -206,6 +220,9 @@ func _on_right_clicked(screen_pos: Vector2) -> void:
 		return
 	if unit.type_id == "army" and state.is_enemy_target(unit.owner_id, c):
 		var why := state.can_attack(unit, c)
+		if why != "" and not why.begins_with("Too worn") and state.can_attack_move(unit, c) == "":
+			_show_attack_move_card(unit, c)
+			return
 		if why != "":
 			hud.show_message(why)
 			return
@@ -359,12 +376,16 @@ func _show_unit_route(unit) -> void:
 		map_view.set_route(path, state.march_schedule(unit, path))
 	else:
 		map_view.clear_route()
+	if unit != null and unit.attack_moving:
+		map_view.set_attack_arrow([unit.march_to if unit.marching else unit.coord, unit.attack_to])
+	else:
+		map_view.clear_attack_arrow()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
-	if state == null or menus.is_open():
+	if state == null or menus.is_open() or hud.battle_open():
 		return
 	if _turn_running:
 		get_viewport().set_input_as_handled()
@@ -428,6 +449,7 @@ func _deselect() -> void:
 	selected_unit_id = -1
 	_road_pick = false
 	_attack_tile = null
+	map_view.clear_attack_arrow()
 	_update_supply_view()
 	_route_tile = null
 	map_view.clear_route()
@@ -531,6 +553,7 @@ func _after_round() -> void:
 	for e in state.last_round_events:
 		if e["kind"] == "merged":
 			map_view.play_merge(e["coord"])  # the three tiles turn gold, then the larger building shows
+	_queue_battles(state.last_round_events)
 	_refresh_round()
 	if _turn_banner and not state.last_round_events.any(func(e) -> bool: return e["kind"] == "season"):
 		season_fx.show_turn("Turn %d" % state.round_number)
@@ -601,6 +624,10 @@ func _after_round() -> void:
 			var mu = state.get_unit(int(e["unit_id"]))
 			if mu != null and mu.owner_id == 0:
 				news.append("%s found the way blocked and stopped" % state.unit_label(mu))
+		elif e["kind"] == "attack_move_gone":
+			var mu = state.get_unit(int(e["unit_id"]))
+			if mu != null and mu.owner_id == 0:
+				news.append("%s's target is gone, so it stopped" % state.unit_label(mu))
 		elif e["kind"] == "march_done":
 			var mu = state.get_unit(int(e["unit_id"]))
 			if mu != null and mu.owner_id == 0:
@@ -705,6 +732,7 @@ func _show_selection(c: Vector2i) -> void:
 	map_view.clear_highlights()
 	_route_tile = null
 	_attack_tile = null
+	map_view.clear_attack_arrow()
 	_show_unit_route(unit if unit != null and unit.owner_id == 0 else null)
 	if unit != null and unit.owner_id == 0 and not (both and _focus_city):
 		selected_unit_id = unit.id
@@ -815,7 +843,7 @@ const ACTION_LOOK := {
 	"clear": ["clear", "Clear land"], "road_here": ["road", "Road here"], "road_to": ["road_to", "Road to…"],
 	"road_stop": ["halt", "Stop road"], "build_camp": ["camp", "Build camp"], "repair_camp": ["repair", "Repair camp"],
 	"detach_home": ["home", "Send home"], "pillage": ["pillage", "Pillage road"], "army_disband": ["disband", "Disband"],
-	"attack": ["attack", "Attack"], "attack_cancel": ["cancel", "Call off"], "station": ["station", ""],
+	"attack": ["attack", "Attack"], "attack_move": ["attack", "Attack move"], "attack_cancel": ["cancel", "Call off"], "station": ["station", ""],
 	"ungarrison": ["take", ""], "army_back": ["home", ""], "army_add": ["add", ""],
 	"hire_general": ["general", ""], "form_army": ["army", ""], "reinforce": ["march", ""], "garrison": ["camp", ""],
 	"split": ["army", ""], "join": ["add", ""], "appoint": ["general", ""],
@@ -866,6 +894,9 @@ func _unit_card(unit) -> Dictionary:
 		card["subtitle"] = label.substr(0, 1).to_upper() + label.substr(1)
 		card["job"] = {"text": "%d turn%s left" % [left, "" if left == 1 else "s"], "done": done, "total": total,
 			"tip": "[b]%s[/b]\n{turns %d} left. Stopping now loses the work and its cost." % [card["subtitle"], left]}
+	elif unit.attack_moving:
+		var n := state.march_rounds_left(unit)
+		card["subtitle"] = "Attack move on %s, about %d turn%s away" % [_target_label(unit.attack_to), maxi(n, 1), "" if maxi(n, 1) == 1 else "s"]
 	elif unit.marching:
 		var n := state.march_rounds_left(unit)
 		card["subtitle"] = "Marching, about %d turn%s to go" % [n, "" if n == 1 else "s"]
@@ -1016,7 +1047,8 @@ func _unit_tooltip(type_id: String, tier: int) -> String:
 		return ""
 	var t: Dictionary = data.unit_type(type_id)
 	var parts: PackedStringArray = ["{health %s}" % UiStyle.num(state.troop_max_health(type_id, tier)),
-		"{damage %s}" % UiStyle.num(state.troop_damage(type_id, tier)), "{moves %d}" % int(t.get("moves", 1))]
+		"attack {damage %s}" % UiStyle.num(state.troop_hit(0, type_id, tier, "attacker")),
+		"defence {damage %s}" % UiStyle.num(state.troop_hit(0, type_id, tier, "defender")), "{moves %d}" % int(t.get("moves", 1))]
 	if str(t.get("counters", "")) != "":
 		parts.append("[url=term:counters]beats[/url] %s" % data.unit_name(str(t["counters"])).to_lower())
 	if t.has("vs_structures"):
@@ -2121,15 +2153,43 @@ func _on_action(action_id: String) -> void:
 			_on_city_action(action_id, state.city_at(c))
 			return
 	var unit = state.get_unit(selected_unit_id)
+	if action_id == "attack_move":
+		var target: Variant = _attack_tile
+		_attack_tile = null
+		map_view.clear_attack_arrow()
+		if unit != null and target != null:
+			var seen := state.last_round_events.size()
+			if not state.order_attack_move(unit, target):
+				hud.show_message(state.can_attack_move(unit, target))
+			else:
+				var fought := false
+				for i in range(seen, state.last_round_events.size()):
+					var e: Dictionary = state.last_round_events[i]
+					if str(e.get("kind", "")) == "attack_move_battle" and int(e["unit_id"]) == unit.id:
+						fought = true
+						_show_battle_screen(e["report"])
+						hud.show_message(_battle_text(e["report"]) + _mood_text(seen) + _rival_text(seen))
+				if not fought:
+					var n := state.march_rounds_left(unit)
+					hud.show_message("%s on an attack move: about %d turn%s to reach %s" % [state.unit_label(unit), n, "" if n == 1 else "s", _target_label(unit.attack_to)])
+			_refresh_round()
+			map_view.refresh()
+			if state.get_unit(unit.id) != null:
+				_select(unit.coord, false)
+			else:
+				_deselect()
+		return
 	if action_id == "attack" or action_id == "attack_cancel":
 		var target: Variant = _attack_tile
 		_attack_tile = null
+		map_view.clear_attack_arrow()
 		if action_id == "attack" and unit != null and target != null:
 			var seen := state.last_round_events.size()
 			var report := state.attack(unit, target)
 			if report.is_empty():
 				hud.show_message(state.can_attack(unit, target))
 			else:
+				_show_battle_screen(report)
 				hud.show_message(_battle_text(report) + _mood_text(seen) + _rival_text(seen))
 			_refresh_round()
 			map_view.refresh()
@@ -2377,6 +2437,13 @@ func _show_battle_preview(army, target: Vector2i) -> void:
 	if float(p["wall_damage"]) > 0.0:
 		chips.append({"icon": "walls", "text": "%d" % roundi(float(p["wall_damage"])),
 			"tip": "[b]Wall damage[/b]\nAbout {walls %d} off their [url=term:walls]walls[/url]." % roundi(float(p["wall_damage"]))})
+	var lines: Array = []
+	if p["from"] != army.coord:
+		lines.append("The army steps next to it first.")
+	var cost := state.attack_morale_cost(army)
+	if cost > 0.0:
+		lines.append("Attack %d this turn: costs {morale %d} morale before the fight." % [army.attacks_made + 1, roundi(cost)])
+	map_view.set_attack_arrow([army.coord, p["from"], target])
 	var card := {
 		"title": "Attack %s?" % name,
 		"subtitle": "%s with %d unit%s" % [state.unit_label(army), n, "" if n == 1 else "s"],
@@ -2384,15 +2451,151 @@ func _show_battle_preview(army, target: Vector2i) -> void:
 		"meter": {"label": "Chance to win", "value": float(p["win_chance"]),
 			"tip": UiStyle.term_tip("win_chance") + "\n" + "\n".join(hits)},
 		"chips": chips,
-		"lines": ["The army steps next to it first."] if p["from"] != army.coord else [],
+		"lines": lines,
 	}
+	var r: Dictionary = data.battle.get("repeat_attacks", {})
 	var actions := _dress([
-		{"id": "attack", "label": "Attack", "detail": "Fights it out now. Attacking ends the army's move."},
+		{"id": "attack", "label": "Attack", "detail": "Fights it out now. A win costs %s move, a loss ends the army's move." % UiStyle.num(float(r.get("move_cost", 1.0)))},
 		{"id": "attack_cancel", "label": "Call it off", "detail": "Back to the army's orders."},
 	])
 	map_view.set_highlights([target], ATTACK_COLOR)
 	_actions = actions
 	hud.show_card(card, actions)
+
+
+## The attack move card: `target` is out of reach this turn, so the army can
+## march on it and attack when it gets there. The route and the red arrow
+## show on the map until the player decides.
+func _show_attack_move_card(army, target: Vector2i) -> void:
+	var step: Variant = state._approach_tile(army, target)
+	if step == null:
+		return
+	_attack_tile = target
+	var path: Array = state.march_path(army, step)
+	var sched: Array = state.march_schedule(army, path)
+	var n := state.rounds_to_reach(sched)
+	map_view.set_route(path, sched)
+	map_view.set_attack_arrow([step, target])
+	map_view.set_highlights([target], ATTACK_COLOR)
+	var lines: Array = ["The army marches next to it, then attacks the moment it can.",
+		"About %d turn%s away. If it moves, the army follows; if it's gone, the army stops." % [maxi(n, 1), "" if maxi(n, 1) == 1 else "s"]]
+	var cost := state.attack_morale_cost(army)
+	if cost > 0.0:
+		lines.append("If it attacks this turn, it costs {morale %d} morale (attack %d this turn)." % [roundi(cost), army.attacks_made + 1])
+	var card := {
+		"title": "Attack move on %s?" % _target_label(target),
+		"subtitle": "%s with %d unit%s" % [state.unit_label(army), army.troops.size(), "" if army.troops.size() == 1 else "s"],
+		"role": "combat", "icon": "attack",
+		"lines": lines,
+	}
+	var actions := _dress([
+		{"id": "attack_move", "label": "Attack move", "detail": "March on it and attack on arrival, without asking again."},
+		{"id": "attack_cancel", "label": "Call it off", "detail": "Back to the army's orders."},
+	])
+	_actions = actions
+	hud.show_card(card, actions)
+
+
+## Last turn's fights that touch the player, for the battle screen: your
+## attack moves, and anyone's attacks on you. At most battle_screen
+## max_per_turn (view.json); the rest are in the turn's news.
+func _queue_battles(events: Array) -> void:
+	var cfg: Dictionary = map_view.view_config().get("battle_screen", {})
+	if not bool(cfg.get("enabled", true)):
+		return
+	var cap := int(cfg.get("max_per_turn", 3))
+	for e in events:
+		if not str(e.get("kind", "")) in ["attack_move_battle", "rival_attack", "savage_attack", "mercenary_attack", "city_state_attack"]:
+			continue
+		var r: Dictionary = e.get("report", {})
+		if not r.has("exchanges"):
+			continue  # a piece taken without a fight
+		if int(r.get("attacker_owner", -1)) != 0 and int(r.get("defender_owner", -1)) != 0:
+			continue
+		if _battle_queue.size() >= cap:
+			break
+		_battle_queue.append(r)
+
+
+## Open the battle screen for `report` (GameState.attack) with the horns.
+func _show_battle_screen(report: Dictionary) -> void:
+	if not report.has("exchanges"):
+		return
+	hud.show_battle(battle_info(report))
+	music.play_sfx("battle")
+
+
+## The battle screen's contents for `report`: attackers left, defenders right.
+func battle_info(r: Dictionary) -> Dictionary:
+	var att_owner := int(r.get("attacker_owner", -1))
+	var def_owner := int(r.get("defender_owner", -1))
+	var won: bool = str(r.get("winner", "")) == "attacker"
+	var mine_attacking := att_owner == 0
+	var banner := "Battle"
+	var good := true
+	if mine_attacking:
+		banner = "Victory" if won else "Defeat"
+		good = won
+	elif def_owner == 0:
+		banner = "Defeat" if won else "Held"
+		good = not won
+	var subtitle: PackedStringArray = []
+	if int(r.get("attack_number", 1)) > 1:
+		subtitle.append("Attack %d this turn, paid {morale %d}" % [int(r["attack_number"]), roundi(float(r.get("morale_spent", 0.0)))])
+	subtitle.append("%d exchange%s of blows" % [int(r["exchanges"]), "" if int(r["exchanges"]) == 1 else "s"])
+	var left := _battle_side(r, "attacker", att_owner)
+	var right := _battle_side(r, "defender", def_owner)
+	return {"banner": banner, "good": good,
+		"title": "%s attacked %s" % [str(r.get("attacker_name", "An army")), str(r.get("defender_name", "them"))],
+		"subtitle": " · ".join(subtitle), "left": left, "right": right, "lines": _battle_outcome(r)}
+
+
+func _battle_side(r: Dictionary, role: String, owner: int) -> Dictionary:
+	var f = state.get_faction(owner) if owner >= 0 else null
+	var color := Color.html(f.color_html) if f != null and Color.html_is_valid(f.color_html) else UiStyle.BONE
+	var rows: Array = []
+	for row in r.get(role + "_rows", []):
+		var d: Dictionary = row.duplicate()
+		d["label"] = data.unit_name(str(d.get("type", "")))
+		rows.append(d)
+	var lines: Array = []
+	var morale: Array = r.get(role + "_morale", [])
+	if morale.size() == 2:
+		lines.append("Morale {morale %d} → {morale %d}" % [roundi(float(morale[0])), roundi(float(morale[1]))])
+	var dealt := float(r.get(role + "_dealt", 0.0))
+	lines.append("Dealt {damage %d}, lost %d unit%s" % [roundi(dealt), (r.get(role + "_lost", []) as Array).size(), "" if (r.get(role + "_lost", []) as Array).size() == 1 else "s"])
+	var who := str(r.get(role + "_name", ""))
+	if f != null and f.faction_name != "" and owner != 0:
+		who = "%s (%s)" % [who, f.faction_name]
+	return {"name": who, "color": color, "role": "Attackers" if role == "attacker" else "Defenders", "rows": rows, "lines": lines}
+
+
+## What came of the battle, in plain words for both sides.
+func _battle_outcome(r: Dictionary) -> Array:
+	var out: Array = []
+	var foe := str(r.get("defender_name", "them"))
+	match str(r.get("defender_fate", "")):
+		"fell back":
+			out.append("%s fell back" % foe)
+		"lost", "surrounded":
+			out.append("%s is destroyed" % foe)
+	if r.get("captured", false):
+		out.append("%s is taken" % foe)
+	if r.get("plundered", false):
+		out.append("%s was plundered" % foe)
+	if float(r.get("wall_damage", 0.0)) > 0.0:
+		out.append("{walls %d} off the walls" % roundi(float(r["wall_damage"])))
+	if r.has("food_taken"):
+		out.append("{food %d} taken" % roundi(float(r["food_taken"])))
+	if r.get("lair_cleared", false):
+		out.append("The lair is cleared for good")
+	elif r.get("camp_destroyed", false):
+		out.append("The camp is destroyed")
+	if str(r.get("attacker_fate", "")) == "lost":
+		out.append("%s was wiped out" % str(r.get("attacker_name", "The attacking army")))
+	if int(r.get("units_risen", 0)) > 0:
+		out.append("%d unit%s rose a tier" % [int(r["units_risen"]), "" if int(r["units_risen"]) == 1 else "s"])
+	return out
 
 
 func _target_label(c: Vector2i) -> String:

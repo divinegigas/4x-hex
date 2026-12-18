@@ -17,6 +17,7 @@ const UiStyle = preload("res://src/ui/ui_style.gd")
 const Tooltips = preload("res://src/ui/tooltips.gd")
 const UnitCard = preload("res://src/ui/unit_card.gd")
 const TurnButton = preload("res://src/ui/turn_button.gd")
+const BattleScreen = preload("res://src/ui/battle_screen.gd")
 
 ## The skull button or Enter; `force` (Shift) ends the turn without visiting idle units.
 signal end_round_pressed(force: bool)
@@ -30,6 +31,7 @@ signal debug_enemy_pressed(kind: String)
 ## the caller. City-screen choice rows send "<choice id>:<option id>".
 signal action_pressed(action_id: String)
 signal city_screen_closed
+signal battle_closed
 ## The city screen moved to another tab (id from CITY_TABS).
 signal city_tab_changed(tab_id: String)
 signal next_unit_pressed
@@ -78,6 +80,7 @@ var _message_label: RichTextLabel
 var _message_tween: Tween
 var _debug_row: HFlowContainer
 var turn_button: TurnButton
+var _battle: BattleScreen
 var _tips: Tooltips  # the top child, so tooltips draw over everything
 
 
@@ -206,6 +209,11 @@ func _ready() -> void:
 	_message_label.add_theme_color_override("default_color", UiStyle.GOLD)
 	_message_panel.add_child(_message_label)
 	_message_panel.visible = false
+
+	_battle = BattleScreen.new()
+	_battle.theme = theme
+	_battle.closed.connect(func() -> void: battle_closed.emit())
+	add_child(_battle)
 
 	add_child(_tips)
 	if is_inside_tree():  # tests build the HUD outside a running scene
@@ -663,6 +671,25 @@ func open_city_tab(tab_id: String) -> void:
 
 ## A short message under the top bar that fades after a few seconds; `text`
 ## may hold icon tokens.
+## The battle screen (battle_screen.gd): attackers left, defenders right.
+func show_battle(info: Dictionary) -> void:
+	hide_tips()
+	_battle.show_battle(info)
+
+
+func battle_open() -> bool:
+	return _battle != null and _battle.is_open()
+
+
+func hide_battle() -> void:
+	if _battle != null:
+		_battle.close()
+
+
+func battle_info() -> Dictionary:
+	return _battle.info if _battle != null else {}
+
+
 func show_message(text: String) -> void:
 	_message_label.text = UiStyle.rich(text, UiStyle.BODY)
 	_message_panel.visible = true
@@ -692,6 +719,8 @@ func message_text() -> String:
 
 ## True when `screen_pos` is over a visible HUD panel or tooltip, so the map ignores it.
 func covers(screen_pos: Vector2) -> bool:
+	if battle_open():
+		return true
 	if _tips.covers(screen_pos):
 		return true
 	if turn_button.visible and turn_button.get_global_rect().has_point(screen_pos):

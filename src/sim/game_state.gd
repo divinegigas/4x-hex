@@ -3141,6 +3141,8 @@ func attack(u: Unit, target: Vector2i) -> Dictionary:
 	report["exchanges"] = r["exchanges"]
 	report["attacker_dealt"] = r["attacker_dealt"]
 	report["defender_dealt"] = r["defender_dealt"]
+	report["attacker_rows"] = _battle_rows(eng["attacker"]["fighters"], r["attacker_health"])
+	report["defender_rows"] = _battle_rows(eng["defender"]["fighters"], r["defender_health"])
 	report["attacker_lost"] = _apply_health(eng["attacker"]["fighters"], r["attacker_health"])
 	report["defender_lost"] = _apply_health(eng["defender"]["fighters"], r["defender_health"])
 	# Build step 10: bounties pay per kill, both ways (src/sim/bounties.gd).
@@ -3153,10 +3155,15 @@ func attack(u: Unit, target: Vector2i) -> Dictionary:
 	_bury(u, eng)
 	var won: bool = r["winner"] == "attacker"
 	u.moves_left = maxf(0.0, u.moves_left - move_cost) if won else 0.0
-	_battle_morale(u, won, (report["attacker_lost"] as Array).size())
 	var defender: Unit = eng["unit"]
+	report["attacker_morale"] = [u.morale + tired, u.morale]
+	if defender != null:
+		report["defender_morale"] = [defender.morale, defender.morale]
+	_battle_morale(u, won, (report["attacker_lost"] as Array).size())
+	report["attacker_morale"][1] = u.morale
 	if defender != null:
 		_battle_morale(defender, not won, (report["defender_lost"] as Array).size())
+		report["defender_morale"][1] = defender.morale
 	_battle_xp(u, eng, won, report)
 	var camp: Camp = eng["camp"]
 	if camp != null and r["walls"] >= 0.0:
@@ -3210,6 +3217,17 @@ func _target_name(eng: Dictionary) -> String:
 		"camp":
 			return eng["camp"].camp_name
 	return unit_label(eng["unit"])
+
+
+## One row per fighter for the battle screen: type, tier, health before and
+## after, and full health.
+func _battle_rows(fighters: Array, health: Array) -> Array:
+	var rows: Array = []
+	for i in fighters.size():
+		var t: Troop = fighters[i]["troop"]
+		rows.append({"type": t.type_id, "tier": t.tier, "before": t.health, "after": float(health[i]),
+			"max": troop_max_health(t.type_id, t.tier)})
+	return rows
 
 
 ## Write the battle's end health back to the units; returns the type ids of

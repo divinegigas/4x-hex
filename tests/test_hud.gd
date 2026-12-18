@@ -83,3 +83,19 @@ func test_messages_show_icons_as_text() -> void:
 	var words := " ".join(hud.message_text().split(" ", false))
 	check_eq(words.strip_edges(), "Road started: 2 1")
 	_done(hud)
+
+
+func test_battle_screen_shows_both_sides() -> void:
+	var hud = _hud()
+	hud._battle._ready()
+	check(not hud.battle_open(), "closed at first")
+	hud.show_battle({"banner": "Victory", "good": true, "title": "A attacked B",
+		"left": {"name": "A", "rows": [{"type": "infantry", "label": "Infantry", "tier": 1, "before": 100.0, "after": 40.0, "max": 100.0}]},
+		"right": {"name": "B", "rows": [{"type": "cavalry", "label": "Cavalry", "tier": 1, "before": 80.0, "after": 0.0, "max": 100.0}]},
+		"lines": ["B fell back"]})
+	check(hud.battle_open(), "open after a battle")
+	check(hud.covers(Vector2(5, 5)), "the map ignores clicks under it")
+	check_eq(str(hud.battle_info()["banner"]), "Victory")
+	hud.hide_battle()
+	check(not hud.battle_open(), "Continue closes it")
+	hud.free()

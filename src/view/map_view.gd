@@ -56,6 +56,9 @@ var _highlight_groups: Array = []
 ## Route preview for march orders: tiles in order and, per tile, the round
 ## the piece gets there (1 = this round). Empty when none is shown.
 var _route: Array = []
+## The red attack arrow (Arlo, Dec 17): tiles from the army to its target.
+var _attack_arrow: Array = []
+var _arrow_t: float = 0.0
 var _route_rounds: Array = []
 ## The citizens tab: for each tile the city can work, [coord, yields, worked].
 ## Each tile shows what it makes as icons (one per whole unit) and a dark
@@ -855,6 +858,9 @@ func _process(delta: float) -> void:
 	_step_ripple(delta)
 	_step_merge_fx(delta)
 	_step_rise(delta)
+	if not _attack_arrow.is_empty() and _overlay != null:
+		_arrow_t += delta
+		_overlay.queue_redraw()
 	var z := get_viewport().get_canvas_transform().get_scale().x
 	if absf(z - _last_zoom) > 0.002:
 		_last_zoom = z
@@ -978,6 +984,29 @@ func set_route(path: Array, rounds: Array) -> void:
 	_route = path.duplicate()
 	_route_rounds = rounds.duplicate()
 	_redraw_overlay()
+
+
+## Show the red attack arrow along `points` (the army's tile first, the
+## target last); the arrowhead lands on the target.
+func set_attack_arrow(points: Array) -> void:
+	var pts: Array = []
+	for c in points:
+		if pts.is_empty() or pts[-1] != c:
+			pts.append(c)
+	_attack_arrow = pts if pts.size() > 1 else []
+	_arrow_t = 0.0
+	_redraw_overlay()
+
+
+func clear_attack_arrow() -> void:
+	if _attack_arrow.is_empty():
+		return
+	_attack_arrow.clear()
+	_redraw_overlay()
+
+
+func attack_arrow() -> Array:
+	return _attack_arrow.duplicate()
 
 
 func clear_route() -> void:
@@ -2123,6 +2152,8 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 			_draw_city_banner(canvas, city, zoom)
 	if _route.size() > 1:
 		_draw_route(canvas)
+	if _attack_arrow.size() > 1:
+		_draw_attack_arrow(canvas)
 
 	if has_hover and geometry.tops.has(hovered) and not (has_selection and hovered == selected):
 		var hv: PackedVector2Array = geometry.tops[hovered]
@@ -2243,6 +2274,39 @@ func _draw_route(canvas: CanvasItem) -> void:
 		var wait := int(_route_rounds[i]) - 1
 		if wait >= 1:
 			_draw_count(canvas, at + Vector2(6, -6), str(wait), col)
+
+
+## The red attack arrow: a thick line from the army through any approach tile,
+## ending in a head that stops short of the target's centre, with a slow pulse
+## so it reads as an order still waiting for the yes.
+func _draw_attack_arrow(canvas: CanvasItem) -> void:
+	var cfg: Dictionary = _cfg.get("attack_arrow", {})
+	var col := _cfg_color_in("attack_arrow", "color", Color("#d8312a"))
+	var width := float(cfg.get("width", 7.0))
+	var pts := PackedVector2Array()
+	for c in _attack_arrow:
+		if not geometry.centers.has(c):
+			return
+		pts.append(geometry.centers[c])
+	var tip := pts[-1]
+	var prev := pts[-2]
+	var dir := (tip - prev).normalized()
+	var head := layout.size * float(cfg.get("head", 0.42))
+	var end := tip - dir * layout.size * float(cfg.get("stop_short", 0.28))
+	pts[-1] = end - dir * head * 0.6
+	var pulse := 0.75 + 0.25 * sin(_arrow_t * TAU * float(cfg.get("pulse_hz", 1.2)))
+	var lit := Color(col.r, col.g, col.b, col.a * pulse)
+	canvas.draw_polyline(pts, Color(0, 0, 0, 0.55), width + 4.0, true)
+	canvas.draw_polyline(pts, lit, width, true)
+	var side := Vector2(-dir.y, dir.x)
+	var tri := PackedVector2Array([end, end - dir * head + side * head * 0.6, end - dir * head - side * head * 0.6])
+	var shadow := PackedVector2Array([tri[0] + dir * 2.0, tri[1] - dir * 1.5 + side * 2.0, tri[2] - dir * 1.5 - side * 2.0])
+	canvas.draw_colored_polygon(shadow, Color(0, 0, 0, 0.55))
+	canvas.draw_colored_polygon(tri, lit)
+	if geometry.tops.has(_attack_arrow[-1]):
+		var ring: PackedVector2Array = geometry.tops[_attack_arrow[-1]].duplicate()
+		ring.append(ring[0])
+		canvas.draw_polyline(ring, Color(col.r, col.g, col.b, 0.5 + 0.4 * pulse), 2.5)
 
 
 ## A military camp (build step 5): the tent figure behind anything standing
@@ -2780,6 +2844,17 @@ func rise_stagger() -> float:
 
 
 ## True while a tile is rising or waiting to (tests and tools).
+## data/view.json as loaded.
+func view_config() -> Dictionary:
+	return _cfg
+
+
+## True while a season flip or a rising tile is playing, so screens that
+## cover the map (the battle screen) can wait for it.
+func effects_busy() -> bool:
+	return rise_active() or _flip_target != "" or not _flip_wanted.is_empty() or (_flip != null and _flip.visible)
+
+
 func rise_active() -> bool:
 	return not _rise_hold.is_empty()
 

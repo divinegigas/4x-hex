@@ -135,6 +135,8 @@
     "glow": "#fff1b8",
     "sparks": 18
   },
+  "battle_screen": { "_why": "Battles you fight or that are fought against you open the battle screen with horns and shouting (Arlo, Dec 17). max_per_turn caps the screens at the start of a turn; the rest are in the news.", "enabled": true, "max_per_turn": 3 },
+  "attack_arrow": { "_why": "The red arrow before you confirm an attack, and for an army on an attack move (Arlo, Dec 17).", "color": "#d8312a", "width": 7.0, "head": 0.42, "stop_short": 0.28, "pulse_hz": 1.2 },
   "improvement_rise": {
     "_why": "Arlo, Dec 17: when an improvement finishes at the start of a turn the builder steps away and the tile rises off the map, turns into the new improvement and drops back. lift_time, hang, drop_time in seconds; height and the dust spread in tile sizes; grow: how much bigger the tile looks at the top; stagger: seconds between several finishing in one turn.",
     "enabled": true,

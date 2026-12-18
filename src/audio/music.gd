@@ -13,6 +13,8 @@ var volume := 0.45
 var muted := false
 var _fade := 1.0
 var _fade_time := 4.0
+var _sfx_cfg := {}
+var _sfx: AudioStreamPlayer
 
 
 static func load_audio_config() -> Dictionary:
@@ -23,7 +25,11 @@ static func load_audio_config() -> Dictionary:
 
 
 func _ready() -> void:
-	_cfg = load_audio_config().get("music", {})
+	var all := load_audio_config()
+	_cfg = all.get("music", {})
+	_sfx_cfg = all.get("sfx", {})
+	_sfx = AudioStreamPlayer.new()
+	add_child(_sfx)
 	volume = float(_cfg.get("volume", volume))
 	_fade_time = float(_cfg.get("fade_in", 4.0))
 	player = AudioStreamPlayer.new()
@@ -48,6 +54,33 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if player != null:
 		player.stop()
+	if _sfx != null:
+		_sfx.stop()
+
+
+## The stream of one-shot sound `key` (audio.json sfx), or null.
+func sfx_stream(key: String) -> AudioStream:
+	var entry: Variant = _sfx_cfg.get(key, {})
+	if typeof(entry) != TYPE_DICTIONARY:
+		return null
+	var path := str(entry.get("file", ""))
+	return load(path) as AudioStream if path != "" and ResourceLoader.exists(path) else null
+
+
+## Play one-shot sound `key` (audio.json sfx); false when muted, missing or
+## there are no speakers (headless).
+func play_sfx(key: String) -> bool:
+	if muted or _sfx == null or DisplayServer.get_name() == "headless":
+		return false
+	var stream := sfx_stream(key)
+	if stream == null:
+		return false
+	if stream is AudioStreamOggVorbis:
+		(stream as AudioStreamOggVorbis).loop = false
+	_sfx.stream = stream
+	_sfx.volume_db = volume_db(float(_sfx_cfg.get(key, {}).get("volume", 0.8)), float(_cfg.get("db_floor", -40.0)))
+	_sfx.play()
+	return true
 
 
 func _process(delta: float) -> void:
