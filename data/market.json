@@ -1,0 +1,18 @@
+{
+  "_notes": "The market (Arlo, Dec 17): buy and sell goods for gold on a city's Economics tab. Each trade is one lot of lot_size units. Prices are one world market shared by every side: price is the gold one unit is worth right now, starting at base. Each lot sold drops that good's price by sell_drop (a fraction of the price), each lot bought raises it by buy_rise, never below min_mult or above max_mult times base. Every turn each price moves recover of the way back to base. You sell for price x (1 - spread) and buy for price x (1 + spread); a city with a market district (or grand market) trades at market_spread instead. Wood and stone come from and go to the treasury, food from and to the city's stores (it can't go past the store cap).",
+  "order": ["food", "wood", "stone"],
+  "goods": {
+    "food": {"base": 0.8},
+    "wood": {"base": 1.0},
+    "stone": {"base": 1.5}
+  },
+  "lot_size": 10,
+  "sell_drop": 0.06,
+  "buy_rise": 0.06,
+  "min_mult": 0.35,
+  "max_mult": 3.0,
+  "recover": 0.15,
+  "spread": 0.15,
+  "market_spread": 0.07,
+  "market_districts": ["market"]
+}

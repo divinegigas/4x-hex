@@ -41,6 +41,11 @@ func _initialize() -> void:
 		["city_citizens", func() -> void:
 			main.camera.zoom = Vector2(1.6, 1.6)
 			main.hud.open_city_tab("citizens")],
+		["city_market", func() -> void:
+			main.camera.zoom = Vector2.ONE
+			main.hud.open_city_tab("economics")
+			main._on_city_action("sell:wood", main.state.cities[0])
+			main.hud.open_city_tab("economics")],
 		["settler", _settler],
 		["engineer", _engineer],
 		["army", _army],

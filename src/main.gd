@@ -19,6 +19,7 @@ const SeasonFx = preload("res://src/view/season_fx.gd")
 const Music = preload("res://src/audio/music.gd")
 const UiStyle = preload("res://src/ui/ui_style.gd")
 const Forecast = preload("res://src/sim/forecast.gd")
+const Market = preload("res://src/sim/market.gd")
 const TileArt = preload("res://src/view/tile_art.gd")
 const GameOptions = preload("res://src/sim/game_options.gd")
 const Menus = preload("res://src/ui/menus.gd")
@@ -1858,8 +1859,30 @@ func _city_pages(city) -> Dictionary:
 	else:
 		dlines.append("Districts need no citizens to work them.")
 	economics.append({"text": "\n".join(dlines)})
+	if city.owner_id == 0:
+		_market_section(city, economics)
 
 	return {"production": production, "military": _military_page(city), "citizens": citizens, "population": population, "agriculture": agriculture, "economics": economics}
+
+
+## The market on the Economics tab (Arlo, Dec 17): a sell and a buy button for
+## each good, a lot at a time, at prices that move with every trade
+## (src/sim/market.gd, data/market.json).
+func _market_section(city, page: Array) -> void:
+	page.append({"heading": "Market"})
+	var n := Market.lot(data)
+	var lines: PackedStringArray = []
+	var where := "This city has a market district, so it trades at a better rate." if Market.has_market(state, city) else "A market district here would get you a better rate."
+	lines.append("Trade %d at a time for {gold} at the [url=term:market]market[/url]. Selling drops the price, buying raises it, and prices drift back each turn. %s" % [n, where])
+	var actions: Array = []
+	for good in Market.goods(data):
+		lines.append("{%s} %s: worth {gold %s} each, %s" % [good, good.capitalize(), UiStyle.num(snappedf(Market.price(state, good), 0.01)), Market.trend(state, good)])
+		var swhy := Market.can_sell(state, city, good)
+		var bwhy := Market.can_buy(state, city, good)
+		actions.append({"id": "sell:" + good, "label": "Sell %d %s" % [n, good], "detail": "for {gold %d}" % Market.sell_gold(state, city, good), "enabled": swhy == "", "why": swhy})
+		actions.append({"id": "buy:" + good, "label": "Buy %d %s" % [n, good], "detail": "for {gold %d}" % Market.buy_gold(state, city, good), "enabled": bwhy == "", "why": bwhy})
+	page.append({"text": "\n".join(lines)})
+	page.append({"actions": actions})
 
 
 ## The Citizens tab on the map: every tile the city can work shows its yields
@@ -1936,6 +1959,14 @@ func _on_city_action(action_id: String, city) -> void:
 			hud.show_message("%s now favours %s" % [city.city_name, state.focus_name(city.focus).to_lower()])
 	elif action_id == "reassign":
 		state.reassign_citizens(city)
+	elif action_id.begins_with("sell:") or action_id.begins_with("buy:"):
+		var good := action_id.get_slice(":", 1)
+		var selling := action_id.begins_with("sell:")
+		var gold := Market.sell(state, city, good) if selling else Market.buy(state, city, good)
+		if gold == 0:
+			hud.show_message(Market.can_sell(state, city, good) if selling else Market.can_buy(state, city, good))
+		else:
+			hud.show_message("%s %d %s for {gold %d}. The price is now {gold %s} each" % ["Sold" if selling else "Bought", Market.lot(data), good, gold, UiStyle.num(snappedf(Market.price(state, good), 0.01))])
 	_refresh_round()
 	map_view.refresh()
 	_show_selection(city.coord)
@@ -1978,7 +2009,7 @@ func _on_action(action_id: String) -> void:
 		else:
 			_show_selection(c)
 		return
-	for prefix in ["work:", "unwork:", "focus:", "reassign"]:
+	for prefix in ["work:", "unwork:", "focus:", "reassign", "sell:", "buy:"]:
 		if action_id.begins_with(prefix) and state.city_at(c) != null:
 			_on_city_action(action_id, state.city_at(c))
 			return
