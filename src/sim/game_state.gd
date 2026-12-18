@@ -499,6 +499,12 @@ func production_rate(city: City) -> float:
 	return float(Economy.production_rate(data, map, city)["rate"])
 
 
+## The city's production rate and how it is made up (Economy.production_rate):
+## {base, from_population, from_districts, multiplier, rate}.
+func production_breakdown(city: City) -> Dictionary:
+	return Economy.production_rate(data, map, city)
+
+
 ## Rounds to finish `work` more production at the city's current rate.
 func rounds_for(city: City, work: float) -> int:
 	var rate := production_rate(city) if city != null else 1.0

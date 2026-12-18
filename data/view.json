@@ -234,6 +234,18 @@
     "river": "#d8e0e6",
     "mountains": "#b8b0c4"
   },
+  "citizen_view": {
+    "_notes": "The city's Citizens tab on the map (Arlo, Dec 17). Every tile the city can work shows what a citizen makes there as icons, one per whole unit (at least one), up to max_icons in rows of per_row; icon_size and the offsets are in hex sizes, icon_rise lifts the rows above the tile centre. A dark circle (circle_radius, circle_alpha) sits at circle_offset in the tile's lower left; a golden figure (worker_color) fills it when a citizen works the tile.",
+    "max_icons": 8,
+    "per_row": 4,
+    "icon_size": 0.3,
+    "icon_rise": 0.12,
+    "icon_shadow": 0.55,
+    "circle_offset": [-0.46, 0.3],
+    "circle_radius": 0.17,
+    "circle_alpha": 0.72,
+    "worker_color": "#f0c75a"
+  },
   "unit_ring": {
     "radius": 0.36,
     "width": 3.5,

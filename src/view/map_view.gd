@@ -43,6 +43,7 @@ const BAND_ROWS := 6
 const DIR_TO_EDGE := [0, 5, 4, 3, 2, 1]
 const Hex = preload("res://src/sim/hex.gd")
 const Supply = preload("res://src/sim/supply.gd")
+const UiStyle = preload("res://src/ui/ui_style.gd")
 
 var layout: HexLayout
 var geometry: IsoMapGeometry
@@ -56,14 +57,15 @@ var _highlight_groups: Array = []
 ## the piece gets there (1 = this round). Empty when none is shown.
 var _route: Array = []
 var _route_rounds: Array = []
-## Tiles marked with a small citizen figure (worked tiles on the citizens tab).
-var _citizen_marks: Array = []
+## The citizens tab: for each tile the city can work, [coord, yields, worked].
+## Each tile shows what it makes as icons (one per whole unit) and a dark
+## circle in its lower left, filled by a golden figure when someone works it.
+var _citizen_view: Array = []
 ## Merge effects playing (Arlo, Dec 16: the three tiles dissolve to gold and
 ## one larger building takes their place): {"members", "merged", "t", "swapped"}.
 var _merge_fx: Array = []
 ## Tiles of a merge still showing their old buildings until the effect swaps them.
 var _merge_hold := {}
-var _citizen_color := Color.WHITE
 ## The tile under the mouse pointer (PC), outlined thinly.
 var hovered: Vector2i
 var has_hover := false
@@ -884,7 +886,7 @@ func add_highlights(coords: Array, color: Color) -> void:
 
 
 func clear_highlights() -> void:
-	_citizen_marks.clear()
+	_citizen_view.clear()
 	if _highlight_groups.is_empty():
 		_redraw_overlay()
 		return
@@ -907,11 +909,27 @@ func clear_route() -> void:
 	_redraw_overlay()
 
 
-## Mark tiles with a small citizen figure (cleared by clear_highlights).
-func set_citizen_marks(coords: Array, color: Color) -> void:
-	_citizen_marks = coords.duplicate()
-	_citizen_color = color
+## Show the citizens tab on the map (cleared by clear_highlights): `entries`
+## holds [coord, yields {resource: amount}, worked] for each tile.
+func set_citizen_view(entries: Array) -> void:
+	_citizen_view = entries.duplicate()
 	_redraw_overlay()
+
+
+## How many icons each resource gets on a tile in the citizens view: one per
+## whole unit (at least one when it makes any), in food, wood, stone, gold
+## order, never more than `cap` in all.
+static func citizen_icons(yields: Dictionary, cap: int) -> Array[String]:
+	var out: Array[String] = []
+	for k in ["food", "wood", "stone", "gold"]:
+		var v := float(yields.get(k, 0.0))
+		if v <= 0.0:
+			continue
+		for i in maxi(1, roundi(v)):
+			if out.size() >= cap:
+				return out
+			out.append(k)
+	return out
 
 
 func set_hover(c: Variant) -> void:
@@ -1887,9 +1905,9 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 		if _supply_mesh != null:
 			canvas.draw_mesh(_supply_mesh, null)
 
-	for c in _citizen_marks:
-		if geometry.centers.has(c):
-			_draw_citizen(canvas, geometry.centers[c], _citizen_color)
+	for e in _citizen_view:
+		if geometry.centers.has(e[0]):
+			_draw_citizen_tile(canvas, geometry.centers[e[0]], e[1], bool(e[2]))
 
 	for camp in state.camps:
 		if geometry.centers.has(camp.coord) and camp.lair_kind == "":  # lairs draw their own skeleton camp
@@ -1979,16 +1997,43 @@ func _border_color(faction_id: int) -> Color:
 	return Color.html(state.data.race_border_color(f.race_id))
 
 
-## A citizen at work: a small figure (head and shoulders) on the tile.
-func _draw_citizen(canvas: CanvasItem, center: Vector2, color: Color) -> void:
+## One tile on the citizens tab: its yield icons in rows over the middle, and
+## the worker circle in the lower left (a golden figure when worked).
+## Settings: view.json citizen_view.
+func _draw_citizen_tile(canvas: CanvasItem, center: Vector2, yields: Dictionary, worked: bool) -> void:
+	var cfg: Dictionary = _cfg.get("citizen_view", {})
 	var s := layout.size
-	var base := center + Vector2(-s * 0.3, s * 0.02)
-	canvas.draw_circle(base + Vector2(0, -s * 0.06), s * 0.15, Color(0, 0, 0, 0.55))
-	canvas.draw_colored_polygon(PackedVector2Array([
-		base + Vector2(-s * 0.1, 0), base + Vector2(-s * 0.07, -s * 0.12),
-		base + Vector2(s * 0.07, -s * 0.12), base + Vector2(s * 0.1, 0),
-	]), color)
-	canvas.draw_circle(base + Vector2(0, -s * 0.17), s * 0.055, color)
+	var icons := citizen_icons(yields, int(cfg.get("max_icons", 8)))
+	var per_row := int(cfg.get("per_row", 4))
+	var size := s * float(cfg.get("icon_size", 0.26))
+	var gap := size * 0.92
+	var rows := ceili(float(icons.size()) / float(per_row))
+	var top := center + Vector2(0, -s * float(cfg.get("icon_rise", 0.12)) - (rows - 1) * gap * 0.5)
+	for i in icons.size():
+		var row := i / per_row
+		var in_row := mini(per_row, icons.size() - row * per_row)
+		var col := i % per_row
+		var at := top + Vector2((col - (in_row - 1) * 0.5) * gap, row * gap)
+		var tex := UiStyle.icon(icons[i])
+		var rect := Rect2(at - Vector2(size, size) * 0.5, Vector2(size, size))
+		canvas.draw_circle(at, size * 0.62, Color(0, 0, 0, float(cfg.get("icon_shadow", 0.55))))
+		if tex != null:
+			canvas.draw_texture_rect(tex, rect, false, UiStyle.color_of(icons[i]))
+	var off: Array = cfg.get("circle_offset", [-0.46, 0.3])
+	var base := center + Vector2(float(off[0]), float(off[1])) * s
+	var r := s * float(cfg.get("circle_radius", 0.16))
+	canvas.draw_set_transform(base, 0.0, Vector2(1.0, layout.y_scale))
+	canvas.draw_circle(Vector2.ZERO, r, Color(0, 0, 0, float(cfg.get("circle_alpha", 0.7))))
+	canvas.draw_arc(Vector2.ZERO, r, 0.0, TAU, 20, Color(0.75, 0.68, 0.5, 0.6), 1.5)
+	canvas.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if worked:
+		var gold := _cfg_color_in("citizen_view", "worker_color", Color("#f0c75a"))
+		var feet := base + Vector2(0, r * 0.55 * layout.y_scale)
+		canvas.draw_colored_polygon(PackedVector2Array([
+			feet + Vector2(-r * 0.62, 0), feet + Vector2(-r * 0.42, -r * 0.7),
+			feet + Vector2(r * 0.42, -r * 0.7), feet + Vector2(r * 0.62, 0),
+		]), gold)
+		canvas.draw_circle(feet + Vector2(0, -r * 1.05), r * 0.33, gold)
 
 
 ## A unit's KayKit figure (baked by tools/bake_tiles.gd) standing in a ring

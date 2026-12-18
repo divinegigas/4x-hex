@@ -537,3 +537,14 @@ func test_flip_cards_slice_the_band_meshes() -> void:
 	check_eq(cut.surface_get_arrays(0)[Mesh.ARRAY_VERTEX], alone.surface_get_arrays(0)[Mesh.ARRAY_VERTEX],
 		"a cut-out tile matches the same tile built alone")
 	view.free()
+
+
+## Citizens tab (Arlo, Dec 17): one icon per whole unit a tile makes, at
+## least one for any yield, never more than the cap.
+func test_citizen_view_icons_follow_the_yield() -> void:
+	check_eq(MapView.citizen_icons({"food": 2.0, "wood": 1.0}, 8), ["food", "food", "wood"] as Array[String])
+	check_eq(MapView.citizen_icons({"gold": 0.5}, 8), ["gold"] as Array[String], "a little still shows")
+	check_eq(MapView.citizen_icons({"food": 0.0}, 8).size(), 0, "nothing made, no icons")
+	check_eq(MapView.citizen_icons({"food": 6.0, "stone": 5.0}, 8).size(), 8, "capped")
+	var cfg: Dictionary = MapView.load_view_config()["citizen_view"]
+	check(int(cfg["max_icons"]) >= 4 and int(cfg["per_row"]) >= 2, "room for a few icons")

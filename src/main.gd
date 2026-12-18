@@ -100,6 +100,7 @@ func _ready() -> void:
 	camera.clicked.connect(_on_clicked)
 	camera.right_clicked.connect(_on_right_clicked)
 	camera.hovered.connect(_on_hovered)
+	hud.city_tab_changed.connect(_on_city_tab_changed)
 	hud.end_round_pressed.connect(_on_end_round)
 	hud.menu_pressed.connect(_open_menu)
 	hud.next_unit_pressed.connect(_select_next_unit)
@@ -765,7 +766,7 @@ func _show_selection(c: Vector2i) -> void:
 			title += "  ·  click the tile again for %s" % (state.unit_label(unit) if unit.type_id == "army" else "the " + data.unit_name(unit.type_id).to_lower())
 		hud.show_city_screen(title, pages)
 		map_view.set_highlights(_border_tiles(city), CITY_COLOR)
-		map_view.set_citizen_marks(city.worked, _faction_color(city.owner_id))
+		_show_citizen_view(city)
 		return
 	hud.hide_city_screen()
 	_actions = _dress(actions)
@@ -1861,6 +1862,27 @@ func _city_pages(city) -> Dictionary:
 	return {"production": production, "military": _military_page(city), "citizens": citizens, "population": population, "agriculture": agriculture, "economics": economics}
 
 
+## The Citizens tab on the map: every tile the city can work shows its yields
+## as icons and whether a citizen works it (map_view.set_citizen_view). Only
+## while that tab is open; other tabs show the plain map.
+func _show_citizen_view(city) -> void:
+	if hud.current_city_tab() != "citizens" or city.owner_id != 0:
+		map_view.set_citizen_view([])
+		return
+	var season := state.season()
+	var entries: Array = [[city.coord, state.map.get_tile(city.coord).stats(data, season), true]]
+	for c in state.workable_tiles(city):
+		if c != city.coord:
+			entries.append([c, state.map.get_tile(c).stats(data, season), city.worked.has(c)])
+	map_view.set_citizen_view(entries)
+
+
+func _on_city_tab_changed(_tab_id: String) -> void:
+	var city = _open_city()
+	if city != null:
+		_show_citizen_view(city)
+
+
 ## "Grassland (3, -2)" for the citizens list.
 func _tile_short(c: Vector2i) -> String:
 	var t := state.map.get_tile(c)
@@ -2495,6 +2517,15 @@ func _refresh_round() -> void:
 			"gold": player.treasury["gold"], "wood": player.treasury["wood"],
 			"stone": player.treasury["stone"], "food": food, "manpower": manpower,
 		}, Forecast.turn_changes(state, player.id))
+		var total := 0.0
+		var per_city: Array = []
+		for city in state.cities:
+			if city.owner_id == player.id:
+				var r: Dictionary = state.production_breakdown(city)
+				total += float(r["rate"])
+				r["name"] = city.city_name
+				per_city.append(r)
+		hud.show_production(total, per_city)
 	hud.show_round("Year %d  ·  Month %d, %s  ·  Turn %d" % [
 		state.year(), state.month_of_year(), data.season_name(state.season()), state.round_number])
 

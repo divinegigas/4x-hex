@@ -30,6 +30,8 @@ signal debug_enemy_pressed(kind: String)
 ## the caller. City-screen choice rows send "<choice id>:<option id>".
 signal action_pressed(action_id: String)
 signal city_screen_closed
+## The city screen moved to another tab (id from CITY_TABS).
+signal city_tab_changed(tab_id: String)
 signal next_unit_pressed
 signal supply_pressed
 
@@ -56,6 +58,9 @@ var _resource_values := {}  # resource -> Label with the amount
 var _resource_deltas := {}  # resource -> Label with next turn's change
 var _amounts := {}  # resource -> float, last shown
 var _changes := {}  # resource -> Forecast entry {"total", "lines"}
+var _production_value: Label
+var _production_total := 0.0
+var _production_cities: Array = []
 var _tile_panel: PanelContainer
 var _tile_label: RichTextLabel
 var _city_panel: PanelContainer
@@ -97,6 +102,7 @@ func _ready() -> void:
 	row.add_child(_season_label)
 	for key in RESOURCES:
 		row.add_child(_make_resource_item(key))
+	row.add_child(_make_production_item())
 	var next := _make_button("Next unit  [Tab]", next_unit_pressed)
 	_tips.attach(next, "[b]Next unit[/b]   [Tab]\nSelect your next unit that can still act. Shift+Tab picks the next army.")
 	row.add_child(next)
@@ -240,6 +246,65 @@ func _make_resource_item(key: String) -> Control:
 	_resource_deltas[key] = delta
 	_tips.attach(item, func() -> String: return resource_tip(key))
 	return item
+
+
+## Production capacity on the top bar (Arlo, Dec 17): how much all your cities
+## put into training and building each turn, with each city's share in the
+## tooltip. Set by show_production.
+func _make_production_item() -> Control:
+	var item := HBoxContainer.new()
+	item.add_theme_constant_override("separation", 3)
+	item.mouse_filter = Control.MOUSE_FILTER_PASS
+	var icon := TextureRect.new()
+	icon.texture = UiStyle.icon("production")
+	icon.custom_minimum_size = Vector2(22, 22)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon.modulate = UiStyle.color_of("production")
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	item.add_child(icon)
+	_production_value = Label.new()
+	_production_value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_production_value.add_theme_font_override("font", UiStyle.medium_font())
+	_production_value.add_theme_color_override("font_color", UiStyle.color_of("production"))
+	_production_value.custom_minimum_size = Vector2(26, 0)
+	item.add_child(_production_value)
+	var per := Label.new()
+	per.text = "/turn"
+	per.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	per.add_theme_font_size_override("font_size", UiStyle.SMALL)
+	per.add_theme_color_override("font_color", UiStyle.ASH)
+	item.add_child(per)
+	_tips.attach(item, production_tip)
+	return item
+
+
+## Top-bar production: `total` per turn across your cities, `cities` holds
+## {name, rate, base, from_population, from_districts, multiplier} per city.
+func show_production(total: float, cities: Array) -> void:
+	_production_total = total
+	_production_cities = cities
+	_production_value.text = UiStyle.num(snappedf(total, 0.1))
+
+
+func production_tip() -> String:
+	var g: Dictionary = UiStyle.glossary().get("production", {})
+	var lines: PackedStringArray = []
+	lines.append("[b]Production capacity[/b]   {production %s} a turn in all your cities" % UiStyle.num(snappedf(_production_total, 0.1)))
+	for c in _production_cities:
+		var parts: PackedStringArray = ["%s base" % UiStyle.num(snappedf(float(c["base"]), 0.1))]
+		if float(c["from_population"]) > 0.0:
+			parts.append("%s from people" % UiStyle.num(snappedf(float(c["from_population"]), 0.1)))
+		if float(c["from_districts"]) > 0.0:
+			parts.append("%s from manufacturing" % UiStyle.num(snappedf(float(c["from_districts"]), 0.1)))
+		var mult := float(c["multiplier"])
+		var tail := "" if absf(mult - 1.0) < 0.01 else ", x%s for pace and morale" % UiStyle.num(snappedf(mult, 0.01))
+		lines.append("  %s: {production %s}   [color=#%s]%s%s[/color]" % [str(c["name"]), UiStyle.num(snappedf(float(c["rate"]), 0.1)), UiStyle.ASH.to_html(false), ", ".join(parts), tail])
+	if _production_cities.is_empty():
+		lines.append("  [color=#%s]You have no cities.[/color]" % UiStyle.ASH.to_html(false))
+	lines.append(str(g.get("text", "")))
+	return "\n".join(lines)
 
 
 ## The breakdown tooltip for one top-bar resource.
@@ -417,6 +482,7 @@ func _build_city_screen(theme: Theme) -> void:
 	_city_tabs = TabContainer.new()
 	_city_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_city_tabs.tab_focus_mode = Control.FOCUS_NONE
+	_city_tabs.tab_changed.connect(func(_i: int) -> void: city_tab_changed.emit(current_city_tab()))
 	_city_tabs.add_theme_font_size_override("font_size", UiStyle.SMALL)
 	col.add_child(_city_tabs)
 	for tab in CITY_TABS:

@@ -38,6 +38,9 @@ func _initialize() -> void:
 			main.hud.set_turn_busy(false)
 			main.menus.show_screen("main")],
 		["city", _city],
+		["city_citizens", func() -> void:
+			main.camera.zoom = Vector2(1.6, 1.6)
+			main.hud.open_city_tab("citizens")],
 		["settler", _settler],
 		["engineer", _engineer],
 		["army", _army],
@@ -45,6 +48,9 @@ func _initialize() -> void:
 		["army_lieutenant", _lieutenant],
 		["army_tip_general", _tip_general],
 		["top_tip_food", _tip_food],
+		["top_tip_production", func() -> void:
+			main.hud._tips.close_all()
+			_open_tip_on(main.hud._top_bar.get_child(0).get_child(6))],  # after manpower
 		["nested_tip", _tip_nested],
 		["battle", _battle],
 		["message", _message],
@@ -103,6 +109,7 @@ func _city() -> void:
 
 
 func _settler() -> void:
+	main.camera.zoom = Vector2.ONE
 	main.hud.hide_city_screen()
 	var u = _unit_of("settler")
 	if u == null:
