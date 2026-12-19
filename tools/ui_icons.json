@@ -54,5 +54,16 @@
   "dock": "delapouite/wooden-pier",
   "fishery": "lorc/fishing-net",
   "pearl_farm": "delapouite/oyster-pearl",
-  "worker_boat": "delapouite/fishing-boat"
+  "worker_boat": "delapouite/fishing-boat",
+  "research": "lorc/open-book",
+  "academy": "delapouite/graduate-cap",
+  "training_grounds": "lorc/crossed-swords",
+  "galley": "lorc/galleon",
+  "ballista_ship": "skoll/ballista",
+  "transport": "delapouite/cargo-ship",
+  "trade_cart": "delapouite/old-wagon",
+  "trade_ship": "delapouite/sailboat",
+  "fleet": "lorc/galleon",
+  "board": "lorc/anchor",
+  "route": "lorc/trade"
 }

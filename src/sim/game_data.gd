@@ -234,6 +234,8 @@ func unit_name(id: String) -> String:
 		return "Army"
 	if id == "detachment":
 		return "Reinforcements"
+	if id == "fleet":
+		return str(fleet.get("name", "War fleet"))
 	return str(unit_type(id).get("name", id.capitalize()))
 
 

@@ -18,6 +18,7 @@ const Tooltips = preload("res://src/ui/tooltips.gd")
 const UnitCard = preload("res://src/ui/unit_card.gd")
 const TurnButton = preload("res://src/ui/turn_button.gd")
 const BattleScreen = preload("res://src/ui/battle_screen.gd")
+const TechScreen = preload("res://src/ui/tech_screen.gd")
 
 ## The skull button or Enter; `force` (Shift) ends the turn without visiting idle units.
 signal end_round_pressed(force: bool)
@@ -36,6 +37,10 @@ signal battle_closed
 signal city_tab_changed(tab_id: String)
 signal next_unit_pressed
 signal supply_pressed
+## Build step 13: the Research button (R) and a pick on the research screen.
+signal research_pressed
+signal tech_picked(tech_id: String)
+signal research_closed
 
 ## Resources on the top bar, in order. Their tooltips are where next turn's
 ## change comes from (Forecast lines) plus the glossary entry.
@@ -56,6 +61,8 @@ const CITY_TABS := [["production", "Production"], ["military", "Military"], ["ci
 var _top_bar: PanelContainer
 var _season_label: Label
 var _supply_button: Button
+var _research_button: Button
+var _research: TechScreen
 var _resource_values := {}  # resource -> Label with the amount
 var _resource_deltas := {}  # resource -> Label with next turn's change
 var _amounts := {}  # resource -> float, last shown
@@ -113,6 +120,9 @@ func _ready() -> void:
 	_supply_button.toggle_mode = true
 	_tips.attach(_supply_button, "[b]Supply view[/b]   [L]\nShow your [url=term:supply]supply[/url] zone, supply lines and cut-off camps.")
 	row.add_child(_supply_button)
+	_research_button = _make_button("Research  [R]", research_pressed)
+	_tips.attach(_research_button, func() -> String: return _research_tip)
+	row.add_child(_research_button)
 	var menu := _make_button("Menu  [Esc]", menu_pressed)
 	_tips.attach(menu, "[b]Menu[/b]   [Esc]\nNew game, settings, and back to the main menu.   [M] mutes the music.")
 	row.add_child(menu)
@@ -210,6 +220,12 @@ func _ready() -> void:
 	_message_panel.add_child(_message_label)
 	_message_panel.visible = false
 
+	_research = TechScreen.new()
+	_research.theme = theme
+	_research.tips = _tips
+	_research.closed.connect(func() -> void: research_closed.emit())
+	_research.picked.connect(func(id: String) -> void: tech_picked.emit(id))
+	add_child(_research)
 	_battle = BattleScreen.new()
 	_battle.theme = theme
 	_battle.closed.connect(func() -> void: battle_closed.emit())
@@ -671,6 +687,31 @@ func open_city_tab(tab_id: String) -> void:
 
 ## A short message under the top bar that fades after a few seconds; `text`
 ## may hold icon tokens.
+var _research_tip := "[b]Research[/b]   [R]\nPick what your scholars work on: military, trade and production lines."
+
+
+## The Research button's label ("Research: Coinage 3") and tooltip.
+func show_research_status(label: String, tip: String, needs_pick: bool) -> void:
+	_research_button.text = label
+	_research_tip = tip
+	_research_button.add_theme_color_override("font_color", UiStyle.WARN if needs_pick else UiStyle.BONE)
+
+
+## The research screen (tech_screen.gd): one column per line, a row per tier.
+func show_research(info: Dictionary) -> void:
+	hide_tips()
+	_research.show_research(info)
+
+
+func research_open() -> bool:
+	return _research != null and _research.is_open()
+
+
+func hide_research() -> void:
+	if _research != null:
+		_research.close()
+
+
 ## The battle screen (battle_screen.gd): attackers left, defenders right.
 func show_battle(info: Dictionary) -> void:
 	hide_tips()
@@ -719,7 +760,7 @@ func message_text() -> String:
 
 ## True when `screen_pos` is over a visible HUD panel or tooltip, so the map ignores it.
 func covers(screen_pos: Vector2) -> bool:
-	if battle_open():
+	if battle_open() or research_open():
 		return true
 	if _tips.covers(screen_pos):
 		return true

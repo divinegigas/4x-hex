@@ -83,7 +83,7 @@ func _init(view_config: Dictionary = {}, atlas_path: String = ATLAS_JSON) -> voi
 ## cities) or "civilian". `unit_def` is the type's units.json entry ({} for the
 ## reserved army / detachment types).
 static func unit_role(type_id: String, unit_def: Dictionary) -> String:
-	if type_id == "army" or type_id == "detachment":
+	if type_id == "army" or type_id == "detachment" or type_id == "fleet":
 		return "combat"
 	var cls := str(unit_def.get("class", ""))
 	if cls == "combat":

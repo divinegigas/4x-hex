@@ -50,6 +50,8 @@
       ]
     },
     "improvement_ground": {
+      "academy": "grass",
+      "training_grounds": "grass",
       "farm": "grass",
       "entertainment": "grass",
       "market": "grass",
@@ -73,6 +75,12 @@
       "army": "unit_general",
       "combat_engineer": "unit_combat_engineer",
       "worker_boat": "unit_worker_boat",
+      "galley": "unit_galley",
+      "ballista_ship": "unit_ballista_ship",
+      "transport": "unit_transport",
+      "trade_cart": "unit_trade_cart",
+      "trade_ship": "unit_trade_ship",
+      "fleet": "unit_galley",
       "unit_savage": "unit_savage",
       "unit_savage_barbarian": "unit_savage_barbarian"
     },
@@ -119,6 +127,8 @@
       "grand_market": "#6e6457",
       "great_works": "#585258",
       "festival_grounds": "#6a4a3a",
+      "university": "#4e5a6e",
+      "war_college": "#5a4646",
       "default": "#6a5a44"
     },
     "rim": "#d9b45a",
