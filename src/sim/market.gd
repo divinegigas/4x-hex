@@ -42,7 +42,7 @@ static func has_market(state, city) -> bool:
 
 static func spread(state, city) -> float:
 	var key := "market_spread" if has_market(state, city) else "spread"
-	return float(state.data.market.get(key, 0.15))
+	return maxf(0.0, float(state.data.market.get(key, 0.15)) + state.tech_mod(city.owner_id, "market_spread"))
 
 
 ## Gold paid for one lot sold from `city`.

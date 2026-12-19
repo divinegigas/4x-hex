@@ -1,5 +1,5 @@
 {
-  "_notes": "Unit types (design doc section 10). Build step 4 adds the civilian Settlers and Engineers; combat types join in build step 5. moves: movement points per round; a step into a tile costs its season-adjusted move_cost (summer x0.5, winter x2), and a unit may always take a step while it has any points left (it then ends on 0). train_cost: paid when training starts; food comes from the training city's store, wood/stone/gold from the faction treasury. train_work: production needed; every round the training city adds its production rate (economy.json production), and the unit appears at the city (or the nearest free tile) once the work is done (Arlo, Dec 11: build time depends on the city's production). A city trains one unit at a time. train_population: people who leave the city when training starts (the city must keep at least min_city_population_after_training). founds_city: when present the unit can settle a new city, which starts with this population and food. builds: when true the unit builds the improvements in improvements.json. Placeholders to tune, none of these numbers are in the doc yet. Step 5 (Dec 12): class is civilian (settlers, engineers: appear on the map) or combat (infantry, cavalry, ranged, siege: a finished combat unit waits in the training city's reserve, where it defends the city, until a general takes it into an army). train_cost may include manpower, taken from the training city's store like food. Combat units have tiers 1-5 (combat.max_tier); only tiers up to combat.unlocked_tier can be trained until military tech exists (build step 13). A unit's health and damage are combat.base_health / base_damage x (1 + tier_growth)^(tier - 1), so tier 1 is 100 / 10 and tier 2 is 150 / 15 (Arlo, Dec 12). Training a higher tier costs train_cost and train_work x (1 + cost_growth_per_tier)^(tier - 1). counters: the type this one beats (x combat.counter_multiplier in step 7 fights). Siege: vs_structures / vs_units multiply its damage against walls and camps / against units (strong vs walls and camps, weak vs units). All numbers are placeholders. class support: trained in the Military tab like combat units but appears on the map as its own piece (combat engineers: builds_camps, design doc section 10). builds_roads (step 6): the unit can lay roads for the supply network (data/supply.json road). Veterancy (build step 8): see combat.veterancy. Worker boats (Dec 16, Arlo): naval true = the unit moves only on the terrains in sails (never rivers) and is trained only by a city with such water within 2 tiles of its centre; it appears on the nearest free water tile. builds_water: builds the water improvements (improvements.json water true).",
+  "_notes": "Unit types (design doc section 10). Build step 4 adds the civilian Settlers and Engineers; combat types join in build step 5. moves: movement points per round; a step into a tile costs its season-adjusted move_cost (summer x0.5, winter x2), and a unit may always take a step while it has any points left (it then ends on 0). train_cost: paid when training starts; food comes from the training city's store, wood/stone/gold from the faction treasury. train_work: production needed; every round the training city adds its production rate (economy.json production), and the unit appears at the city (or the nearest free tile) once the work is done (Arlo, Dec 11: build time depends on the city's production). A city trains one unit at a time. train_population: people who leave the city when training starts (the city must keep at least min_city_population_after_training). founds_city: when present the unit can settle a new city, which starts with this population and food. builds: when true the unit builds the improvements in improvements.json. Placeholders to tune, none of these numbers are in the doc yet. Step 5 (Dec 12): class is civilian (settlers, engineers: appear on the map) or combat (infantry, cavalry, ranged, siege: a finished combat unit waits in the training city's reserve, where it defends the city, until a general takes it into an army). train_cost may include manpower, taken from the training city's store like food. Combat units have tiers 1-5 (combat.max_tier); only tiers up to combat.unlocked_tier can be trained until military tech exists (build step 13). A unit's health and damage are combat.base_health / base_damage x (1 + tier_growth)^(tier - 1), so tier 1 is 100 / 10 and tier 2 is 150 / 15 (Arlo, Dec 12). Training a higher tier costs train_cost and train_work x (1 + cost_growth_per_tier)^(tier - 1). counters: the type this one beats (x combat.counter_multiplier in step 7 fights). Siege: vs_structures / vs_units multiply its damage against walls and camps / against units (strong vs walls and camps, weak vs units). All numbers are placeholders. class support: trained in the Military tab like combat units but appears on the map as its own piece (combat engineers: builds_camps, design doc section 10). builds_roads (step 6): the unit can lay roads for the supply network (data/supply.json road). Veterancy (build step 8): see combat.veterancy. Worker boats (Dec 16, Arlo): naval true = the unit moves only on the terrains in sails (never rivers) and is trained only by a city with such water within 2 tiles of its centre; it appears on the nearest free water tile. builds_water: builds the water improvements (improvements.json water true). Step 13 (Dec 19, Arlo): requires_tech names the techs.json tech that lets a city train the unit. Navy: galley (melee ship) and ballista_ship (ranged ship) are combat units with naval true: a city with open water near it trains them into a war fleet on the water (type_id 'fleet', reserved, see 'fleet') instead of the reserve. transport (support, naval, carries_army) takes an army on board from the shore and lands it on another. trade_cart and trade_ship (civilian, trades) open merchant routes (src/sim/merchants.gd, data/trade.json merchant); route_gold multiplies the route's gold. Ranks (Arlo: 'Each unit should rank 1-12 so a tier 1 unit at rank 8 should be an equal to a tier 2'): see combat.veterancy.ranks.",
   "combat": {
     "base_health": 100,
     "base_damage": 10,
@@ -9,14 +9,23 @@
     "cost_growth_per_tier": 0.5,
     "counter_multiplier": 2.0,
     "veterancy": {
-      "_why": "Units that live through a battle gain fight XP, plus win XP if their side won, x the season's xp_gain. tier_xp[i] is the XP a unit at tier i + 1 needs to rise a tier, only up to unlocked_tier (so none rise until military tech, build step 13; until then the unit card shows that it is ready). Placeholders.",
+      "_why": "Units that live through a battle gain fight XP, plus win XP if their side won, x the season's xp_gain x (1 + the faction's xp mods). XP raises a unit's rank (1 to max_rank, Arlo Dec 19): rank_xp[i] is the total XP for rank i + 2. Each rank multiplies the unit's health and damage by (1 + rank_growth), so rank r is (1 + rank_growth)^(r - 1): with 0.06 rank 8 is x1.50, the same as one tier up (tier_growth 0.5), and rank 12 is x1.90. It stacks by multiplying with the tier, the general's bonus, tech attack/defense and the rest. A unit's tier never changes after training; higher tiers come from military tech. Training grounds (improvements.json drill) start new units at a higher rank and drill the reserve. Placeholders.",
       "fight": 2,
       "win": 2,
-      "tier_xp": [
-        10,
+      "max_rank": 12,
+      "rank_growth": 0.06,
+      "rank_xp": [
+        3,
+        7,
+        12,
+        18,
         25,
-        45,
-        70
+        33,
+        42,
+        52,
+        63,
+        75,
+        88
       ]
     },
     "_stance_why": "Arlo, Dec 17: units have their own attack and defense. A unit's hits are x its type's attack when its side attacks and x its defense when its side defends (missing = 1). Tech and research will raise these later (GameState.stance_mult reads a faction's combat_mods). Placeholders."
@@ -143,6 +152,112 @@
       "train_population": 0,
       "builds_camps": true,
       "builds_roads": true
+    },
+    "galley": {
+      "name": "War galley",
+      "class": "combat",
+      "naval": true,
+      "sails": [
+        "coast",
+        "ocean",
+        "lake"
+      ],
+      "moves": 4,
+      "train_cost": {
+        "wood": 25,
+        "gold": 15,
+        "manpower": 3
+      },
+      "train_work": 14,
+      "counters": "ballista_ship",
+      "attack": 1.0,
+      "defense": 1.2,
+      "requires_tech": "shipwrights"
+    },
+    "ballista_ship": {
+      "name": "Ballista ship",
+      "class": "combat",
+      "naval": true,
+      "sails": [
+        "coast",
+        "ocean",
+        "lake"
+      ],
+      "moves": 3,
+      "train_cost": {
+        "wood": 30,
+        "gold": 25,
+        "manpower": 3
+      },
+      "train_work": 16,
+      "attack": 1.5,
+      "defense": 0.8,
+      "vs_structures": 1.5,
+      "requires_tech": "ballista_decks"
+    },
+    "transport": {
+      "name": "Transport",
+      "class": "support",
+      "naval": true,
+      "sails": [
+        "coast",
+        "ocean",
+        "lake"
+      ],
+      "moves": 4,
+      "train_cost": {
+        "wood": 20,
+        "gold": 10
+      },
+      "train_work": 10,
+      "train_population": 0,
+      "carries_army": true,
+      "requires_tech": "shipwrights"
+    },
+    "trade_cart": {
+      "name": "Trade cart",
+      "class": "civilian",
+      "moves": 2,
+      "train_cost": {
+        "wood": 10,
+        "gold": 20
+      },
+      "train_work": 10,
+      "train_population": 0,
+      "min_city_population_after_training": 1,
+      "trades": true,
+      "requires_tech": "trade_carts"
+    },
+    "trade_ship": {
+      "name": "Trade ship",
+      "class": "civilian",
+      "naval": true,
+      "sails": [
+        "coast",
+        "ocean",
+        "lake"
+      ],
+      "moves": 4,
+      "train_cost": {
+        "wood": 25,
+        "gold": 20
+      },
+      "train_work": 14,
+      "train_population": 0,
+      "min_city_population_after_training": 1,
+      "trades": true,
+      "route_gold": 1.5,
+      "requires_tech": "merchant_ships"
     }
+  },
+  "fleet": {
+    "_why": "War fleets: a map piece on the water holding warships (combat units with naval true), up to max_ships. It moves at its slowest ship's speed on the sails terrains, fights other fleets and boats at sea, and can't be attacked by armies on land. Ships need no supply. Placeholders.",
+    "name": "War fleet",
+    "max_ships": 4,
+    "sails": [
+      "coast",
+      "ocean",
+      "lake"
+    ]
   }
 }

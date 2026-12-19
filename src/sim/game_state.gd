@@ -26,6 +26,8 @@ const CityStates = preload("res://src/sim/city_states.gd")
 const Rivals = preload("res://src/sim/rivals.gd")
 const Market = preload("res://src/sim/market.gd")
 const Trade = preload("res://src/sim/trade.gd")
+const Tech = preload("res://src/sim/tech.gd")
+const Merchants = preload("res://src/sim/merchants.gd")
 
 ## "No tile" for functions that return a coordinate.
 const NO_TILE := Vector2i(-99999, -99999)
@@ -64,6 +66,10 @@ var market_prices: Dictionary = {}
 var caravans: Array = []
 var trade_routes: Array = []
 var next_route_id := 0
+## Merchant routes (build step 13, src/sim/merchants.gd): trade carts and
+## ships tie a home city to another city for gold each turn.
+var merchant_routes: Array = []
+var next_merchant_route_id := 0
 ## How many mercenaries.json company names have been handed out.
 var merc_names_used: int = 0
 ## What finished in the last end_round, for the HUD: dictionaries
@@ -580,18 +586,51 @@ func set_city_rations(city: City, rations_id: String) -> bool:
 
 ## What a city's economy will do at the end of this round (nothing is changed).
 func project_city(city: City) -> Dictionary:
-	return Economy.project(data, map, city, season())
+	return Economy.project(data, map, city, season(), tech_mods(city.owner_id))
 
 
 ## Production the city puts into training and building each round.
 func production_rate(city: City) -> float:
-	return float(Economy.production_rate(data, map, city)["rate"])
+	return float(Economy.production_rate(data, map, city, null, tech_mods(city.owner_id))["rate"])
 
 
 ## The city's production rate and how it is made up (Economy.production_rate):
 ## {base, from_population, from_districts, multiplier, rate}.
 func production_breakdown(city: City) -> Dictionary:
-	return Economy.production_rate(data, map, city)
+	return Economy.production_rate(data, map, city, null, tech_mods(city.owner_id))
+
+
+# --- Tech (build step 13, src/sim/tech.gd and data/techs.json) ---
+
+## A side's summed tech "mod" effects ({} for none / no such side).
+func tech_mods(owner_id: int) -> Dictionary:
+	var f := get_faction(owner_id)
+	return f.tech_mods if f != null else {}
+
+
+func tech_mod(owner_id: int, key: String) -> float:
+	return float(tech_mods(owner_id).get(key, 0.0))
+
+
+func has_tech(owner_id: int, tech_id: String) -> bool:
+	return Tech.has(get_faction(owner_id), tech_id)
+
+
+## Highest tier `owner_id` may train of a combat unit type (tech raises it).
+func best_tier(owner_id: int, type_id: String) -> int:
+	var f := get_faction(owner_id)
+	var t := data.unlocked_tier()
+	if f != null:
+		t = maxi(t, int(f.unit_tiers.get(type_id, 1)))
+	return mini(t, data.max_tier())
+
+
+## "" when the side knows the tech a unit type needs, otherwise why not.
+func unit_tech_missing(owner_id: int, type_id: String) -> String:
+	var req := Tech.unit_requires(self, type_id)
+	if req != "" and not has_tech(owner_id, req):
+		return "Needs %s research" % Tech.tech_name(self, req)
+	return ""
 
 
 ## Rounds to finish `work` more production at the city's current rate.
@@ -619,7 +658,7 @@ func unit_at(c: Vector2i) -> Unit:
 
 
 func unit_max_moves(u: Unit) -> float:
-	if u.type_id == "army" or u.type_id == "detachment":
+	if u.type_id == "army" or u.type_id == "detachment" or u.type_id == "fleet":
 		return army_moves(u)
 	return float(data.unit_type(u.type_id).get("moves", 1.0))
 
@@ -653,8 +692,7 @@ func can_enter(type_id: String, c: Vector2i) -> bool:
 		var tile := map.get_tile(c)
 		if tile == null or city_at(c) != null:
 			return false
-		var sails: Array = data.unit_type(type_id).get("sails", [])
-		return sails.has(tile.terrain)
+		return data.unit_sails(type_id).has(tile.terrain)
 	return is_walkable(c)
 
 
@@ -775,10 +813,13 @@ func can_train(city: City, type_id: String, tier: int = 1) -> String:
 	if data.is_combat_unit(type_id):
 		if tier < 1 or tier > data.max_tier():
 			return "No tier %d" % tier
-		if tier > data.unlocked_tier():
-			return "Tier %d needs military tech (not in the game yet)" % tier
+		if tier > best_tier(city.owner_id, type_id):
+			return "Tier %d needs military research" % tier
 	elif tier != 1:
 		return "%s have no tiers" % data.unit_name(type_id)
+	var tech_why := unit_tech_missing(city.owner_id, type_id)
+	if tech_why != "":
+		return tech_why
 	if city.training != "":
 		var left := training_rounds_left(city)
 		return "Already training %s (%d turn%s left)" % [data.unit_name(city.training), left, "" if left == 1 else "s"]
@@ -832,8 +873,8 @@ func training_rounds_left(city: City) -> int:
 # --- Combat units (build step 5): stats and the city reserve ---
 
 ## Full health of a combat unit at a tier: base_health x tier multiplier.
-func troop_max_health(type_id: String, tier: int) -> float:
-	return data.combat_value("base_health", 100.0) * data.tier_multiplier(tier) * float(data.unit_type(type_id).get("health_scale", 1.0))
+func troop_max_health(type_id: String, tier: int, rank: int = 1) -> float:
+	return data.combat_value("base_health", 100.0) * data.tier_multiplier(tier) * rank_multiplier(rank) * float(data.unit_type(type_id).get("health_scale", 1.0))
 
 
 ## Damage of a combat unit at a tier: base_damage x tier multiplier (before the
@@ -851,24 +892,33 @@ func stance_mult(owner_id: int, type_id: String, role: String) -> float:
 
 
 ## A unit's hit before morale and the rest, attacking or defending.
-func troop_hit(owner_id: int, type_id: String, tier: int, role: String) -> float:
-	return troop_damage(type_id, tier) * stance_mult(owner_id, type_id, role)
+func troop_hit(owner_id: int, type_id: String, tier: int, role: String, rank: int = 1) -> float:
+	return troop_damage(type_id, tier, rank) * stance_mult(owner_id, type_id, role)
 
 
-func troop_damage(type_id: String, tier: int) -> float:
-	return data.combat_value("base_damage", 10.0) * data.tier_multiplier(tier) * float(data.unit_type(type_id).get("damage_scale", 1.0))
+func troop_damage(type_id: String, tier: int, rank: int = 1) -> float:
+	return data.combat_value("base_damage", 10.0) * data.tier_multiplier(tier) * rank_multiplier(rank) * float(data.unit_type(type_id).get("damage_scale", 1.0))
 
 
-## A new combat unit at full health (not placed anywhere yet).
-func make_troop(owner_id: int, type_id: String, tier: int = 1) -> Troop:
+## A new combat unit at full health (not placed anywhere yet), at `rank`.
+func make_troop(owner_id: int, type_id: String, tier: int = 1, rank: int = 1) -> Troop:
 	var t := Troop.new(_next_troop_id, type_id, owner_id, tier)
 	_next_troop_id += 1
-	t.health = troop_max_health(type_id, tier)
+	t.rank = clampi(rank, 1, max_rank())
+	t.xp = rank_xp_total(t.rank)
+	t.health = troop_max_health(type_id, tier, t.rank)
 	return t
 
 
-## "Infantry (tier 1)" for lists.
+## A troop's full health at its tier and rank.
+func troop_full_health(t: Troop) -> float:
+	return troop_max_health(t.type_id, t.tier, t.rank)
+
+
+## "Infantry (tier 1)" for lists; "Infantry (tier 1, rank 4)" once it has risen.
 func troop_label(t: Troop) -> String:
+	if t.rank > 1:
+		return "%s (tier %d, rank %d)" % [data.unit_name(t.type_id), t.tier, t.rank]
 	return "%s (tier %d)" % [data.unit_name(t.type_id), t.tier]
 
 
@@ -1292,26 +1342,87 @@ func veterancy() -> Dictionary:
 	return data.combat.get("veterancy", {})
 
 
-## XP a unit needs to rise from its tier to the next, or -1 at the top.
+## Ranks (Arlo, Dec 19: "Each unit should rank 1-12 so a tier 1 unit at rank 8
+## should be an equal to a tier 2"): XP raises a unit's rank, and each rank
+## multiplies its health and damage by (1 + rank_growth).
+func max_rank() -> int:
+	return maxi(1, int(veterancy().get("max_rank", 12)))
+
+
+## (1 + rank_growth)^(rank - 1): 1 at rank 1, about 1.5 at rank 8.
+func rank_multiplier(rank: int) -> float:
+	return pow(1.0 + float(veterancy().get("rank_growth", 0.06)), clampi(rank, 1, max_rank()) - 1)
+
+
+## Total XP a unit needs to be `rank` (0 for rank 1).
+func rank_xp_total(rank: int) -> float:
+	var need: Array = veterancy().get("rank_xp", [])
+	var i := clampi(rank, 1, max_rank()) - 2
+	return float(need[i]) if i >= 0 and i < need.size() else 0.0
+
+
+## XP a unit needs for its next rank, or -1 at the top.
 func troop_next_xp(t: Troop) -> float:
-	var need: Array = veterancy().get("tier_xp", [])
-	return float(need[t.tier - 1]) if t.tier - 1 < need.size() else -1.0
+	if t.rank >= max_rank():
+		return -1.0
+	return rank_xp_total(t.rank + 1)
 
 
-## Has the unit enough XP for the next tier, but that tier can't be trained yet?
-func troop_waits_for_tech(t: Troop) -> bool:
-	var need := troop_next_xp(t)
-	return need >= 0.0 and t.xp >= need and t.tier >= data.unlocked_tier() and t.tier < data.max_tier()
-
-
-func gain_troop_xp(t: Troop, amount: float) -> bool:
+## Add XP (already season-adjusted); the unit rises as many ranks as it has
+## earned, keeping its share of health. True when it rose.
+func gain_troop_xp(t: Troop, amount: float, cap_rank: int = -1) -> bool:
+	var top := max_rank() if cap_rank < 1 else mini(cap_rank, max_rank())
+	if cap_rank >= 1:
+		# Drill (training grounds) stops at its cap: XP past it waits for battle.
+		amount = minf(amount, maxf(0.0, rank_xp_total(top) - t.xp))
 	t.xp += amount
 	var rose := false
-	while t.tier < mini(data.max_tier(), data.unlocked_tier()) and troop_next_xp(t) >= 0.0 and t.xp >= troop_next_xp(t):
-		var share := t.health / troop_max_health(t.type_id, t.tier)
-		t.tier += 1
-		t.health = share * troop_max_health(t.type_id, t.tier)
+	while t.rank < top and troop_next_xp(t) >= 0.0 and t.xp >= troop_next_xp(t) - 0.0001:
+		var share := t.health / troop_full_health(t)
+		t.rank += 1
+		t.health = share * troop_full_health(t)
 		rose = true
+	return rose
+
+
+## The rank units trained in `city` start at: its best training grounds'
+## start_rank (a War college's when merged), plus the side's start_rank techs.
+func start_rank(city: City) -> int:
+	return clampi(int(city_drill(city).get("start_rank", 1)) + int(tech_mod(city.owner_id, "start_rank")), 1, max_rank())
+
+
+## The best drill of a city's training grounds ({} when it has none):
+## {start_rank, xp, max_rank}.
+func city_drill(city: City) -> Dictionary:
+	var best := {}
+	for c in Economy.owned_tiles(map, city):
+		var tile = map.tiles[c]
+		if tile.city_id != city.id or tile.improvement == "" or tile.improvement == "city":
+			continue
+		var drill: Dictionary = data.improvement(tile.improvement).get("drill", {})
+		if drill.is_empty():
+			continue
+		if tile.merged != "":
+			drill = data.merged_rule(tile.merged).get("drill", drill)
+		if best.is_empty() or int(drill.get("max_rank", 1)) > int(best.get("max_rank", 1)):
+			best = drill
+	return best
+
+
+## End of round: every unit in the reserve of a city with training grounds
+## drills (gains its xp, up to its max_rank). Returns how many rose a rank.
+func _advance_drill() -> int:
+	var rose := 0
+	for city in cities:
+		if city.reserve.is_empty():
+			continue
+		var drill := city_drill(city)
+		if drill.is_empty():
+			continue
+		for t in city.reserve:
+			if gain_troop_xp(t, float(drill.get("xp", 0.0)) * (1.0 + tech_mod(city.owner_id, "xp")), int(drill.get("max_rank", 1))):
+				rose += 1
+				last_round_events.append({"kind": "drilled", "city_id": city.id, "troop_id": t.id, "rank": t.rank})
 	return rose
 
 
@@ -1384,6 +1495,12 @@ func unit_label(u: Unit) -> String:
 	if u.type_id == "army":
 		var g := army_general(u)
 		return ("%s's army" % g.general_name) if g != null else "Army"
+	if u.type_id == "fleet":
+		var home := get_city(u.home_city_id)
+		return ("%s fleet" % home.city_name) if home != null else str(data.fleet.get("name", "War fleet"))
+	if u.type_id == "transport" and u.general_id >= 0:
+		var g := army_general(u)
+		return "Transport with %s" % (("%s's army" % g.general_name) if g != null else "an army")
 	if u.type_id == "detachment":
 		var target := get_unit(u.target_id)
 		if target != null:
@@ -1847,6 +1964,150 @@ func _step_march(u: Unit) -> void:
 		last_round_events.append({"kind": "march_done", "unit_id": u.id})
 
 
+# --- Navy (build step 13, Arlo Dec 19: melee ships, ranged ships, transports) ---
+# War fleets are map pieces (type_id "fleet") holding warships as troops; a
+# city puts each new warship to sea as its own fleet, and fleets side by side
+# join up to units.json fleet.max_ships. A transport carries one army: the army
+# boards from the shore next to it (its general and units go aboard, the army
+# leaves the map) and lands on a free land tile next to the transport.
+
+func fleet_room(u: Unit) -> int:
+	return data.fleet_max_ships() - u.troops.size()
+
+
+## Your fleets on or next to `u` it could join.
+func fleet_join_targets(u: Unit) -> Array:
+	return units.filter(func(o) -> bool:
+		return o != u and o.type_id == "fleet" and o.owner_id == u.owner_id and Hex.distance(o.coord, u.coord) <= 1)
+
+
+func can_join_fleet(u: Unit, into: Unit) -> String:
+	if u == null or into == null or u.type_id != "fleet" or into.type_id != "fleet" or u == into:
+		return "Only war fleets join up"
+	if u.owner_id != into.owner_id:
+		return "Not your fleet"
+	if Hex.distance(u.coord, into.coord) > 1:
+		return "Sail next to it first"
+	if u.moves_left <= 0.0:
+		return "No moves left this turn"
+	if fleet_room(into) < u.troops.size():
+		return "%s has room for %d more ship%s" % [unit_label(into), fleet_room(into), "" if fleet_room(into) == 1 else "s"]
+	return ""
+
+
+## Move every ship of `u` into `into`; `u` leaves the map.
+func join_fleet(u: Unit, into: Unit) -> bool:
+	if can_join_fleet(u, into) != "":
+		return false
+	into.troops.append_array(u.troops)
+	into.moves_left = minf(into.moves_left, u.moves_left)
+	into.morale = (into.morale + u.morale) * 0.5
+	u.troops = []
+	remove_unit(u)
+	return true
+
+
+## Can this piece carry an army (units.json carries_army)?
+func is_transport(u: Unit) -> bool:
+	return u != null and bool(data.unit_type(u.type_id).get("carries_army", false))
+
+
+func carries_army(u: Unit) -> bool:
+	return is_transport(u) and u.general_id >= 0
+
+
+## Your empty transports next to `army` it could board.
+func board_targets(army: Unit) -> Array:
+	return units.filter(func(o) -> bool:
+		return is_transport(o) and o.owner_id == army.owner_id and not carries_army(o) and Hex.distance(o.coord, army.coord) == 1)
+
+
+func can_board(army: Unit, transport: Unit) -> String:
+	if army == null or army.type_id != "army":
+		return "Only an army can go aboard"
+	if army.merc_kind != "":
+		return MERC_RULE
+	if not is_transport(transport) or transport.owner_id != army.owner_id:
+		return "Needs one of your transports"
+	if carries_army(transport):
+		return "The transport already carries an army"
+	if Hex.distance(army.coord, transport.coord) != 1:
+		return "Move the army next to the transport first"
+	if army.job != "" or army.laying_road:
+		return "Busy"
+	if army.moves_left <= 0.0:
+		return "No moves left this turn"
+	return ""
+
+
+## The army goes aboard: its general (with lieutenants), units and morale move
+## into the transport and the army leaves the map. Reinforcements on their way
+## to it turn for home.
+func board(army: Unit, transport: Unit) -> bool:
+	if can_board(army, transport) != "":
+		return false
+	var g := army_general(army)
+	transport.general_id = army.general_id
+	transport.troops = army.troops
+	transport.morale = army.morale
+	if g != null:
+		_place_chain(g, -1, transport.id)
+	army.troops = []
+	army.marching = false
+	remove_unit(army)
+	for d in units:
+		if d.type_id == "detachment" and d.target_id == army.id:
+			d.target_id = -1
+	return true
+
+
+## Free land tiles next to the transport where its army could land.
+func landing_tiles(transport: Unit) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for c in Hex.ring(transport.coord, 1):
+		if map.get_tile(c) != null and is_walkable(c) and unit_at(c) == null and not blocks(transport.owner_id, c):
+			out.append(c)
+	return out
+
+
+func can_land(transport: Unit, at: Vector2i) -> String:
+	if not carries_army(transport):
+		return "No army aboard"
+	if transport.job != "":
+		return "Busy"
+	if not landing_tiles(transport).has(at):
+		return "Land next to the transport, on free open ground"
+	return ""
+
+
+## The army steps ashore at `at` (moves spent for the turn). Returns it, or null.
+func land_army(transport: Unit, at: Vector2i) -> Unit:
+	if can_land(transport, at) != "":
+		return null
+	var army := spawn_unit(transport.owner_id, "army", at)
+	army.general_id = transport.general_id
+	army.troops = transport.troops
+	army.morale = transport.morale
+	army.moves_left = 0.0
+	var g := army_general(army)
+	if g != null:
+		_place_chain(g, -1, army.id)
+	transport.troops = []
+	transport.general_id = -1
+	return army
+
+
+## A beaten piece leaves the map. A transport sinks with its army: the units
+## are lost and the general goes home (as when an army is destroyed).
+func _sink(piece: Unit, report: Dictionary = {}) -> void:
+	if carries_army(piece):
+		report["sunk_units"] = piece.troops.size()
+		piece.troops = []
+		_break_up_army(piece)
+		return
+	remove_unit(piece)
+
+
 # --- Supply network and roads (build step 6, src/sim/supply.gd) ---
 
 func supply_network(owner_id: int) -> Dictionary:
@@ -1876,8 +2137,16 @@ func has_road(c: Vector2i) -> bool:
 	return tile != null and tile.road_owner >= 0
 
 
-func road_cost() -> Dictionary:
-	return data.supply.get("road", {}).get("cost", {})
+## A road tile's cost for `owner_id` (tech road_cost mods; -1 = the base cost).
+func road_cost(owner_id: int = -1) -> Dictionary:
+	var base: Dictionary = data.supply.get("road", {}).get("cost", {})
+	var m := tech_mod(owner_id, "road_cost") if owner_id >= 0 else 0.0
+	if m == 0.0:
+		return base
+	var out := {}
+	for k in base:
+		out[k] = maxf(0.0, float(base[k]) * (1.0 + m))
+	return out
 
 
 func road_rounds() -> int:
@@ -1902,14 +2171,14 @@ func can_build_road(u: Unit) -> String:
 	var tile := map.get_tile(u.coord)
 	if tile.owner_id >= 0 and tile.owner_id != u.owner_id:
 		return "This land belongs to someone else"
-	return _treasury_missing(u.owner_id, road_cost())
+	return _treasury_missing(u.owner_id, road_cost(u.owner_id))
 
 
 ## Lay a road on the unit's tile: pays now, done after road_rounds.
 func start_road(u: Unit) -> bool:
 	if can_build_road(u) != "":
 		return false
-	_pay_treasury(u.owner_id, road_cost())
+	_pay_treasury(u.owner_id, road_cost(u.owner_id))
 	u.job = "road"
 	u.job_city_id = -1
 	u.job_progress = 0.0
@@ -1948,8 +2217,9 @@ func can_lay_road_to(u: Unit, dest: Vector2i) -> String:
 			return "The road would cross someone else's land"
 	var need := road_tiles_needed(u, path)
 	var cost := {}
-	for k in road_cost():
-		cost[k] = float(road_cost()[k]) * need
+	var each := road_cost(u.owner_id)
+	for k in each:
+		cost[k] = float(each[k]) * need
 	var short := _treasury_missing(u.owner_id, cost)
 	return "" if short == "" else short + " for %d tiles of road" % need
 
@@ -2520,9 +2790,25 @@ func _advance_training(rates: Dictionary) -> Array[Unit]:
 			city.training_progress = minf(work, city.training_progress + float(rates.get(city.id, 0.0)))
 		if city.training_progress < work - 0.0001:
 			continue
+		if data.is_warship(city.training):
+			# Warships (step 13) put to sea as a war fleet of their own.
+			var sea = free_tile_near(city.coord, "fleet")
+			if sea == null:
+				continue  # Waits until a tile of water frees up.
+			var ship := make_troop(city.owner_id, city.training, city.training_tier, start_rank(city))
+			var fleet := spawn_unit(city.owner_id, "fleet", sea)
+			fleet.troops = [ship]
+			fleet.home_city_id = city.id
+			fleet.moves_left = unit_max_moves(fleet)
+			done.append(fleet)
+			last_round_events.append({"kind": "trained", "unit_id": fleet.id, "troop_id": ship.id, "type_id": ship.type_id, "city_id": city.id})
+			city.training = ""
+			city.training_tier = 1
+			city.training_progress = 0.0
+			continue
 		if data.is_combat_unit(city.training):
 			# Combat units wait in the city's reserve, not on the map.
-			var troop := make_troop(city.owner_id, city.training, city.training_tier)
+			var troop := make_troop(city.owner_id, city.training, city.training_tier, start_rank(city))
 			city.reserve.append(troop)
 			last_round_events.append({"kind": "trained", "troop_id": troop.id, "type_id": troop.type_id, "city_id": city.id})
 			city.training = ""
@@ -2533,6 +2819,7 @@ func _advance_training(rates: Dictionary) -> Array[Unit]:
 		if spot == null:
 			continue  # Waits until a tile frees up.
 		var fresh := spawn_unit(city.owner_id, city.training, spot)
+		fresh.home_city_id = city.id
 		done.append(fresh)
 		last_round_events.append({"kind": "trained", "unit_id": fresh.id, "city_id": city.id})
 		city.training = ""
@@ -2601,6 +2888,9 @@ func can_place_improvement(city: City, improvement_id: String, at: Vector2i) -> 
 	var imp: Dictionary = data.improvement(improvement_id)
 	if imp.is_empty():
 		return "Unknown improvement"
+	var req := Tech.improvement_requires(self, improvement_id)
+	if req != "" and not has_tech(city.owner_id, req):
+		return "Needs %s research" % Tech.tech_name(self, req)
 	var tile := map.get_tile(at)
 	if tile == null:
 		return "Off the map"
@@ -2770,7 +3060,7 @@ func start_clearing(u: Unit) -> bool:
 	u.job = "clear"
 	u.job_city_id = -1
 	u.job_progress = 0.0
-	u.job_work = maxf(1.0, float(rule.get("rounds", 1)))
+	u.job_work = maxf(1.0, float(rule.get("rounds", 1)) + tech_mod(u.owner_id, "clear_rounds"))
 	u.moves_left = 0.0
 	return true
 
@@ -2922,7 +3212,7 @@ func _advance_building(rates: Dictionary) -> Array[Vector2i]:
 		if u.job == "repair":
 			_advance_repair(u)
 			continue
-		var step := 1.0 if (u.job == "clear" or u.job == "camp" or u.job == "road") else float(rates.get(u.job_city_id, 0.0))
+		var step := 1.0 if (u.job == "clear" or u.job == "camp" or u.job == "road") else float(rates.get(u.job_city_id, 0.0)) * (1.0 + tech_mod(u.owner_id, "build_speed"))
 		u.job_progress = minf(u.job_work, u.job_progress + step)
 		if u.job_progress < u.job_work - 0.0001:
 			continue
@@ -3018,13 +3308,32 @@ func attack_from(u: Unit, target: Vector2i, reach: Variant = null) -> Variant:
 	return best
 
 
+## Open water a war fleet could sail (not a city).
+func is_sea_tile(c: Vector2i) -> bool:
+	var tile := map.get_tile(c)
+	return tile != null and city_at(c) == null and data.unit_sails("fleet").has(tile.terrain)
+
+
+## Step 13: fleets fight only at sea, and armies can't strike ships at sea.
+func _strike_why(u: Unit, target: Vector2i) -> String:
+	if u.type_id == "fleet":
+		return "" if is_sea_tile(target) else "Ships fight at sea only"
+	var other := unit_at(target)
+	if other != null and other.type_id == "fleet" and other.owner_id != u.owner_id:
+		return "Ships at sea are out of an army's reach"
+	return ""
+
+
 func can_attack(u: Unit, target: Vector2i) -> String:
-	if u == null or u.type_id != "army":
-		return "Only an army led by a general can attack"
+	if u == null or (u.type_id != "army" and u.type_id != "fleet"):
+		return "Only an army led by a general, or a war fleet, can attack"
 	if u.troops.is_empty():
-		return "The army has no units"
+		return "The army has no units" if u.type_id == "army" else "The fleet has no ships"
 	if not is_enemy_target(u.owner_id, target):
 		return "Nothing of the enemy's there"
+	var strike := _strike_why(u, target)
+	if strike != "":
+		return strike
 	if u.job != "":
 		return "Busy"
 	if u.moves_left <= 0.0:
@@ -3039,7 +3348,7 @@ func can_attack(u: Unit, target: Vector2i) -> String:
 ## Enemy tiles the army can attack this turn (for the red rings on the map).
 func attack_targets(u: Unit) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
-	if u == null or u.type_id != "army" or u.moves_left <= 0.0 or u.troops.is_empty():
+	if u == null or (u.type_id != "army" and u.type_id != "fleet") or u.moves_left <= 0.0 or u.troops.is_empty():
 		return out
 	var seen := {}
 	var reach := reachable(u)
@@ -3060,7 +3369,7 @@ func attack_targets(u: Unit) -> Array[Vector2i]:
 			if seen.has(c):
 				continue
 			seen[c] = true
-			if enemy.has(c) and attack_from(u, c, reach) != null:
+			if enemy.has(c) and _strike_why(u, c) == "" and attack_from(u, c, reach) != null:
 				out.append(c)
 	out.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
 	return out
@@ -3129,8 +3438,8 @@ func attack(u: Unit, target: Vector2i) -> Dictionary:
 	if eng["kind"] == "piece":
 		var piece: Unit = eng["unit"]
 		report["winner"] = "attacker"
-		report["taken"] = data.unit_name(piece.type_id)
-		remove_unit(piece)
+		report["taken"] = unit_label(piece)
+		_sink(piece, report)
 		u.moves_left = maxf(0.0, u.moves_left - move_cost)
 		CityStates.on_battle(self, report)
 		Rivals.on_battle(self, report)
@@ -3204,7 +3513,7 @@ func _battle_xp(attacker: Unit, eng: Dictionary, won: bool, report: Dictionary) 
 					gain_general_xp(m, (float(gxp.get("fight", 0.0)) + (float(gxp.get("win", 0.0)) if side_won else 0.0)) * mult)
 		for f in side[2]:
 			var t: Troop = f["troop"]
-			if t.health > 0.0001 and gain_troop_xp(t, (float(uxp.get("fight", 0.0)) + (float(uxp.get("win", 0.0)) if side_won else 0.0)) * mult):
+			if t.health > 0.0001 and gain_troop_xp(t, (float(uxp.get("fight", 0.0)) + (float(uxp.get("win", 0.0)) if side_won else 0.0)) * mult * (1.0 + tech_mod(t.owner_id, "xp"))):
 				risen += 1
 	if risen > 0:
 		report["units_risen"] = risen
@@ -3225,8 +3534,8 @@ func _battle_rows(fighters: Array, health: Array) -> Array:
 	var rows: Array = []
 	for i in fighters.size():
 		var t: Troop = fighters[i]["troop"]
-		rows.append({"type": t.type_id, "tier": t.tier, "before": t.health, "after": float(health[i]),
-			"max": troop_max_health(t.type_id, t.tier)})
+		rows.append({"type": t.type_id, "tier": t.tier, "rank": t.rank, "before": t.health, "after": float(health[i]),
+			"max": troop_full_health(t)})
 	return rows
 
 
@@ -3287,9 +3596,9 @@ func _after_win(u: Unit, eng: Dictionary, report: Dictionary) -> void:
 				defender.coord = back
 				defender.marching = false
 	var other := unit_at(eng["target"])
-	if other != null and other.owner_id != u.owner_id and other.type_id != "army" and other.type_id != "detachment":
-		report["taken"] = data.unit_name(other.type_id)
-		remove_unit(other)
+	if other != null and other.owner_id != u.owner_id and other.type_id != "army" and other.type_id != "detachment" and other.type_id != "fleet":
+		report["taken"] = unit_label(other)
+		_sink(other, report)
 	var city: City = eng["city"]
 	if city != null:
 		report["bounty_won"] = float(report.get("bounty_won", 0.0)) + Bounties.on_city_fall(self, u.owner_id, city)
@@ -3349,7 +3658,8 @@ func retreat_tile(u: Unit, enemy_at: Vector2i) -> Variant:
 	var best: Variant = null
 	var best_score := INF
 	for c in Hex.ring(u.coord, 1):
-		if map.get_tile(c) == null or not is_walkable(c) or unit_at(c) != null or blocks(u.owner_id, c) or c == enemy_at:
+		var ok := can_enter("fleet", c) if u.type_id == "fleet" else is_walkable(c)
+		if map.get_tile(c) == null or not ok or unit_at(c) != null or blocks(u.owner_id, c) or c == enemy_at:
 			continue
 		var score := 0.0
 		if Hex.distance(c, enemy_at) <= 1:
@@ -3529,7 +3839,7 @@ func debug_spawn_enemy_army(near: Vector2i, count: int = 3) -> Unit:
 	_next_unit_id += 1
 	u.general_id = g.id
 	g.army_id = u.id
-	var types := data.combat_unit_ids()
+	var types := data.land_combat_unit_ids()
 	types.sort()
 	for i in count:
 		u.troops.append(make_troop(f.id, types[rng.randi_range(0, types.size() - 1)]))
@@ -3624,6 +3934,10 @@ func _resolve_end_of_round() -> void:
 	_advance_training(rates)
 	_advance_detachments()
 	_advance_generals()
+	_advance_drill()
+	# Build step 13: research (src/sim/tech.gd) and merchant routes (src/sim/merchants.gd).
+	Tech.end_round(self)
+	Merchants.end_round(self)
 	# Hired companies count down their contracts and take their pay.
 	Mercenaries.pay_upkeep(self)
 	# Build step 6: supply connectivity, feeding and starvation (src/sim/supply.gd).

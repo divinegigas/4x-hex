@@ -310,8 +310,8 @@ func _preview_road(unit, c) -> void:
 	map_view.set_highlights(need, ROAD_COLOR)
 	var why := state.can_lay_road_to(unit, c)
 	var cost := {}
-	for k in state.road_cost():
-		cost[k] = float(state.road_cost()[k]) * need.size()
+	for k in state.road_cost(0):
+		cost[k] = float(state.road_cost(0)[k]) * need.size()
 	hud.show_message(("Right-click to lay %d tile%s of road: %s. Esc cancels" % [need.size(), "" if need.size() == 1 else "s", _cost_text(cost, 0.0, 0)]) if why == "" else why)
 
 
@@ -343,7 +343,7 @@ func _order_road(unit, c: Vector2i) -> void:
 		return
 	_road_pick = false
 	state.order_road(unit, c)
-	hud.show_message("Engineers laying a road: each tile costs %s and takes %d turn%s" % [_cost_text(state.road_cost(), 0.0, 0), state.road_rounds(), "" if state.road_rounds() == 1 else "s"])
+	hud.show_message("Engineers laying a road: each tile costs %s and takes %d turn%s" % [_cost_text(state.road_cost(0), 0.0, 0), state.road_rounds(), "" if state.road_rounds() == 1 else "s"])
 	_refresh_round()
 	map_view.refresh()
 	_select(unit.coord, false)
@@ -912,11 +912,11 @@ func _unit_card(unit) -> Dictionary:
 		var troops: Array = []
 		var by_type := {}
 		for t in unit.troops:
-			var mx: float = state.troop_max_health(t.type_id, t.tier)
+			var mx: float = state.troop_full_health(t)
 			hp += t.health
 			top += mx
 			troops.append({"type": t.type_id, "tier": t.tier, "health": t.health, "max": mx, "label": state.troop_label(t),
-				"stats": _unit_tooltip(t.type_id, t.tier) + _troop_xp_line(t)})
+				"stats": _unit_tooltip(t.type_id, t.tier, t.rank) + _troop_xp_line(t)})
 			var key: String = state.troop_label(t)
 			if not by_type.has(key):
 				by_type[key] = [0.0, 0.0, 0]
@@ -1042,13 +1042,13 @@ func _train_actions(city, combat := false) -> Array:
 
 ## Stats line for a combat unit type, in icons: health, damage, moves, and
 ## what it beats ("{health 100} · {damage 10} · {moves 2} · beats cavalry").
-func _unit_tooltip(type_id: String, tier: int) -> String:
+func _unit_tooltip(type_id: String, tier: int, rank: int = 1) -> String:
 	if not data.is_combat_unit(type_id):
 		return ""
 	var t: Dictionary = data.unit_type(type_id)
-	var parts: PackedStringArray = ["{health %s}" % UiStyle.num(state.troop_max_health(type_id, tier)),
-		"attack {damage %s}" % UiStyle.num(state.troop_hit(0, type_id, tier, "attacker")),
-		"defence {damage %s}" % UiStyle.num(state.troop_hit(0, type_id, tier, "defender")), "{moves %d}" % int(t.get("moves", 1))]
+	var parts: PackedStringArray = ["{health %s}" % UiStyle.num(state.troop_max_health(type_id, tier, rank)),
+		"attack {damage %s}" % UiStyle.num(state.troop_hit(0, type_id, tier, "attacker", rank)),
+		"defence {damage %s}" % UiStyle.num(state.troop_hit(0, type_id, tier, "defender", rank)), "{moves %d}" % int(t.get("moves", 1))]
 	if str(t.get("counters", "")) != "":
 		parts.append("[url=term:counters]beats[/url] %s" % data.unit_name(str(t["counters"])).to_lower())
 	if t.has("vs_structures"):
@@ -1153,13 +1153,13 @@ func _chain_bonus_text(chain: Array) -> String:
 
 
 ## The unit's battle experience, for its tooltip (build step 8).
+## Step 13: XP raises the rank (1-12), each rank x%s health and damage.
 func _troop_xp_line(t) -> String:
 	var need := state.troop_next_xp(t)
+	var mult := "×%s" % UiStyle.num(state.rank_multiplier(t.rank))
 	if need < 0.0:
-		return "\n{rank} Veteran: highest tier"
-	if state.troop_waits_for_tech(t):
-		return "\n{rank} Veteran: ready to rise to tier %d once military tech allows it" % (t.tier + 1)
-	return "\n{rank} %d / %d battle experience to tier %d" % [floori(t.xp), roundi(need), t.tier + 1]
+		return "\n{rank} Rank %d (top rank, %s health and damage)" % [t.rank, mult]
+	return "\n{rank} Rank %d (%s health and damage) · %d / %d [url=term:rank]experience[/url] to rank %d" % [t.rank, mult, floori(t.xp), roundi(need), t.rank + 1]
 
 
 ## "Aldric Vane · level 2 (9 / 20 XP) · leads up to 3"
@@ -1185,10 +1185,10 @@ func _road_actions(u, notes: PackedStringArray, actions: Array) -> void:
 		return
 	var why := state.can_build_road(u)
 	actions.append({"id": "road_here", "label": "Lay road here",
-		"detail": _cost_text(state.road_cost(), 0.0, state.road_rounds()) + " · carries supply, halves moving cost",
+		"detail": _cost_text(state.road_cost(0), 0.0, state.road_rounds()) + " · carries supply, halves moving cost",
 		"enabled": why == "", "why": why})
 	actions.append({"id": "road_to", "label": "Lay a road to...",
-		"detail": "pick a tile: they lay it tile by tile, %s each" % _cost_text(state.road_cost(), 0.0, 0)})
+		"detail": "pick a tile: they lay it tile by tile, %s each" % _cost_text(state.road_cost(0), 0.0, 0)})
 	if _road_pick:
 		notes.append("Pick where the road goes: right-click a tile. Esc cancels")
 
@@ -1564,7 +1564,7 @@ func _military_page(city) -> Array:
 				order.append(key)
 			counts[key][0] += 1
 			counts[key][1] += t.health
-			counts[key][2] += state.troop_max_health(t.type_id, t.tier)
+			counts[key][2] += state.troop_full_health(t)
 		var lines: PackedStringArray = []
 		for key in order:
 			var c: Array = counts[key]
@@ -1942,7 +1942,7 @@ func _stores_page(city) -> Array:
 
 	page.append({"heading": "Send to your other cities"})
 	var n := Trade.lot(data)
-	var per_turn := float(data.trade.get("route_amount", 5))
+	var per_turn := Trade.route_amount(state, city.owner_id)
 	var text: PackedStringArray = ["Caravans carry food and manpower along your roads (road tiles, cities and camps), %d tiles a turn. Gold, wood and stone sit in the shared treasury, so every city can already use them." % int(data.trade.get("tiles_per_turn", 6))]
 	var actions: Array = []
 	var no_road: PackedStringArray = []
@@ -1953,7 +1953,7 @@ func _stores_page(city) -> Array:
 		if tiles < 0:
 			no_road.append(other.city_name)
 			continue
-		var turns := Trade.travel_turns(data, tiles)
+		var turns := Trade.travel_turns(data, tiles, state.tech_mod(city.owner_id, "caravan_turns"))
 		text.append("%s: %d road tiles, %s" % [other.city_name, tiles, "next turn" if turns == 1 else "%d turns" % turns])
 		for good in Trade.goods(data):
 			var why := Trade.can_send(state, city, other, good, float(n))
@@ -2090,7 +2090,7 @@ func _on_city_action(action_id: String, city) -> void:
 			else:
 				hud.show_message(Trade.can_send(state, city, other, good, amount))
 		else:
-			var per_turn := float(data.trade.get("route_amount", 5))
+			var per_turn := Trade.route_amount(state, city.owner_id)
 			if Trade.add_route(state, city, other, good, per_turn) > 0:
 				hud.show_message("%s now sends %s %s a turn to %s" % [city.city_name, UiStyle.num(per_turn), good, other.city_name])
 			else:

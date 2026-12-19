@@ -15,6 +15,13 @@
 ## and building speed) is separate: see `production_rate`.
 ## Starvation: the stock would go below zero -> food 0, population shrinks, morale
 ## drops and stamina cannot recover. Stamina and morale changes take effect next round.
+##
+## `mods` (build step 13) is the owning faction's Faction.tech_mods (techs.json
+## _notes lists the keys): yield:<k> scales the city's yield of k before pace and
+## morale, improvement:<id>:<k> adds to each tile with that improvement,
+## improvement_production:<id> adds production per tile, production scales the
+## production rate, merge_output raises merged buildings' output, food_cap the
+## food store cap. GameState.project_city passes them; {} means no techs.
 extends RefCounted
 
 const Hex = preload("res://src/sim/hex.gd")
@@ -48,7 +55,7 @@ static func is_workable(data, map, city, c: Vector2i) -> bool:
 ## one claimed tile per whole person (`city.worked`); other claimed tiles yield
 ## nothing, developed or not. "claimed" counts all its tiles, "tiles" the worked
 ## ones (centre included).
-static func base_production(data, map, city, season_id: String, owned: Variant = null) -> Dictionary:
+static func base_production(data, map, city, season_id: String, owned: Variant = null, mods: Dictionary = {}) -> Dictionary:
 	if owned == null:
 		owned = owned_tiles(map, city)
 	var production := {"food": 0.0, "wood": 0.0, "stone": 0.0, "gold": 0.0, "tiles": 0, "claimed": owned.size()}
@@ -67,6 +74,12 @@ static func base_production(data, map, city, season_id: String, owned: Variant =
 		for k in YIELD_KEYS:
 			production[k] = float(production[k]) + float(s[k])
 		production["tiles"] = int(production["tiles"]) + 1
+		if not mods.is_empty() and tile.improvement != "" and tile.improvement != "city":
+			# Tech bonuses on worked improvements (farms, mines, lumber camps...).
+			for k in YIELD_KEYS:
+				var add := float(mods.get("improvement:%s:%s" % [tile.improvement, k], 0.0))
+				if add != 0.0:
+					production[k] = float(production[k]) + add * (data.season_value(season_id, "farm_output", 1.0) if k == "food" else 1.0)
 	var bonus: Dictionary = data.economy.get("city_centre_bonus", {})
 	var food_mult: float = data.season_value(season_id, "farm_output", 1.0)
 	for k in YIELD_KEYS:
@@ -74,7 +87,7 @@ static func base_production(data, map, city, season_id: String, owned: Variant =
 		if k == "food":
 			b *= food_mult
 		production[k] = float(production[k]) + b
-	var district: Dictionary = improvement_effects(data, map, city, owned)["yields"]
+	var district: Dictionary = improvement_effects(data, map, city, owned, mods)["yields"]
 	for k in YIELD_KEYS:
 		production[k] = float(production[k]) + float(district.get(k, 0.0))
 	return production
@@ -110,7 +123,7 @@ static func owned_tiles(map, city) -> Array:
 ## Upkeep, stamina, morale, district yields and production from the improvements
 ## on a city's tiles. Returns {upkeep: {food, wood, stone, gold}, yields: {...},
 ## production: float, stamina: float, morale: {name: change}}.
-static func improvement_effects(data, map, city, owned: Variant = null) -> Dictionary:
+static func improvement_effects(data, map, city, owned: Variant = null, mods: Dictionary = {}) -> Dictionary:
 	if owned == null:
 		owned = owned_tiles(map, city)
 	var upkeep := {"food": 0.0, "wood": 0.0, "stone": 0.0, "gold": 0.0}
@@ -128,11 +141,19 @@ static func improvement_effects(data, map, city, owned: Variant = null) -> Dicti
 			upkeep[k] = float(upkeep.get(k, 0.0)) + float(up[k])
 		# Merged buildings (three alike side by side): more output, same upkeep.
 		var mult: float = data.merge_output(tile.merged)
+		if tile.merged != "":
+			mult += float(mods.get("merge_output", 0.0))
 		if str(imp.get("kind", "")) == "district":
 			var y: Dictionary = imp.get("yields", {})
 			for k in y:
 				yields[k] = float(yields.get(k, 0.0)) + float(y[k]) * mult
+			if not mods.is_empty():
+				for k in YIELD_KEYS + ["research"]:
+					var add := float(mods.get("improvement:%s:%s" % [tile.improvement, k], 0.0))
+					if add != 0.0:
+						yields[k] = float(yields.get(k, 0.0)) + add * mult
 		production += float(imp.get("production", 0.0)) * mult
+		production += float(mods.get("improvement_production:%s" % tile.improvement, 0.0)) * mult
 		stamina += float(imp.get("stamina", 0.0)) * mult
 		var m := float(imp.get("morale", 0.0)) * mult
 		var label: String = str(imp.get("name", tile.improvement)) if tile.merged == "" else str(data.merged_name(tile.merged))
@@ -156,20 +177,20 @@ static func improvement_effects(data, map, city, owned: Variant = null) -> Dicti
 ## The city's production rate this round and how it is made up:
 ## {base, from_population, from_districts, multiplier, rate}.
 ## rate = (base + per_population x population + districts) x pace x morale, at least min.
-static func production_rate(data, map, city, owned: Variant = null) -> Dictionary:
+static func production_rate(data, map, city, owned: Variant = null, mods: Dictionary = {}) -> Dictionary:
 	var cfg: Dictionary = data.economy.get("production", {})
 	var base := float(cfg.get("base", 0.0))
 	var from_pop: float = float(cfg.get("per_population", 0.0)) * city.population
-	var from_districts := float(improvement_effects(data, map, city, owned)["production"])
-	var mult := float(data.pace(city.pace).get("output", 1.0)) * morale_multiplier(data, city.morale)
+	var from_districts := float(improvement_effects(data, map, city, owned, mods)["production"])
+	var mult := float(data.pace(city.pace).get("output", 1.0)) * morale_multiplier(data, city.morale) * (1.0 + float(mods.get("production", 0.0)))
 	var rate := maxf((base + from_pop + from_districts) * mult, float(cfg.get("min", 0.0)))
 	return {"base": base, "from_population": from_pop, "from_districts": from_districts, "multiplier": mult, "rate": rate}
 
 
-static func project(data, map, city, season_id: String) -> Dictionary:
+static func project(data, map, city, season_id: String, mods: Dictionary = {}) -> Dictionary:
 	var owned := owned_tiles(map, city)
-	var base := base_production(data, map, city, season_id, owned)
-	var effects := improvement_effects(data, map, city, owned)
+	var base := base_production(data, map, city, season_id, owned, mods)
+	var effects := improvement_effects(data, map, city, owned, mods)
 	var upkeep: Dictionary = effects["upkeep"]
 	var pace: Dictionary = data.pace(city.pace)
 	var rations: Dictionary = data.rations(city.rations)
@@ -178,16 +199,16 @@ static func project(data, map, city, season_id: String) -> Dictionary:
 	var stamina_mult: float = city.stamina / 100.0
 	var output_mult := pace_mult * morale_mult
 
-	var rate := production_rate(data, map, city, owned)
+	var rate := production_rate(data, map, city, owned, mods)
 	var production := {}
 	for k in YIELD_KEYS:
-		production[k] = float(base[k]) * output_mult - float(upkeep.get(k, 0.0))
+		production[k] = float(base[k]) * (1.0 + float(mods.get("yield:" + k, 0.0))) * output_mult - float(upkeep.get(k, 0.0))
 
 	var pop: float = city.population
 	var manpower: float = pop * data.econ("manpower_per_pop", 0.5) * output_mult * stamina_mult
 	var ration_mult := float(rations.get("food_use", 1.0))
 	var eaten: float = pop * data.econ("food_per_pop", 1.0) * ration_mult
-	var cap: float = data.storage_cap("food")
+	var cap: float = data.storage_cap("food") * (1.0 + float(mods.get("food_cap", 0.0)))
 	var produced: float = production["food"]
 	var raw: float = city.food + produced - eaten
 	var starving := raw < 0.0

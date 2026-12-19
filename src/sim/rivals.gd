@@ -361,9 +361,11 @@ static func _army_pick(state, have: int) -> String:
 	return str(mix[have % mix.size()]) if not mix.is_empty() else "infantry"
 
 
+## Combat units train at the best tier the rival's research allows (step 13).
 static func _try_train(state, city, type_id: String) -> bool:
-	if state.can_train(city, type_id) == "":
-		state.start_training(city, type_id)
+	var tier: int = state.best_tier(city.owner_id, type_id) if state.data.is_combat_unit(type_id) else 1
+	if state.can_train(city, type_id, tier) == "":
+		state.start_training(city, type_id, tier)
 		return true
 	return false
 
@@ -620,7 +622,7 @@ static func army_health(state, u) -> float:
 	var top := 0.0
 	for t in u.troops:
 		have += t.health
-		top += state.troop_max_health(t.type_id, t.tier)
+		top += state.troop_full_health(t)
 	return have / top if top > 0.0 else 0.0
 
 

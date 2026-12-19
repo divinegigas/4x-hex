@@ -257,7 +257,7 @@ static func _recover(state, u) -> void:
 	var fed: Dictionary = value(state, "fed", {})
 	u.morale = minf(float(fed.get("morale_cap", 100.0)), u.morale + float(fed.get("morale_gain", 5.0)))
 	for t in u.troops:
-		var top: float = state.troop_max_health(t.type_id, t.tier)
+		var top: float = state.troop_full_health(t)
 		t.health = minf(top, t.health + top * float(fed.get("heal", 0.1)))
 
 
@@ -267,7 +267,7 @@ static func _starve(state, holder, who: String) -> void:
 	var st: Dictionary = value(state, "starving", {})
 	var dead := 0
 	for t in holder.troops if who == "army" else holder.garrison:
-		var top: float = state.troop_max_health(t.type_id, t.tier)
+		var top: float = state.troop_full_health(t)
 		t.health -= top * float(st.get("health_loss", 0.2))
 	var keep: Array = []
 	for t in holder.troops if who == "army" else holder.garrison:
@@ -303,7 +303,7 @@ static func _feed_garrison(state, camp, net: Dictionary) -> void:
 	else:
 		var fed: Dictionary = value(state, "fed", {})
 		for t in camp.garrison:
-			var top: float = state.troop_max_health(t.type_id, t.tier)
+			var top: float = state.troop_full_health(t)
 			t.health = minf(top, t.health + top * float(fed.get("heal", 0.1)))
 
 

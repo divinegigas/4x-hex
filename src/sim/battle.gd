@@ -62,10 +62,12 @@ static func engagement(state, attacker, target: Vector2i) -> Dictionary:
 		kind = "army"
 	elif unit.type_id == "detachment":
 		kind = "detachment"
+	elif unit.type_id == "fleet":
+		kind = "fleet"
 	var defender_owner: int = (city.owner_id if city != null else (camp.owner_id if camp != null else unit.owner_id))
 	var def_fighters: Array = []
 	var dseason := season_mult(state, "defender")
-	if unit != null and unit.owner_id == defender_owner and (unit.type_id == "army" or unit.type_id == "detachment"):
+	if unit != null and unit.owner_id == defender_owner and (unit.type_id == "army" or unit.type_id == "detachment" or unit.type_id == "fleet"):
 		var fort := "city" if city != null else ("camp" if camp != null else "")
 		for t in unit.troops:
 			def_fighters.append(_fighter(t, unit.morale, float(value(state, "army_stamina", 1.0)), dseason, fort,
@@ -117,7 +119,7 @@ static func type_mult(state, attacker_type: String, target_type: String) -> floa
 ## Commander x Season (x fortification for defenders).
 static func hit_before_luck(state, f: Dictionary, target_type: String, wall_share: float) -> float:
 	var t = f["troop"]
-	return state.troop_damage(t.type_id, t.tier) * type_mult(state, t.type_id, target_type) \
+	return state.troop_damage(t.type_id, t.tier, t.rank) * type_mult(state, t.type_id, target_type) \
 		* float(f["morale"]) / 100.0 * float(f["stamina"]) * float(f["general"]) * float(f["season"]) \
 		* float(f.get("stance", 1.0)) * fort_mult(state, str(f["fort"]), wall_share)
 
@@ -314,7 +316,7 @@ static func hit_lines(state, eng: Dictionary, role: String) -> PackedStringArray
 				continue
 			vs = theirs[j]["troop"].type_id
 			vs_name = state.data.unit_name(vs)
-		var parts: PackedStringArray = ["%s" % _num(state.troop_damage(t.type_id, t.tier))]
+		var parts: PackedStringArray = ["%s" % _num(state.troop_damage(t.type_id, t.tier, t.rank))]
 		parts.append("x%s type" % _num(type_mult(state, t.type_id, vs)))
 		parts.append("x%s morale" % _num(float(f["morale"]) / 100.0))
 		parts.append("x%s stamina" % _num(float(f["stamina"])))

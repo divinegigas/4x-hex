@@ -41,7 +41,8 @@ func test_combat_units_load() -> void:
 		check(data.unit_type(id).has("train_cost"), "%s has a cost" % id)
 		check(data.unit_type(id)["train_cost"].has("manpower"), "%s costs manpower" % id)
 	check(not data.is_combat_unit("settler"), "settlers are civilians")
-	check_eq(data.combat_unit_ids().size(), 4)
+	check_eq(data.land_combat_unit_ids().size(), 4)
+	check_eq(data.combat_unit_ids().size(), 6, "plus the two warships (step 13)")
 
 
 func test_rock_paper_scissors() -> void:
@@ -117,7 +118,7 @@ func test_higher_tiers_are_locked() -> void:
 	var state := _state()
 	var city := state.cities[0]
 	check_eq(state.can_train(city, "infantry", 1), "")
-	check(state.can_train(city, "infantry", 2).contains("military tech"), "tier 2 locked")
+	check(state.can_train(city, "infantry", 2).contains("military research"), "tier 2 locked")
 	check(not state.start_training(city, "infantry", 2), "nothing started")
 	check(state.can_train(city, "settler", 2) != "", "civilians have no tiers")
 

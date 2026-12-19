@@ -13,9 +13,12 @@ var tier: int = 1
 var owner_id: int
 ## Current health; starts at the tier's maximum. Battles (build step 7) lower it.
 var health: float = 0.0
-## Battle experience (build step 8, units.json veterancy). A unit with enough
-## rises a tier, but only up to the tier that can be trained.
+## Battle experience (build step 8, units.json veterancy). Since step 13 XP
+## raises the unit's rank, not its tier.
 var xp: float = 0.0
+## 1-12 (Arlo, Dec 19): each rank multiplies health and damage by 1 + rank_growth,
+## so a tier 1 unit at rank 8 is about a fresh tier 2 (GameState.rank_multiplier).
+var rank: int = 1
 
 
 func _init(troop_id: int = 0, troop_type: String = "", owner: int = -1, troop_tier: int = 1) -> void:
