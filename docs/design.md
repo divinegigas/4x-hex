@@ -529,18 +529,102 @@ Players pay gold into a shared bounty purse and name targets. Anyone who kills t
 
 ## 13. Tech tree
 
-Research advances every turn along a Civ-style tree. Branches are known from the systems above; specific techs are still to be designed.
+Built Dec 19 (build step 13). All numbers are placeholders in data/techs.json.
 
-| Branch | What it unlocks (so far) |
-|---|---|
-| Military | Unit tiers 2–5 for each type |
-| Logistics | Larger city and camp radii; more camps per chain; cheaper or tougher camps; lower raid losses; bigger camp stores |
-| Economy | Food storage cap; farm and mine output; districts |
-| Morale and society | Recovery bonuses; entertainment and similar districts |
-| Espionage | Anonymous bounty funding; revealing hidden morale and stamina (suggested) |
-| Transcendence | The gateway project for the science-style victory |
+Arlo, Dec 19: "We will obviously need a research tile, an academy then when you morph 3 it becomes a university. We should have 3 different lines with different choices, military, trade, production."
 
-Race-specific branches can be added per race through the race template (section 5).
+### Research
+
+- **Where it comes from:** every city makes a little (the capital 2, every city 0.5). Most comes from academies, a district that makes 3 research.
+- **University:** three academies that touch each other merge into a university, like the other districts. A university makes 1.5 times as much as the three academies, plus 3 more.
+- **Modifiers:** research is multiplied by the city's pace and morale, like other output, and by research techs.
+- **Spending:** research is shared by the whole kingdom. Each turn it goes into the tech you picked, and spare points carry over to the next one. With nothing picked, points wait in a pool of up to 200.
+- **Rivals and city states** research too. They pick the cheapest open tech.
+
+### How the tree opens
+
+- There are three lines (military, trade and production), each with six tiers of two techs.
+- Tier 1 is open from the start. A tier opens once you know either tech of the tier below in the same line.
+- Some techs also need an earlier one. For example, Black steel needs Tempered steel.
+- Every tech can be learned in the end, so the choice is which comes first.
+- **Cost:** 20 × 1.6^(tier - 1). That is 20, 32, 51, 82, 131 and 210 for tiers 1 to 6.
+
+### Military line
+
+| Tier | Choice A | Choice B |
+|---|---|---|
+| 1 | Drill grounds: the training grounds district | War shipwrights: war galleys and transports |
+| 2 | Tempered steel: tier 2 infantry, cavalry and galleys | Fletching and torsion: tier 2 ranged, siege and ballista ships |
+| 3 | Black steel: tier 3 of the same | Great engines: tier 3 of the same |
+| 4 | Ballista decks: ballista ships | Veteran cadres: units gain 50% more experience and start one rank higher |
+| 5 | Masterwork arms: tier 4, and every unit defends 10% better | Doom engines: tier 4, and every unit attacks 10% harder |
+| 6 | Legend forging: tier 5 | Hellfire engines: tier 5 |
+
+Unit tiers come in two chains. Melee covers infantry, cavalry and war galleys, and missile covers ranged, siege and ballista ships. Each tier is still ×1.5 health and damage.
+
+### Trade line
+
+| Tier | Choice A | Choice B |
+|---|---|---|
+| 1 | Coinage: +10% gold | Merchant carts: trade carts, 2 merchant routes |
+| 2 | Market charters: markets +2 gold, kinder market prices | Road wardens: roads cost 40% less, caravans arrive a turn sooner |
+| 3 | Merchant fleets: trade ships, 1 more route | Guild halls: routes pay 25% more |
+| 4 | Banking houses: +15% gold | Granary ledgers: 25% more food storage |
+| 5 | Trade league: 2 more routes | Caravan guilds: standing caravans carry 50% more and arrive a turn sooner |
+| 6 | Merchant princes: routes pay 50% more | Grand exchange: kinder prices again, +10% gold |
+
+### Production line
+
+| Tier | Choice A | Choice B |
+|---|---|---|
+| 1 | Irrigation: farms +1 food | Masonry: mines +1 stone |
+| 2 | Tool making: +10% production | Lumbercraft: lumber camps +1 wood, clearing a turn faster |
+| 3 | Higher learning: academies +1 research, +10% research | Engineering corps: engineers build 25% faster |
+| 4 | Guild workshops: manufacturing +2 production | Master builders: merged buildings ×1.75 instead of ×1.5 |
+| 5 | Water mills: +15% production | Printing press: +25% research |
+| 6 | Foundries: +25% production | Black alchemy: +20% wood and stone |
+
+### Navy
+
+Arlo, Dec 19: "navy, melee ships, ranged ships, transport, worker boat and trade ships."
+
+- **War galley (melee ship):** moves 4. It beats ballista ships.
+- **Ballista ship (ranged ship):** moves 3. It hits hard (×1.5 attack) and breaks easily (×0.8 defence).
+- **War fleets:** each new warship puts to sea as a war fleet on the nearest water. Fleets side by side can join, up to 4 ships. Fleets fight other ships at sea, and armies on land can't strike them. Ships need no supply.
+- **Transport:** carries one army. The army moves next to the transport and boards, and the transport sails. Right-clicking land next to the transport puts the army ashore, and the army can move again next turn. If the transport is sunk, its units are lost and the general goes home.
+- **Worker boat:** unchanged. It builds docks, fisheries and pearl farms, and three docks in a row still make a shipyard.
+
+### Merchant routes
+
+Arlo, Dec 19: "We should also have trade carts."
+
+- A trade cart (by land) or trade ship (by water) goes to another city: yours, a city state's or a rival's at peace. It opens a merchant route from the city that trained it and is used up.
+- A route pays gold every turn. The amount is (2 + 0.25 per tile of distance, up to 24 tiles), ×1.5 when the other city is foreign, and ×1.5 for a trade ship.
+- A foreign partner gets half as much too.
+- Research sets how many routes you can run. A route closes if either city changes hands or the sides go to war.
+- Caravans between your own cities are separate. They still move food and manpower on roads.
+
+### Ranks and training grounds
+
+Arlo, Dec 19: "Each unit should rank 1-12 so a tier 1 unit at rank 8 should be an equal to a tier 2? There should be a training grounds we can build in order to train our troops."
+
+- **Ranks:** experience raises a unit's rank from 1 to 12, and each rank is ×1.06 health and damage.
+  - Rank 8 is ×1.50, which matches one tier up.
+  - Rank 12 is ×1.90, about halfway between tiers 2 and 3.
+  - A unit's tier never changes after training. Higher tiers come only from research.
+- **Stacking:** every multiplier multiplies the others: tier × rank × general bonus (+4% a level) × tech attack or defence × morale and the rest.
+- **XP needed** (total): 3, 7, 12, 18, 25, 33, 42, 52, 63, 75 and 88 for ranks 2 to 12. A battle gives 2, plus 2 more for a win, doubled in winter.
+- **Training grounds** (district, needs Drill grounds): units trained in its city start at rank 3. The city's reserve drills 2 XP a turn, up to rank 4.
+- **War college:** three training grounds merge into a war college. Units start at rank 5 and drill 4 XP a turn, up to rank 7.
+
+### Not yet
+
+- Logistics (supply radii and camps).
+- Espionage.
+- Transcendence and victory conditions.
+- Race-specific branches (section 5).
+- Ships attacking the coast.
+- Splitting fleets.
 
 ## 14. Victory conditions
 
@@ -580,7 +664,7 @@ Build in playable layers, committing to git after each one works, and keep all t
 10. Mercenaries and the bounty purse
 11. City states (mini-AI)
 12. Rival player AI
-13. Tech tree depth and victory conditions
+13. Tech tree depth and victory conditions (tech tree, navy, merchant routes, ranks and training grounds built Dec 19; victory not yet)
 14. Art, audio and polish
 15. Additional races, then Grey Aliens
 
@@ -596,7 +680,7 @@ Step 5 puts armies on the map: units trained in cities, generals who lead them, 
 
 **What stays in step 8:** lieutenants gained at level 5 and splitting off to lead smaller armies, the officer chain's stacked bonuses, each general's bonus type, the pool growing every spring, and XP from battles (doubled in winter). Ransom, execute and interrogate come with combat in step 7 or 8.
 
-**Step 8 (built Dec 15, placeholders).** Each general has one bonus that grows by level: a unit type (+4% hits a level), city assault, defence (+4% a level) or morale (6% smaller battle morale losses a level). Reaching level 5 brings a level 1 lieutenant once; a lieutenant who reaches 5 gains their own, and the chain's bonuses add up. A lieutenant can split off with up to their own cap of the army's units to a tile next to it. Two armies side by side can join if the units fit; the joining general becomes a lieutenant if the chain has room, or goes home. A general waiting in a nearby city can be appointed to an empty place. Battles give generals 3 XP and 3 more for a win, and units 2 and 2, all doubled in winter. The hiring pool gains one name each spring turn, up to 6. Units save XP toward the next tier but can't rise until military tech unlocks it. Not yet: ransom, execute and interrogate.
+**Step 8 (built Dec 15, placeholders).** Each general has one bonus that grows by level: a unit type (+4% hits a level), city assault, defence (+4% a level) or morale (6% smaller battle morale losses a level). Reaching level 5 brings a level 1 lieutenant once; a lieutenant who reaches 5 gains their own, and the chain's bonuses add up. A lieutenant can split off with up to their own cap of the army's units to a tile next to it. Two armies side by side can join if the units fit; the joining general becomes a lieutenant if the chain has room, or goes home. A general waiting in a nearby city can be appointed to an empty place. Battles give generals 3 XP and 3 more for a win, and units 2 and 2, all doubled in winter. The hiring pool gains one name each spring turn, up to 6. Units save XP toward their next rank (step 13 replaced rising a tier with ranks 1-12). Not yet: ransom, execute and interrogate.
 
 ### Biggest risks
 
