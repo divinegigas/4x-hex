@@ -19,6 +19,7 @@ const UnitCard = preload("res://src/ui/unit_card.gd")
 const TurnButton = preload("res://src/ui/turn_button.gd")
 const BattleScreen = preload("res://src/ui/battle_screen.gd")
 const TechScreen = preload("res://src/ui/tech_screen.gd")
+const ResearchFlask = preload("res://src/ui/research_flask.gd")
 
 ## The skull button or Enter; `force` (Shift) ends the turn without visiting idle units.
 signal end_round_pressed(force: bool)
@@ -61,7 +62,6 @@ const CITY_TABS := [["production", "Production"], ["military", "Military"], ["ci
 var _top_bar: PanelContainer
 var _season_label: Label
 var _supply_button: Button
-var _research_button: Button
 var _research: TechScreen
 var _resource_values := {}  # resource -> Label with the amount
 var _resource_deltas := {}  # resource -> Label with next turn's change
@@ -87,6 +87,8 @@ var _message_label: RichTextLabel
 var _message_tween: Tween
 var _debug_row: HFlowContainer
 var turn_button: TurnButton
+## The green bubbling flask left of the skull (research, Arlo Dec 19).
+var research_flask: ResearchFlask
 var _battle: BattleScreen
 var _tips: Tooltips  # the top child, so tooltips draw over everything
 
@@ -120,9 +122,6 @@ func _ready() -> void:
 	_supply_button.toggle_mode = true
 	_tips.attach(_supply_button, "[b]Supply view[/b]   [L]\nShow your [url=term:supply]supply[/url] zone, supply lines and cut-off camps.")
 	row.add_child(_supply_button)
-	_research_button = _make_button("Research  [R]", research_pressed)
-	_tips.attach(_research_button, func() -> String: return _research_tip)
-	row.add_child(_research_button)
 	var menu := _make_button("Menu  [Esc]", menu_pressed)
 	_tips.attach(menu, "[b]Menu[/b]   [Esc]\nNew game, settings, and back to the main menu.   [M] mutes the music.")
 	row.add_child(menu)
@@ -201,7 +200,18 @@ func _ready() -> void:
 	turn_button.offset_bottom = -6.0
 	turn_button.offset_left = turn_button.offset_right - turn_button.custom_minimum_size.x
 	turn_button.offset_top = turn_button.offset_bottom - turn_button.custom_minimum_size.y
-	_card.right_gap = turn_button.custom_minimum_size.x + 6.0
+	research_flask = ResearchFlask.new()
+	research_flask.pressed.connect(func() -> void: research_pressed.emit())
+	add_child(research_flask)
+	research_flask.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	research_flask.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	research_flask.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var skull_mid := turn_button.offset_bottom - turn_button.custom_minimum_size.y + turn_button.custom_minimum_size.x * 0.5
+	research_flask.offset_right = turn_button.offset_left - 2.0
+	research_flask.offset_left = research_flask.offset_right - research_flask.custom_minimum_size.x
+	research_flask.offset_top = skull_mid - research_flask.custom_minimum_size.y * 0.5 + 18.0
+	research_flask.offset_bottom = research_flask.offset_top + research_flask.custom_minimum_size.y
+	_card.right_gap = turn_button.custom_minimum_size.x + research_flask.custom_minimum_size.x + 8.0
 
 	_build_city_screen(theme)
 
@@ -558,6 +568,7 @@ func _build_city_screen(theme: Theme) -> void:
 ## "Ashford  ·  click the tile again..." shows the name large and the rest small.
 func show_city_screen(title: String, pages: Dictionary) -> void:
 	turn_button.visible = false  # the city screen runs to the bottom; Enter still ends the turn
+	research_flask.visible = false
 	var at := title.find("  ·  ")
 	_city_title.text = title if at < 0 else title.substr(0, at)
 	_city_hint.text = "" if at < 0 else title.substr(at + 5)
@@ -653,6 +664,7 @@ func _make_action_row(a: Dictionary, index: int, width: float) -> Button:
 
 func hide_city_screen() -> void:
 	turn_button.visible = true
+	research_flask.visible = true
 	_city_panel.visible = false
 
 
@@ -690,11 +702,10 @@ func open_city_tab(tab_id: String) -> void:
 var _research_tip := "[b]Research[/b]   [R]\nPick what your scholars work on: military, trade and production lines."
 
 
-## The Research button's label ("Research: Coinage 3") and tooltip.
-func show_research_status(label: String, tip: String, needs_pick: bool) -> void:
-	_research_button.text = label
+## The research flask's blade ("Coinage  ·  3 turns"), progress and tooltip text.
+func show_research_status(label: String, tip: String, needs_pick: bool, done: float = 0.0) -> void:
+	research_flask.set_research("Pick what to research" if needs_pick else label, done, needs_pick)
 	_research_tip = tip
-	_research_button.add_theme_color_override("font_color", UiStyle.WARN if needs_pick else UiStyle.BONE)
 
 
 ## The research screen (tech_screen.gd): one column per line, a row per tier.
@@ -766,6 +777,8 @@ func covers(screen_pos: Vector2) -> bool:
 		return true
 	if turn_button.visible and turn_button.get_global_rect().has_point(screen_pos):
 		return turn_button._has_point(screen_pos - turn_button.get_global_rect().position)
+	if research_flask.visible and research_flask.get_global_rect().has_point(screen_pos):
+		return research_flask._has_point(screen_pos - research_flask.get_global_rect().position)
 	for panel in [_top_bar, _tile_panel, _card, _city_panel]:
 		if panel.visible and panel.get_global_rect().has_point(screen_pos):
 			return true

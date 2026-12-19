@@ -82,6 +82,15 @@ func _initialize() -> void:
 		["navy", _navy],
 		["academy_university", _academies],
 		["academy_university_later", func() -> void: main.map_view.refresh()],
+		["research_flask", func() -> void: main.hud.research_flask.hovered = false],
+		["research_flask_sword", func() -> void: main.hud.research_flask.hovered = true],
+		["research_flask_pick", func() -> void:
+			var f = main.state.get_faction(0)
+			f.researching = ""
+			main._update_research_button()],
+		["research_flask_click", func() -> void:
+			main.hud.research_flask.hovered = false
+			main.hud.research_flask.pressed.emit()],
 	]
 
 

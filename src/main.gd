@@ -1485,13 +1485,14 @@ func _update_research_button() -> void:
 	var tip := "[b]Research[/b]   [R]   {research %s} a turn\n" % UiStyle.num(rate)
 	if f.researching != "":
 		var left := Tech.turns_left(state, f)
-		label = "%s  %s" % [Tech.tech_name(state, f.researching), ("{turns %d}" % left) if left > 0 else "…"]
+		label = "%s  ·  %s" % [Tech.tech_name(state, f.researching), ("{turns %d}" % left) if left > 0 else "no research coming in"]
 		tip += "Researching %s: %s / %s.\n" % [Tech.tech_name(state, f.researching), UiStyle.num(f.research_progress), UiStyle.num(Tech.cost(state, f.researching))]
 	else:
 		tip += "Nothing picked: press R to choose.\n"
 	tip += "%d of %d techs known. Academies make most [url=term:research]research[/url]." % [f.techs.size(), Tech.all_techs(state).size()]
 	var needs_pick: bool = f.researching == "" and not Tech.open_techs(state, f).is_empty()
-	hud.show_research_status(UiStyle.plain(label), tip, needs_pick)
+	var done: float = (f.research_progress / Tech.cost(state, f.researching)) if f.researching != "" else 0.0
+	hud.show_research_status(UiStyle.plain(label), tip, needs_pick, done)
 
 
 ## Build step 10: a hired mercenary company's contract as a card chip.
@@ -2814,7 +2815,7 @@ func _battle_outcome(r: Dictionary) -> Array:
 	if str(r.get("attacker_fate", "")) == "lost":
 		out.append("%s was wiped out" % str(r.get("attacker_name", "The attacking army")))
 	if int(r.get("units_risen", 0)) > 0:
-		out.append("%d unit%s rose a tier" % [int(r["units_risen"]), "" if int(r["units_risen"]) == 1 else "s"])
+		out.append("%d unit%s rose a rank" % [int(r["units_risen"]), "" if int(r["units_risen"]) == 1 else "s"])
 	return out
 
 

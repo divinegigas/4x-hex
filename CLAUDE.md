@@ -687,8 +687,10 @@ so a tier 1 unit at rank 8 should be an equal to a tier 2 ... training grounds";
   `state.merchant_routes`; gold each turn (Forecast lines), partner share for foreign cities; cap = base_cap +
   route_cap mods; closes on capture or war.
 - Rivals research, train at their best tier and build academies (rivals.json builds).
-- UI: Research button on the top bar and the research screen (`src/ui/tech_screen.gd`, `Hud.show_research`, R key,
-  main.gd `_research_info`, `_on_tech_picked`); fleet / transport / trader panels in main.gd (`_fleet_panel`,
+- UI: the research flask (Arlo Dec 19: a smaller green bubbling flask left of the next-turn skull; hover slides
+  out a sword with the current research, click opens the research menu): `src/ui/research_flask.gd`, drawn in code,
+  `view.json` `research_flask`, `Hud.research_flask` / `show_research_status`. The research screen
+  (`src/ui/tech_screen.gd`, `Hud.show_research`, R key, main.gd `_research_info`, `_on_tech_picked`); fleet / transport / trader panels in main.gd (`_fleet_panel`,
   `_transport_panel`, `_trader_panel`); right-click land next to a loaded transport lands the army. Art: baked
   academy, training_grounds, university and war_college merged shapes, unit_galley, unit_ballista_ship,
   unit_transport, unit_trade_ship, unit_trade_cart (the atlas is now 4096x4776). UI icons research, academy, ...

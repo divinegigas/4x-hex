@@ -209,3 +209,25 @@ func test_training_grounds_start_units_higher_and_drill_the_reserve() -> void:
 	check_eq(t.rank, 4, "drill stops at its max rank")
 	Tech.learn(state, state.get_faction(0), "veteran_cadres")
 	check_eq(state.start_rank(city), 4, "veteran cadres add a rank")
+
+
+func test_research_flask_shows_the_research_on_its_blade() -> void:
+	# Arlo, Dec 19: a green bubbling flask by the next-turn skull; its sword shows the research.
+	var Flask = load("res://src/ui/research_flask.gd")
+	var flask = Flask.new()
+	flask.set_research("Coinage  ·  3 turns", 0.4, false)
+	check_eq(flask.blade_text, "Coinage  ·  3 turns")
+	check(is_equal_approx(flask.progress, 0.4), "progress kept")
+	check(not flask.needs_pick, "something is picked")
+	var got := []
+	flask.pressed.connect(func() -> void: got.append(true))
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = false
+	click.position = flask.custom_minimum_size * 0.5
+	flask._gui_input(click)
+	check_eq(got.size(), 1, "a click on the flask opens research")
+	click.position = Vector2(1, 1)
+	flask._gui_input(click)
+	check_eq(got.size(), 1, "the corners don't count")
+	flask.free()
