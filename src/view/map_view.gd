@@ -2119,6 +2119,8 @@ func _draw_overlay(canvas: CanvasItem) -> void:
 		if figure != "" and art.unit_sprite(figure) != "":
 			sprite = art.unit_sprite(figure)  # savage bands and mercenary companies get their own figure
 		badges.append([u, at, role])
+		if u.type_id == "fleet" and not u.troops.is_empty() and art.unit_sprite(u.troops[0].type_id) != "":
+			sprite = art.unit_sprite(u.troops[0].type_id)  # a war fleet shows its first ship
 		if u.type_id == "detachment" and not u.troops.is_empty():
 			# Reinforcements on the march: a smaller figure of their first unit.
 			sprite = art.unit_sprite(u.troops[0].type_id)
@@ -2391,6 +2393,11 @@ func unit_badge_text(u) -> String:
 		return "Army  %d" % u.troops.size()
 	if u.type_id == "detachment":
 		return "Reinforcing  %d" % u.troops.size()
+	if u.type_id == "fleet":
+		return "Fleet  %d/%d" % [u.troops.size(), state.data.fleet_max_ships()]
+	if state.carries_army(u):
+		var g = state.army_general(u)
+		return "%s aboard  %d" % [g.general_name if g != null else "Army", u.troops.size()]
 	return state.data.unit_name(u.type_id)
 
 

@@ -115,7 +115,9 @@ CI (`.github/workflows/tests.yml`) runs the same tests on every push.
    (src/sim/rivals.gd + data/rivals.json, tests/test_rivals.gd; built Dec 17 with placeholder numbers, rival AI only.
    Not yet: diplomacy and peace deals, rivals building camps and roads, hiring mercenaries or posting bounties beyond
    a fallen city, tech, race rules (Elves/Orcs/Dwarves play the Human rules until step 15), own race models)
-13. [ ] Tech tree depth and victory conditions
+13. [~] Tech tree depth and victory conditions
+   (tech tree built Dec 19: src/sim/tech.gd + data/techs.json, tests/test_tech.gd; navy and merchant routes in
+   tests/test_navy.gd. Placeholder numbers. Victory conditions not yet)
 14. [ ] Art, audio and polish (first pass Dec 12: KayKit tiles, buildings, dark lighting, fog; then unit figures, skeleton lairs, resource props)
 15. [ ] Additional races, then Grey Aliens
 
@@ -650,6 +652,49 @@ Batch 2 tweaks (Dec 18, Arlo's Dec 17 list; numbers are placeholders in the data
   (`view.json` `battle_screen.max_per_turn`, after the map's effects finish), with the battle sting
   (`audio.json` `sfx.battle`, `assets/audio/battle_horns.ogg` made by `tools/make_battle_sound.py`,
   silent while the music is muted). Unit tips show attack and defence hits.
+
+Tech tree, navy, ranks and training grounds (step 13, Dec 19; Arlo: "a research tile, an academy then when you
+morph 3 it becomes a university ... 3 different lines with different choices, military, trade, production", then
+"navy, melee ships, ranged ships, transport, worker boat and trade ships ... trade carts ... Each unit should rank 1-12
+so a tier 1 unit at rank 8 should be an equal to a tier 2 ... training grounds"; numbers are placeholders):
+- `data/techs.json` (rules in its `_notes`): lines military, trade, production; 6 tiers of 2 techs each. A tier opens
+  when any tech of the tier below in that line is known; `requires` chains the unit-tier techs. Cost = base x growth^(tier-1).
+- `src/sim/tech.gd` (pure static): `research_rate` (capital + per_city + academies' `research` yields, x pace and
+  morale, x (1 + research mods)), `set_research`, `end_round` (called from `_resolve_end_of_round`; spare points carry
+  over, AI sides `ai_pick` the cheapest open tech by `ai_order`), `learn` applies effects to the Faction:
+  `unit_tiers` (GameState.best_tier; can_train checks it), `combat_mods` (stance_mult), `tech_mods` (summed "mod" keys).
+  Faction fields: techs, researching, research_progress, unit_tiers, tech_mods.
+- Mods reach the rules through `GameState.tech_mod(owner, key)` / `tech_mods(owner)`: Economy.project /
+  base_production / improvement_effects / production_rate take a `mods` dict (yield:<k>, improvement:<id>:<k>,
+  improvement_production:<id>, production, merge_output, food_cap); road_cost(owner), Trade.travel_turns(extra),
+  Trade.route_amount, Market.spread, build_speed (_advance_building), clear_rounds (start_clearing), xp, start_rank.
+  Not yet: supply radii and camps (supply.json radii are global), espionage, transcendence.
+- `requires_tech` on units.json units and improvements.json improvements (can_train / can_place_improvement check it).
+- Academies (district, yields research) merge into a university (`merges.academy`, extra research). Training grounds
+  (`drill`: start_rank, xp, max_rank) merge into a War college (its rule's `drill`). `GameState.city_drill`,
+  `start_rank`, `_advance_drill` (reserve units drill each round, capped).
+- Ranks: `Troop.rank` 1-12, `veterancy.rank_xp` / `rank_growth` (0.06: rank 8 = x1.50 = one tier). XP raises the rank,
+  never the tier (the old tier_xp rise is gone). `troop_max_health` / `troop_damage` / `troop_hit` take a rank;
+  `troop_full_health(t)` everywhere a troop is at hand.
+- Navy: warships (`galley`, `ballista_ship`: combat + naval) train into a war fleet piece (type_id "fleet",
+  units.json `fleet`: name, max_ships, sails) on the nearest water; `join_fleet`; fleets attack only on water
+  (`is_sea_tile`, `_strike_why`) and armies can't strike fleets. Battle kind "fleet". Fleets need no supply.
+  Transports (`carries_army`): `board` moves the army's general chain and units aboard (the army leaves the map),
+  `land_army` puts it on a free land tile next to the transport (moves 0); `_sink` loses the cargo and sends the
+  general home when a transport is taken.
+- Merchant routes (`src/sim/merchants.gd`, trade.json `merchant`): trade carts / ships (`trades`, `route_gold`)
+  on or next to another city open a route from their home city (`Unit.home_city_id`, set when trained);
+  `state.merchant_routes`; gold each turn (Forecast lines), partner share for foreign cities; cap = base_cap +
+  route_cap mods; closes on capture or war.
+- Rivals research, train at their best tier and build academies (rivals.json builds).
+- UI: the research flask (Arlo Dec 19: a smaller green bubbling flask left of the next-turn skull; hover slides
+  out a sword with the current research, click opens the research menu): `src/ui/research_flask.gd`, drawn in code,
+  `view.json` `research_flask`, `Hud.research_flask` / `show_research_status`. The research screen
+  (`src/ui/tech_screen.gd`, `Hud.show_research`, R key, main.gd `_research_info`, `_on_tech_picked`); fleet / transport / trader panels in main.gd (`_fleet_panel`,
+  `_transport_panel`, `_trader_panel`); right-click land next to a loaded transport lands the army. Art: baked
+  academy, training_grounds, university and war_college merged shapes, unit_galley, unit_ballista_ship,
+  unit_transport, unit_trade_ship, unit_trade_cart (the atlas is now 4096x4776). UI icons research, academy, ...
+  (tools/ui_icons.json). ui_smoke adds research, navy and university shots.
 
 Commit after each step works. Hooks for later steps are marked in code
 (e.g. `GameState._resolve_end_of_round`).

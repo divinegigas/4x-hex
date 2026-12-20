@@ -55,9 +55,15 @@ static func road_distance(state, a, b) -> int:
 	return -1
 
 
-## Turns a caravan takes over `tiles` road tiles (at least 1).
-static func travel_turns(data, tiles: int) -> int:
-	return maxi(1, ceili(float(tiles) / maxf(1.0, float(data.trade.get("tiles_per_turn", 6)))))
+## Turns a caravan takes over `tiles` road tiles (at least 1). `extra` is the
+## owner's caravan_turns tech mod (negative: sooner).
+static func travel_turns(data, tiles: int, extra: float = 0.0) -> int:
+	return maxi(1, ceili(float(tiles) / maxf(1.0, float(data.trade.get("tiles_per_turn", 6)))) + int(extra))
+
+
+## What a standing route sends each turn for `owner_id` (route_amount tech mods).
+static func route_amount(state, owner_id: int) -> float:
+	return float(state.data.trade.get("route_amount", 5)) * (1.0 + state.tech_mod(owner_id, "route_amount"))
 
 
 ## What is already on its way to `city`: good -> amount.
@@ -98,7 +104,7 @@ static func send(state, from, to, good: String, amount: float, route_id: int = -
 	if can_send(state, from, to, good, amount) != "":
 		return false
 	_add(from, good, -amount)
-	var turns := travel_turns(state.data, road_distance(state, from, to))
+	var turns := travel_turns(state.data, road_distance(state, from, to), state.tech_mod(from.owner_id, "caravan_turns"))
 	state.caravans.append({"from": from.id, "to": to.id, "owner_id": from.owner_id, "good": good, "amount": amount, "turns_left": turns, "route_id": route_id})
 	return true
 

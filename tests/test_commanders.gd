@@ -262,19 +262,17 @@ func test_battles_give_xp() -> void:
 	check(alive.is_empty() or alive[0].xp > 0.0, "surviving units gained XP")
 
 
-func test_units_rise_a_tier_only_when_it_can_be_trained() -> void:
+func test_units_rise_in_rank_not_tier() -> void:
+	# Step 13 (Arlo, Dec 19): XP raises a unit's rank 1-12; its tier stays.
 	var state := _state()
 	var t = state.cities[0].reserve[0]
 	var need := state.troop_next_xp(t)
-	check(need > 0.0, "tier 1 needs XP to rise")
-	check(not state.gain_troop_xp(t, need), "tier 2 can't be trained yet")
+	check(need > 0.0, "rank 1 needs XP to rise")
+	t.health = state.troop_full_health(t) / 2.0
+	check(state.gain_troop_xp(t, need), "rises a rank")
+	check_eq(t.rank, 2, "rank 2")
 	check_eq(t.tier, 1, "still tier 1")
-	check(state.troop_waits_for_tech(t), "ready once tech allows")
-	state.data.combat["unlocked_tier"] = 3
-	t.health = state.troop_max_health(t.type_id, 1) / 2.0
-	check(state.gain_troop_xp(t, 0.0), "rises now")
-	check_eq(t.tier, 2, "tier 2")
-	check_eq(t.health, state.troop_max_health(t.type_id, 2) / 2.0, "keeps its share of health")
+	check(is_equal_approx(t.health, state.troop_full_health(t) / 2.0), "keeps its share of health")
 
 
 func test_morale_bonus_softens_a_loss() -> void:

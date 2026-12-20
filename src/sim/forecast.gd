@@ -15,6 +15,7 @@ extends RefCounted
 const Supply = preload("res://src/sim/supply.gd")
 const Mercenaries = preload("res://src/sim/mercenaries.gd")
 const CityStates = preload("res://src/sim/city_states.gd")
+const Merchants = preload("res://src/sim/merchants.gd")
 
 const KEYS := ["gold", "wood", "stone", "food", "manpower"]
 
@@ -40,6 +41,9 @@ static func turn_changes(state, owner_id: int) -> Dictionary:
 			if absf(amount) < 0.0001:
 				continue
 			var note := "{%s %s} made × %s pace and morale" % [k, _n(float(base[k])), _n(mult, 2)]
+			var tech_share: float = state.tech_mod(owner_id, "yield:" + k)
+			if tech_share != 0.0:
+				note += " × %s research" % _n(1.0 + tech_share, 2)
 			if float(upkeep.get(k, 0.0)) > 0.0:
 				note += ", minus {%s %s} upkeep" % [k, _n(float(upkeep[k]))]
 			_add(out, k, city.city_name, amount, note)
@@ -153,6 +157,18 @@ static func turn_changes(state, owner_id: int) -> Dictionary:
 		_add(out, "gold", who, float(p["gold"]), "trade pact")
 		_add(out, "food", who, float(p["food"]), "trade pact, to %s" % p["city"].city_name)
 
+	# Build step 13: merchant routes pay their owner, and a foreign partner its share.
+	for r in state.merchant_routes:
+		if not Merchants.still_open(state, r):
+			continue
+		var a = state.get_city(int(r["from"]))
+		var b = state.get_city(int(r["to"]))
+		var p := Merchants.payout(state, r)
+		if int(r["owner_id"]) == owner_id:
+			_add(out, "gold", "Merchant route", float(p["owner_gold"]), "%s to %s" % [a.city_name, b.city_name])
+		elif int(p["partner_id"]) == owner_id:
+			_add(out, "gold", "Merchant route", float(p["partner_gold"]), "their %s to your %s" % [a.city_name, b.city_name])
+
 	# Road work: engineers laying a road start their next tile when the turn begins.
 	for u in state.units:
 		if u.owner_id != owner_id or not u.laying_road:
@@ -160,7 +176,7 @@ static func turn_changes(state, owner_id: int) -> Dictionary:
 		var free_now: bool = u.job == "" or (u.job == "road" and u.job_progress + 1.0 >= u.job_work - 0.0001)
 		if not free_now:
 			continue
-		var cost: Dictionary = state.road_cost()
+		var cost: Dictionary = state.road_cost(owner_id)
 		for k in cost:
 			if out.has(k) and k != "food":
 				_add(out, k, "Road work", -float(cost[k]), "%s start the next tile" % state.unit_label(u))

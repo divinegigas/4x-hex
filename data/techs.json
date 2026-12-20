@@ -1,0 +1,369 @@
+{
+  "_notes": "Tech tree (build step 13, Arlo Dec 19: 'We will obviously need a research tile, an academy then when you morph 3 it becomes a university. We should have 3 different lines with different choices, military, trade, production.'). Research is made by academies (improvements.json academy, merged into a university) plus a little from every city: research.capital in the capital, research.per_city in every city, all x the city's pace and morale like other output, x (1 + the faction's research mods). It is faction-wide: each turn it goes into the tech being researched (Faction.researching); a finished tech's spare points carry over to the next. With nothing picked, points wait in the pool (research.bank_cap of them at most). lines: the three lines in the order the research screen shows them. Every tech has a line, a tier (1..max) and a name; cost is cost.base x cost.growth^(tier - 1) unless the tech gives its own cost. A tier opens once you know any tech of the tier below in the same line (tier 1 is open from the start); requires lists techs that must be known as well (unit tier chains). You can research every tech in the end: the choice is which comes first. effects: unit_tier {units, tier}: those unit types can now be trained up to that tier (units.json combat.unlocked_tier is the start); combat {key, mult}: multiplies Faction.combat_mods[key] ('attack', 'defense' or '<unit>:attack'), read by GameState.stance_mult; mod {key, add}: adds to Faction.tech_mods[key]. Mod keys: yield:<food|wood|stone|gold> (+share of the city's yield of it), production (+share of the production rate), research (+share of research), improvement:<id>:<food|wood|stone|gold|research> (flat, per tile with that improvement; food x the season's farm output), improvement_production:<id> (flat production per tile), merge_output (+ to every merged building's output multiplier), food_cap (+share of the food store cap), market_spread (+ to the market's spread; negative is cheaper), caravan_turns (+ turns a caravan takes, at least 1), route_amount (+share a standing caravan route carries), road_cost (+share of a road's cost), route_cap (+ merchant routes), route_gold (+share of merchant route gold), xp (+share of unit XP), start_rank (+ ranks for newly trained units), build_speed (+share of the production an engineer job gets), clear_rounds (+ turns clearing takes, at least 1). Units and improvements with requires_tech (units.json, improvements.json) can be trained or built once that tech is known. text: what the research screen says. ai_order: the line rivals and city states look at first when they pick (cheapest open tech of that line, then the next line). All numbers are placeholders.",
+  "research": {
+    "capital": 2,
+    "per_city": 0.5,
+    "bank_cap": 200,
+    "_why": "Every city adds a little so a kingdom without academies still crawls forward; academies (3, a university more) are the real source."
+  },
+  "cost": {
+    "base": 20,
+    "growth": 1.6
+  },
+  "lines": {
+    "military": {
+      "name": "Military",
+      "text": "Unit tiers, warships, drill and doctrine."
+    },
+    "trade": {
+      "name": "Trade",
+      "text": "Gold, merchant routes, caravans and markets."
+    },
+    "production": {
+      "name": "Production",
+      "text": "Yields, building speed and research."
+    }
+  },
+  "ai_order": [
+    "military",
+    "production",
+    "trade"
+  ],
+  "techs": {
+    "drill_grounds": {
+      "name": "Drill grounds",
+      "line": "military",
+      "tier": 1,
+      "text": "Training grounds district: units trained in its city start at a higher rank, and the city's reserve drills every turn.",
+      "effects": []
+    },
+    "shipwrights": {
+      "name": "War shipwrights",
+      "line": "military",
+      "tier": 1,
+      "text": "War galleys (melee ships) and transports that carry an army over water.",
+      "effects": []
+    },
+    "tempered_steel": {
+      "name": "Tempered steel",
+      "line": "military",
+      "tier": 2,
+      "text": "Tier 2 infantry, cavalry and war galleys.",
+      "effects": [
+        {"kind": "unit_tier", "units": ["infantry", "cavalry", "galley"], "tier": 2}
+      ]
+    },
+    "fletching": {
+      "name": "Fletching and torsion",
+      "line": "military",
+      "tier": 2,
+      "text": "Tier 2 ranged, siege and ballista ships.",
+      "effects": [
+        {"kind": "unit_tier", "units": ["ranged", "siege", "ballista_ship"], "tier": 2}
+      ]
+    },
+    "black_steel": {
+      "name": "Black steel",
+      "line": "military",
+      "tier": 3,
+      "requires": ["tempered_steel"],
+      "text": "Tier 3 infantry, cavalry and war galleys.",
+      "effects": [
+        {"kind": "unit_tier", "units": ["infantry", "cavalry", "galley"], "tier": 3}
+      ]
+    },
+    "great_engines": {
+      "name": "Great engines",
+      "line": "military",
+      "tier": 3,
+      "requires": ["fletching"],
+      "text": "Tier 3 ranged, siege and ballista ships.",
+      "effects": [
+        {"kind": "unit_tier", "units": ["ranged", "siege", "ballista_ship"], "tier": 3}
+      ]
+    },
+    "ballista_decks": {
+      "name": "Ballista decks",
+      "line": "military",
+      "tier": 4,
+      "requires": ["shipwrights"],
+      "text": "Ballista ships (ranged ships): hit hard, break easily.",
+      "effects": []
+    },
+    "veteran_cadres": {
+      "name": "Veteran cadres",
+      "line": "military",
+      "tier": 4,
+      "text": "Units gain half again as much experience, and new units start one rank higher.",
+      "effects": [
+        {"kind": "mod", "key": "xp", "add": 0.5},
+        {"kind": "mod", "key": "start_rank", "add": 1}
+      ]
+    },
+    "masterwork_arms": {
+      "name": "Masterwork arms",
+      "line": "military",
+      "tier": 5,
+      "requires": ["black_steel"],
+      "text": "Tier 4 infantry, cavalry and war galleys. Every unit defends 10% better.",
+      "effects": [
+        {"kind": "unit_tier", "units": ["infantry", "cavalry", "galley"], "tier": 4},
+        {"kind": "combat", "key": "defense", "mult": 1.1}
+      ]
+    },
+    "doom_engines": {
+      "name": "Doom engines",
+      "line": "military",
+      "tier": 5,
+      "requires": ["great_engines"],
+      "text": "Tier 4 ranged, siege and ballista ships. Every unit attacks 10% harder.",
+      "effects": [
+        {"kind": "unit_tier", "units": ["ranged", "siege", "ballista_ship"], "tier": 4},
+        {"kind": "combat", "key": "attack", "mult": 1.1}
+      ]
+    },
+    "legend_forging": {
+      "name": "Legend forging",
+      "line": "military",
+      "tier": 6,
+      "requires": ["masterwork_arms"],
+      "text": "Tier 5 infantry, cavalry and war galleys.",
+      "effects": [
+        {"kind": "unit_tier", "units": ["infantry", "cavalry", "galley"], "tier": 5}
+      ]
+    },
+    "hellfire_engines": {
+      "name": "Hellfire engines",
+      "line": "military",
+      "tier": 6,
+      "requires": ["doom_engines"],
+      "text": "Tier 5 ranged, siege and ballista ships.",
+      "effects": [
+        {"kind": "unit_tier", "units": ["ranged", "siege", "ballista_ship"], "tier": 5}
+      ]
+    },
+    "coinage": {
+      "name": "Coinage",
+      "line": "trade",
+      "tier": 1,
+      "text": "Every city makes 10% more gold.",
+      "effects": [
+        {"kind": "mod", "key": "yield:gold", "add": 0.1}
+      ]
+    },
+    "trade_carts": {
+      "name": "Merchant carts",
+      "line": "trade",
+      "tier": 1,
+      "text": "Trade carts open merchant routes to other cities for gold every turn. Two routes.",
+      "effects": [
+        {"kind": "mod", "key": "route_cap", "add": 2}
+      ]
+    },
+    "market_charters": {
+      "name": "Market charters",
+      "line": "trade",
+      "tier": 2,
+      "text": "Market districts make 2 more gold, and the market's prices are kinder.",
+      "effects": [
+        {"kind": "mod", "key": "improvement:market:gold", "add": 2},
+        {"kind": "mod", "key": "market_spread", "add": -0.05}
+      ]
+    },
+    "road_wardens": {
+      "name": "Road wardens",
+      "line": "trade",
+      "tier": 2,
+      "text": "Roads cost 40% less and caravans arrive a turn sooner.",
+      "effects": [
+        {"kind": "mod", "key": "road_cost", "add": -0.4},
+        {"kind": "mod", "key": "caravan_turns", "add": -1}
+      ]
+    },
+    "merchant_ships": {
+      "name": "Merchant fleets",
+      "line": "trade",
+      "tier": 3,
+      "text": "Trade ships open merchant routes over water, worth half again as much as a cart's. One more route.",
+      "effects": [
+        {"kind": "mod", "key": "route_cap", "add": 1}
+      ]
+    },
+    "guild_halls": {
+      "name": "Guild halls",
+      "line": "trade",
+      "tier": 3,
+      "text": "Merchant routes pay 25% more.",
+      "effects": [
+        {"kind": "mod", "key": "route_gold", "add": 0.25}
+      ]
+    },
+    "banking": {
+      "name": "Banking houses",
+      "line": "trade",
+      "tier": 4,
+      "text": "Every city makes 15% more gold.",
+      "effects": [
+        {"kind": "mod", "key": "yield:gold", "add": 0.15}
+      ]
+    },
+    "granary_ledgers": {
+      "name": "Granary ledgers",
+      "line": "trade",
+      "tier": 4,
+      "text": "Every city stores 25% more food.",
+      "effects": [
+        {"kind": "mod", "key": "food_cap", "add": 0.25}
+      ]
+    },
+    "trade_league": {
+      "name": "Trade league",
+      "line": "trade",
+      "tier": 5,
+      "text": "Two more merchant routes.",
+      "effects": [
+        {"kind": "mod", "key": "route_cap", "add": 2}
+      ]
+    },
+    "caravan_guilds": {
+      "name": "Caravan guilds",
+      "line": "trade",
+      "tier": 5,
+      "text": "Standing caravan routes carry half again as much, and caravans arrive a turn sooner.",
+      "effects": [
+        {"kind": "mod", "key": "route_amount", "add": 0.5},
+        {"kind": "mod", "key": "caravan_turns", "add": -1}
+      ]
+    },
+    "merchant_princes": {
+      "name": "Merchant princes",
+      "line": "trade",
+      "tier": 6,
+      "text": "Merchant routes pay 50% more.",
+      "effects": [
+        {"kind": "mod", "key": "route_gold", "add": 0.5}
+      ]
+    },
+    "grand_exchange": {
+      "name": "Grand exchange",
+      "line": "trade",
+      "tier": 6,
+      "text": "Kinder market prices again, and every city makes 10% more gold.",
+      "effects": [
+        {"kind": "mod", "key": "market_spread", "add": -0.05},
+        {"kind": "mod", "key": "yield:gold", "add": 0.1}
+      ]
+    },
+    "irrigation": {
+      "name": "Irrigation",
+      "line": "production",
+      "tier": 1,
+      "text": "Farms grow 1 more food.",
+      "effects": [
+        {"kind": "mod", "key": "improvement:farm:food", "add": 1}
+      ]
+    },
+    "masonry": {
+      "name": "Masonry",
+      "line": "production",
+      "tier": 1,
+      "text": "Mines dig 1 more stone.",
+      "effects": [
+        {"kind": "mod", "key": "improvement:mine:stone", "add": 1}
+      ]
+    },
+    "tool_making": {
+      "name": "Tool making",
+      "line": "production",
+      "tier": 2,
+      "text": "Every city's production is 10% higher.",
+      "effects": [
+        {"kind": "mod", "key": "production", "add": 0.1}
+      ]
+    },
+    "lumbercraft": {
+      "name": "Lumbercraft",
+      "line": "production",
+      "tier": 2,
+      "text": "Lumber camps cut 1 more wood, and clearing land takes a turn less.",
+      "effects": [
+        {"kind": "mod", "key": "improvement:lumber_camp:wood", "add": 1},
+        {"kind": "mod", "key": "clear_rounds", "add": -1}
+      ]
+    },
+    "higher_learning": {
+      "name": "Higher learning",
+      "line": "production",
+      "tier": 3,
+      "text": "Academies make 1 more research, and all research is 10% higher.",
+      "effects": [
+        {"kind": "mod", "key": "improvement:academy:research", "add": 1},
+        {"kind": "mod", "key": "research", "add": 0.1}
+      ]
+    },
+    "engineering": {
+      "name": "Engineering corps",
+      "line": "production",
+      "tier": 3,
+      "text": "Engineers build 25% faster.",
+      "effects": [
+        {"kind": "mod", "key": "build_speed", "add": 0.25}
+      ]
+    },
+    "guild_workshops": {
+      "name": "Guild workshops",
+      "line": "production",
+      "tier": 4,
+      "text": "Manufacturing districts add 2 more production.",
+      "effects": [
+        {"kind": "mod", "key": "improvement_production:manufacturing", "add": 2}
+      ]
+    },
+    "master_builders": {
+      "name": "Master builders",
+      "line": "production",
+      "tier": 4,
+      "text": "Merged buildings (large farm, sawmill, grand market, university...) give more: x1.75 instead of x1.5.",
+      "effects": [
+        {"kind": "mod", "key": "merge_output", "add": 0.25}
+      ]
+    },
+    "water_mills": {
+      "name": "Water mills",
+      "line": "production",
+      "tier": 5,
+      "text": "Every city's production is 15% higher.",
+      "effects": [
+        {"kind": "mod", "key": "production", "add": 0.15}
+      ]
+    },
+    "printing": {
+      "name": "Printing press",
+      "line": "production",
+      "tier": 5,
+      "text": "All research is 25% higher.",
+      "effects": [
+        {"kind": "mod", "key": "research", "add": 0.25}
+      ]
+    },
+    "foundries": {
+      "name": "Foundries",
+      "line": "production",
+      "tier": 6,
+      "text": "Every city's production is 25% higher.",
+      "effects": [
+        {"kind": "mod", "key": "production", "add": 0.25}
+      ]
+    },
+    "black_alchemy": {
+      "name": "Black alchemy",
+      "line": "production",
+      "tier": 6,
+      "text": "Every city gets 20% more wood and stone.",
+      "effects": [
+        {"kind": "mod", "key": "yield:wood", "add": 0.2},
+        {"kind": "mod", "key": "yield:stone", "add": 0.2}
+      ]
+    }
+  }
+}

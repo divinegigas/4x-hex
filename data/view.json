@@ -50,6 +50,8 @@
       ]
     },
     "improvement_ground": {
+      "academy": "grass",
+      "training_grounds": "grass",
       "farm": "grass",
       "entertainment": "grass",
       "market": "grass",
@@ -73,6 +75,12 @@
       "army": "unit_general",
       "combat_engineer": "unit_combat_engineer",
       "worker_boat": "unit_worker_boat",
+      "galley": "unit_galley",
+      "ballista_ship": "unit_ballista_ship",
+      "transport": "unit_transport",
+      "trade_cart": "unit_trade_cart",
+      "trade_ship": "unit_trade_ship",
+      "fleet": "unit_galley",
       "unit_savage": "unit_savage",
       "unit_savage_barbarian": "unit_savage_barbarian"
     },
@@ -119,6 +127,8 @@
       "grand_market": "#6e6457",
       "great_works": "#585258",
       "festival_grounds": "#6a4a3a",
+      "university": "#4e5a6e",
+      "war_college": "#5a4646",
       "default": "#6a5a44"
     },
     "rim": "#d9b45a",
@@ -158,6 +168,16 @@
     "hide_below_zoom": 0.45,
     "drop": 0.35,
     "color": "#e8c46a"
+  },
+  "research_flask": {
+    "_why": "Arlo, Dec 19: a smaller green bubbling flask left of the next-turn skull; hovering slides out a sword with the current research on it, clicking opens the research screen (src/ui/research_flask.gd). size: the flask and its disc in base pixels; sword_length: how far the blade reaches left; slide_time: seconds to draw the sword; bubble_every: seconds between bubbles (faster on hover); brew_color, pick_color: the brew while researching / when nothing is picked (it pulses); font_size: the words on the blade.",
+    "size": 92,
+    "sword_length": 360,
+    "slide_time": 0.22,
+    "bubble_every": 0.16,
+    "brew_color": "#5fd35a",
+    "pick_color": "#e6a23c",
+    "font_size": 15
   },
   "turn_button": {
     "_why": "Arlo, Dec 17: a big next-turn button bottom right, a metal skull ringed with chains whose eyes burn on the computer's turn (src/ui/turn_button.gd; art baked by tools/bake_turn_button.gd). size: the skull and chains on screen in base pixels; min_burn: the eyes burn at least this many seconds even when the other sides are quick; spin: how fast the chain ring turns while they move (radians per second); idle_spin while you have units waiting; ember: the eyes' glow at rest (0-1); glow_radius: the eye glow in eye-socket radii; flame_amount: flame tongues per eye while they burn; eye_color and burn_color: resting ember and full burn.",

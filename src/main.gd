@@ -21,6 +21,8 @@ const UiStyle = preload("res://src/ui/ui_style.gd")
 const Forecast = preload("res://src/sim/forecast.gd")
 const Market = preload("res://src/sim/market.gd")
 const Trade = preload("res://src/sim/trade.gd")
+const Tech = preload("res://src/sim/tech.gd")
+const Merchants = preload("res://src/sim/merchants.gd")
 const TileArt = preload("res://src/view/tile_art.gd")
 const GameOptions = preload("res://src/sim/game_options.gd")
 const Menus = preload("res://src/ui/menus.gd")
@@ -118,6 +120,8 @@ func _ready() -> void:
 	hud.menu_pressed.connect(_open_menu)
 	hud.next_unit_pressed.connect(_select_next_unit)
 	hud.supply_pressed.connect(_toggle_supply)
+	hud.research_pressed.connect(_toggle_research)
+	hud.tech_picked.connect(_on_tech_picked)
 	hud.ravage_pressed.connect(_on_ravage)
 	hud.debug_enemy_pressed.connect(_on_debug_enemy)
 	hud.action_pressed.connect(_on_action)
@@ -218,6 +222,16 @@ func _on_right_clicked(screen_pos: Vector2) -> void:
 	if _road_pick:
 		_order_road(unit, c)
 		return
+	if state.carries_army(unit) and state.landing_tiles(unit).has(c):
+		_land_army(unit, c)
+		return
+	if unit.type_id == "fleet" and state.is_enemy_target(unit.owner_id, c):
+		var fwhy := state.can_attack(unit, c)
+		if fwhy != "":
+			hud.show_message(fwhy)
+			return
+		_show_battle_preview(unit, c)
+		return
 	if unit.type_id == "army" and state.is_enemy_target(unit.owner_id, c):
 		var why := state.can_attack(unit, c)
 		if why != "" and not why.begins_with("Too worn") and state.can_attack_move(unit, c) == "":
@@ -310,8 +324,8 @@ func _preview_road(unit, c) -> void:
 	map_view.set_highlights(need, ROAD_COLOR)
 	var why := state.can_lay_road_to(unit, c)
 	var cost := {}
-	for k in state.road_cost():
-		cost[k] = float(state.road_cost()[k]) * need.size()
+	for k in state.road_cost(0):
+		cost[k] = float(state.road_cost(0)[k]) * need.size()
 	hud.show_message(("Right-click to lay %d tile%s of road: %s. Esc cancels" % [need.size(), "" if need.size() == 1 else "s", _cost_text(cost, 0.0, 0)]) if why == "" else why)
 
 
@@ -343,7 +357,7 @@ func _order_road(unit, c: Vector2i) -> void:
 		return
 	_road_pick = false
 	state.order_road(unit, c)
-	hud.show_message("Engineers laying a road: each tile costs %s and takes %d turn%s" % [_cost_text(state.road_cost(), 0.0, 0), state.road_rounds(), "" if state.road_rounds() == 1 else "s"])
+	hud.show_message("Engineers laying a road: each tile costs %s and takes %d turn%s" % [_cost_text(state.road_cost(0), 0.0, 0), state.road_rounds(), "" if state.road_rounds() == 1 else "s"])
 	_refresh_round()
 	map_view.refresh()
 	_select(unit.coord, false)
@@ -385,7 +399,7 @@ func _show_unit_route(unit) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
-	if state == null or menus.is_open() or hud.battle_open():
+	if state == null or menus.is_open() or hud.battle_open() or hud.research_open():
 		return
 	if _turn_running:
 		get_viewport().set_input_as_handled()
@@ -408,6 +422,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_open_menu()
 	elif key == KEY_L:
 		_toggle_supply()
+	elif key == KEY_R:
+		_toggle_research()
 	elif key >= KEY_1 and key <= KEY_9:
 		var i := key - KEY_1
 		if hud.city_screen_open():
@@ -558,6 +574,7 @@ func _after_round() -> void:
 	if _turn_banner and not state.last_round_events.any(func(e) -> bool: return e["kind"] == "season"):
 		season_fx.show_turn("Turn %d" % state.round_number)
 	var news: PackedStringArray = []
+	var drilled := 0
 	for e in state.last_round_events:
 		if e["kind"] == "season":
 			var name := data.season_name(str(e["season"]))
@@ -572,7 +589,7 @@ func _after_round() -> void:
 		var where: String = city.city_name if city != null else ""
 		if city != null and city.owner_id != 0 and e["kind"] in ["trained", "built", "merged", "detachment_home", "border"]:
 			continue  # another side's city (city states, step 11)
-		if e["kind"] == "trained" and e.has("troop_id"):
+		if e["kind"] == "trained" and e.has("troop_id") and not e.has("unit_id"):
 			news.append("%s joined %s's reserve" % [data.unit_name(str(e["type_id"])), where])
 		elif e["kind"] == "trained":
 			var u = state.get_unit(int(e["unit_id"]))
@@ -678,6 +695,20 @@ func _after_round() -> void:
 					news.append("%s found the road's way blocked and stopped" % rname)
 		elif e["kind"] == "border":
 			news.append("%s's border took in another tile" % where)
+		elif e["kind"] == "tech_done":
+			if int(e.get("owner_id", -1)) == 0:
+				news.insert(0, "Research done: %s" % Tech.tech_name(state, str(e["tech_id"])))
+		elif e["kind"] == "research_idle":
+			if int(e.get("owner_id", -1)) == 0:
+				news.insert(0, "Pick the next research (press R)")
+		elif e["kind"] == "merchant_route_closed":
+			if int(e.get("owner_id", -1)) == 0:
+				var ra = state.get_city(int(e["from"]))
+				var rb = state.get_city(int(e["to"]))
+				news.insert(0, "The merchant route %s to %s closed" % [ra.city_name if ra != null else "?", rb.city_name if rb != null else "?"])
+		elif e["kind"] == "drilled":
+			if city != null and city.owner_id == 0:
+				drilled += 1
 		else:
 			var line := _savage_news(e, where)
 			if line == "":
@@ -688,6 +719,8 @@ func _after_round() -> void:
 				line = _rival_news(e)
 			if line != "":
 				news.insert(0, line)
+	if drilled > 0:
+		news.append("%d unit%s rose a rank on the training grounds" % [drilled, "" if drilled == 1 else "s"])
 	if not news.is_empty():
 		hud.show_message(" · ".join(news))
 
@@ -751,12 +784,19 @@ func _show_selection(c: Vector2i) -> void:
 			notes.append("Right-click a blue tile to move, or a farther tile to march there")
 		else:
 			notes.append("No moves left. Right-click a tile to march there from next turn")
-		if unit.type_id == "army":
+		if unit.type_id == "army" or unit.type_id == "fleet":
 			var targets := state.attack_targets(unit)
 			map_view.add_highlights(targets, ATTACK_COLOR)
 			if not targets.is_empty():
 				notes.append("Red tiles can be attacked: right-click one to see the odds first")
-			_army_panel(unit, notes, actions)
+			if unit.type_id == "army":
+				_army_panel(unit, notes, actions)
+			else:
+				_fleet_panel(unit, notes, actions)
+		if state.is_transport(unit):
+			_transport_panel(unit, notes, actions)
+		if Merchants.is_trader(state, unit):
+			_trader_panel(unit, notes, actions)
 		if bool(data.unit_type(unit.type_id).get("builds_roads", false)):
 			_road_actions(unit, notes, actions)
 		if bool(data.unit_type(unit.type_id).get("builds_camps", false)) and unit.job == "":
@@ -850,6 +890,7 @@ const ACTION_LOOK := {
 	"work": ["population", ""], "unwork": ["population", ""], "buy_border": ["gold", ""], "reassign": ["population", ""],
 	"cs_gift": ["gold", ""], "cs_pact": ["market", "Trade pact"], "cs_pact_end": ["disband", "End pact"],
 	"skip_turn": ["turns", "Skip turn"], "hold": ["station", "Hold"], "unhold": ["march", "Stop holding"],
+	"fleet_join": ["fleet", "Join fleet"], "board": ["board", "Board"], "land": ["march", "Land army"], "open_route": ["route", "Open route"],
 	"merc_hire": ["gold", "Hire"], "merc_extend": ["turns", "Extend"], "merc_dismiss": ["disband", "Dismiss"], "bounty": ["gold", ""],
 }
 
@@ -878,7 +919,7 @@ func _dress(actions: Array) -> Array:
 func _unit_card(unit) -> Dictionary:
 	var def: Dictionary = data.unit_type(unit.type_id)
 	var card := {"title": state.unit_label(unit), "role": TileArt.unit_role(unit.type_id, def), "icon": unit.type_id}
-	var army: bool = unit.type_id == "army" or unit.type_id == "detachment"
+	var army: bool = unit.type_id == "army" or unit.type_id == "detachment" or unit.type_id == "fleet" or state.carries_army(unit)
 	if unit.type_id != "detachment":
 		card["moves"] = [unit.moves_left, state.unit_max_moves(unit)]
 		card["moves_tip"] = _moves_tip(unit)
@@ -912,11 +953,11 @@ func _unit_card(unit) -> Dictionary:
 		var troops: Array = []
 		var by_type := {}
 		for t in unit.troops:
-			var mx: float = state.troop_max_health(t.type_id, t.tier)
+			var mx: float = state.troop_full_health(t)
 			hp += t.health
 			top += mx
 			troops.append({"type": t.type_id, "tier": t.tier, "health": t.health, "max": mx, "label": state.troop_label(t),
-				"stats": _unit_tooltip(t.type_id, t.tier) + _troop_xp_line(t)})
+				"stats": _unit_tooltip(t.type_id, t.tier, t.rank) + _troop_xp_line(t)})
 			var key: String = state.troop_label(t)
 			if not by_type.has(key):
 				by_type[key] = [0.0, 0.0, 0]
@@ -966,6 +1007,10 @@ func _unit_card(unit) -> Dictionary:
 			what = "Sails lakes and the sea. Builds docks, fisheries and pearl farms on water next to your cities."
 		elif bool(def.get("builds_camps", false)):
 			what = "Builds and repairs military camps and lays roads."
+		elif bool(def.get("carries_army", false)):
+			what = "Carries one army over water. Move an army next to it and press Board; right-click land next to it to put the army ashore."
+		elif bool(def.get("trades", false)):
+			what = "Take it to another city and open a merchant route: gold every turn, more for far and foreign cities."
 		if what != "":
 			card["lines"] = [what]
 	return card
@@ -1029,7 +1074,7 @@ func _train_actions(city, combat := false) -> Array:
 		if data.is_military_unit(type_id) != combat:
 			continue
 		var t: Dictionary = data.unit_type(type_id)
-		var tier := data.unlocked_tier() if data.is_combat_unit(type_id) else 1
+		var tier: int = state.best_tier(city.owner_id, type_id) if data.is_combat_unit(type_id) else 1
 		var why := state.can_train(city, type_id, tier)
 		var label := "Train %s" % data.unit_name(type_id)
 		if data.is_combat_unit(type_id):
@@ -1042,13 +1087,13 @@ func _train_actions(city, combat := false) -> Array:
 
 ## Stats line for a combat unit type, in icons: health, damage, moves, and
 ## what it beats ("{health 100} · {damage 10} · {moves 2} · beats cavalry").
-func _unit_tooltip(type_id: String, tier: int) -> String:
+func _unit_tooltip(type_id: String, tier: int, rank: int = 1) -> String:
 	if not data.is_combat_unit(type_id):
 		return ""
 	var t: Dictionary = data.unit_type(type_id)
-	var parts: PackedStringArray = ["{health %s}" % UiStyle.num(state.troop_max_health(type_id, tier)),
-		"attack {damage %s}" % UiStyle.num(state.troop_hit(0, type_id, tier, "attacker")),
-		"defence {damage %s}" % UiStyle.num(state.troop_hit(0, type_id, tier, "defender")), "{moves %d}" % int(t.get("moves", 1))]
+	var parts: PackedStringArray = ["{health %s}" % UiStyle.num(state.troop_max_health(type_id, tier, rank)),
+		"attack {damage %s}" % UiStyle.num(state.troop_hit(0, type_id, tier, "attacker", rank)),
+		"defence {damage %s}" % UiStyle.num(state.troop_hit(0, type_id, tier, "defender", rank)), "{moves %d}" % int(t.get("moves", 1))]
 	if str(t.get("counters", "")) != "":
 		parts.append("[url=term:counters]beats[/url] %s" % data.unit_name(str(t["counters"])).to_lower())
 	if t.has("vs_structures"):
@@ -1153,13 +1198,13 @@ func _chain_bonus_text(chain: Array) -> String:
 
 
 ## The unit's battle experience, for its tooltip (build step 8).
+## Step 13: XP raises the rank (1-12), each rank x%s health and damage.
 func _troop_xp_line(t) -> String:
 	var need := state.troop_next_xp(t)
+	var mult := "×%s" % UiStyle.num(state.rank_multiplier(t.rank))
 	if need < 0.0:
-		return "\n{rank} Veteran: highest tier"
-	if state.troop_waits_for_tech(t):
-		return "\n{rank} Veteran: ready to rise to tier %d once military tech allows it" % (t.tier + 1)
-	return "\n{rank} %d / %d battle experience to tier %d" % [floori(t.xp), roundi(need), t.tier + 1]
+		return "\n{rank} Rank %d (top rank, %s health and damage)" % [t.rank, mult]
+	return "\n{rank} Rank %d (%s health and damage) · %d / %d [url=term:rank]experience[/url] to rank %d" % [t.rank, mult, floori(t.xp), roundi(need), t.rank + 1]
 
 
 ## "Aldric Vane · level 2 (9 / 20 XP) · leads up to 3"
@@ -1185,10 +1230,10 @@ func _road_actions(u, notes: PackedStringArray, actions: Array) -> void:
 		return
 	var why := state.can_build_road(u)
 	actions.append({"id": "road_here", "label": "Lay road here",
-		"detail": _cost_text(state.road_cost(), 0.0, state.road_rounds()) + " · carries supply, halves moving cost",
+		"detail": _cost_text(state.road_cost(0), 0.0, state.road_rounds()) + " · carries supply, halves moving cost",
 		"enabled": why == "", "why": why})
 	actions.append({"id": "road_to", "label": "Lay a road to...",
-		"detail": "pick a tile: they lay it tile by tile, %s each" % _cost_text(state.road_cost(), 0.0, 0)})
+		"detail": "pick a tile: they lay it tile by tile, %s each" % _cost_text(state.road_cost(0), 0.0, 0)})
 	if _road_pick:
 		notes.append("Pick where the road goes: right-click a tile. Esc cancels")
 
@@ -1291,6 +1336,10 @@ func _army_panel(army, notes: PackedStringArray, actions: Array) -> void:
 			actions.append({"id": "ungarrison:%d" % t.id, "label": "Take one %s" % state.troop_label(t), "short": "Take %s" % data.unit_name(t.type_id), "icon": t.type_id,
 				"detail": "from %s" % camp.camp_name, "enabled": why == "", "why": why})
 	_command_actions(army, notes, actions)
+	for tr in state.board_targets(army):
+		var bwhy := state.can_board(army, tr)
+		actions.append({"id": "board:%d" % tr.id, "label": "Board the transport", "short": "Board",
+			"detail": "the army goes aboard and sails with it; it lands next to the transport later", "enabled": bwhy == "", "why": bwhy})
 	var city = state.army_city(army)
 	if city == null:
 		if camp == null:
@@ -1312,6 +1361,138 @@ func _army_panel(army, notes: PackedStringArray, actions: Array) -> void:
 	var why := state.can_disband_army(army)
 	actions.append({"id": "army_disband", "label": "Disband the army",
 		"detail": "units go to %s's reserve, %s waits there" % [city.city_name, g.general_name if g != null else "the general"], "enabled": why == "", "why": why})
+
+
+## Build step 13: a war fleet's card actions: join a fleet next to it.
+func _fleet_panel(fleet, notes: PackedStringArray, actions: Array) -> void:
+	notes.append("%d / %d ships. Fleets fight other ships at sea; armies on land can't reach them." % [fleet.troops.size(), data.fleet_max_ships()])
+	var last := _last_battle(fleet)
+	if not last.is_empty():
+		notes.append("This turn: " + _battle_text(last))
+	for other in state.fleet_join_targets(fleet):
+		var why := state.can_join_fleet(fleet, other)
+		actions.append({"id": "fleet_join:%d" % other.id, "label": "Join %s" % state.unit_label(other), "short": "Join fleet",
+			"detail": "these ships sail with it from now on", "enabled": why == "", "why": why})
+
+
+## Build step 13: a transport's card: what it carries and the Land button.
+func _transport_panel(tr, notes: PackedStringArray, actions: Array) -> void:
+	if not state.carries_army(tr):
+		notes.append("Empty. Move an army next to it and press Board on the army's card")
+		return
+	var spots: Array = state.landing_tiles(tr)
+	notes.append("Carrying %s" % _troop_summary(tr.troops))
+	if not spots.is_empty():
+		map_view.add_highlights(spots, BUILD_COLOR)
+		notes.append("Right-click a green tile to land the army there")
+	actions.append({"id": "land", "label": "Land the army", "short": "Land army",
+		"detail": "on the first free shore tile; the army can move again next turn",
+		"enabled": not spots.is_empty(), "why": "" if not spots.is_empty() else "No free open land next to the transport"})
+
+
+## Build step 13: a trade cart's or trade ship's card: open a merchant route.
+func _trader_panel(u, notes: PackedStringArray, actions: Array) -> void:
+	var why := Merchants.can_open(state, u)
+	var detail := ""
+	var home = state.get_city(u.home_city_id)
+	var to = Merchants.partner_for(state, u)
+	if home != null and to != null:
+		detail = "%s to %s: {gold %s} a turn" % [home.city_name, to.city_name, UiStyle.num(Merchants.route_gold(state, u.owner_id, home, to, float(data.unit_type(u.type_id).get("route_gold", 1.0))))]
+	notes.append("Merchant routes %d / %d. Home city: %s" % [Merchants.routes_of(state, u.owner_id).size(), Merchants.cap(state, u.owner_id), home.city_name if home != null else "none"])
+	actions.append({"id": "open_route", "label": "Open a merchant route", "short": "Open route", "detail": detail if detail != "" else "uses up the unit",
+		"enabled": why == "", "why": why})
+
+
+func _land_army(tr, at: Vector2i) -> void:
+	var army = state.land_army(tr, at)
+	if army == null:
+		hud.show_message(state.can_land(tr, at))
+		return
+	hud.show_message("%s is ashore. It can move again next turn" % state.unit_label(army))
+	map_view.refresh()
+	_select(army.coord, false)
+
+
+## Build step 13: the research screen's contents.
+func _research_info() -> Dictionary:
+	var f := state.get_faction(0)
+	var rate: Dictionary = Tech.research_rate(state, 0)
+	var header := "{research %s} a turn" % UiStyle.num(float(rate["total"]))
+	if f.researching != "":
+		var left := Tech.turns_left(state, f)
+		header += "  ·  Researching [b]%s[/b]: %s / %s%s" % [Tech.tech_name(state, f.researching), UiStyle.num(f.research_progress),
+			UiStyle.num(Tech.cost(state, f.researching)), ("  ·  {turns %d}" % left) if left > 0 else ""]
+	else:
+		header += "  ·  [color=#%s]Pick what to research next.[/color]" % UiStyle.WARN.to_html(false)
+		if f.research_progress > 0.5:
+			header += " {research %s} waits to be spent." % UiStyle.num(f.research_progress)
+	header += "\nAcademies make most research; three side by side merge into a university. Each line opens tier by tier, and every tech can be learned in the end."
+	var columns: Array = []
+	for line in Tech.line_ids(state):
+		var tiers: Array = []
+		for tier in range(1, Tech.max_tier(state, line) + 1):
+			var row: Array = []
+			for id in Tech.techs_at(state, line, tier):
+				var st := "locked"
+				if Tech.has(f, id):
+					st = "known"
+				elif f.researching == id:
+					st = "current"
+				elif Tech.is_open(state, f, id):
+					st = "open"
+				var cost := Tech.cost(state, id)
+				var unlocks: Dictionary = Tech.unlocks(state, id)
+				var names: PackedStringArray = []
+				for u in unlocks["units"]:
+					names.append(data.unit_name(str(u)))
+				for imp in unlocks["improvements"]:
+					names.append(data.improvement_name(str(imp)))
+				var turns := -1
+				if float(rate["total"]) > 0.0:
+					turns = maxi(1, ceili((cost - (f.research_progress if st == "current" else 0.0)) / float(rate["total"])))
+				row.append({"id": id, "name": Tech.tech_name(state, id), "text": str(Tech.info(state, id).get("text", "")),
+					"state": st, "why": Tech.why_locked(state, f, id), "cost": cost, "turns": turns,
+					"progress": (f.research_progress / cost) if st == "current" else 0.0,
+					"unlocks": ("Unlocks: " + ", ".join(names)) if not names.is_empty() else ""})
+			tiers.append(row)
+		var ldoc: Dictionary = data.techs.get("lines", {}).get(line, {})
+		columns.append({"id": line, "name": Tech.line_name(state, line), "text": str(ldoc.get("text", "")), "tiers": tiers})
+	return {"header": header, "columns": columns}
+
+
+func _toggle_research() -> void:
+	if state == null:
+		return
+	if hud.research_open():
+		hud.hide_research()
+		return
+	hud.show_research(_research_info())
+
+
+func _on_tech_picked(tech_id: String) -> void:
+	if Tech.set_research(state, state.get_faction(0), tech_id):
+		hud.show_message("Researching %s" % Tech.tech_name(state, tech_id))
+	hud.show_research(_research_info())
+	_update_research_button()
+
+
+func _update_research_button() -> void:
+	var f := state.get_faction(0)
+	if f == null:
+		return
+	var rate := float(Tech.research_rate(state, 0)["total"])
+	var label := "Research  [R]"
+	var tip := "[b]Research[/b]   [R]   {research %s} a turn\n" % UiStyle.num(rate)
+	if f.researching != "":
+		var left := Tech.turns_left(state, f)
+		label = "%s  ·  %s" % [Tech.tech_name(state, f.researching), ("{turns %d}" % left) if left > 0 else "no research coming in"]
+		tip += "Researching %s: %s / %s.\n" % [Tech.tech_name(state, f.researching), UiStyle.num(f.research_progress), UiStyle.num(Tech.cost(state, f.researching))]
+	else:
+		tip += "Nothing picked: press R to choose.\n"
+	tip += "%d of %d techs known. Academies make most [url=term:research]research[/url]." % [f.techs.size(), Tech.all_techs(state).size()]
+	var needs_pick: bool = f.researching == "" and not Tech.open_techs(state, f).is_empty()
+	var done: float = (f.research_progress / Tech.cost(state, f.researching)) if f.researching != "" else 0.0
+	hud.show_research_status(UiStyle.plain(label), tip, needs_pick, done)
 
 
 ## Build step 10: a hired mercenary company's contract as a card chip.
@@ -1564,7 +1745,7 @@ func _military_page(city) -> Array:
 				order.append(key)
 			counts[key][0] += 1
 			counts[key][1] += t.health
-			counts[key][2] += state.troop_max_health(t.type_id, t.tier)
+			counts[key][2] += state.troop_full_health(t)
 		var lines: PackedStringArray = []
 		for key in order:
 			var c: Array = counts[key]
@@ -1632,9 +1813,13 @@ func _military_page(city) -> Array:
 	page.append({"actions": _train_actions(city, true)})
 	var lines2: PackedStringArray = []
 	lines2.append("Costs food and manpower from this city, gold and wood from the treasury. Manpower here: %.1f." % city.manpower)
-	if data.unlocked_tier() < data.max_tier():
-		lines2.append("Tiers %d to %d need military tech, which isn't in the game yet." % [data.unlocked_tier() + 1, data.max_tier()])
-	lines2.append("Infantry beats cavalry, cavalry beats ranged, ranged beats infantry. Siege is strong against walls and camps and weak against units. Hover a button for stats.")
+	lines2.append("Units train at the highest tier your [url=term:research]research[/url] allows (press R). Each tier is ×1.5 health and damage.")
+	var drill: Dictionary = state.city_drill(city)
+	if not drill.is_empty():
+		lines2.append("Training grounds: new units start at {rank %d} and the reserve drills %s experience a turn up to {rank %d}." % [state.start_rank(city), UiStyle.num(float(drill.get("xp", 0.0))), int(drill.get("max_rank", 1))])
+	else:
+		lines2.append("Units start at {rank %d}. [url=term:training_grounds]Training grounds[/url] start them higher and drill the reserve." % state.start_rank(city))
+	lines2.append("Infantry beats cavalry, cavalry beats ranged, ranged beats infantry. Siege is strong against walls and camps and weak against units. War galleys beat ballista ships. Hover a button for stats.")
 	page.append({"text": "\n".join(lines2)})
 	page.append_array(_rivals_page(city))
 	page.append_array(_bounty_page())
@@ -1942,7 +2127,7 @@ func _stores_page(city) -> Array:
 
 	page.append({"heading": "Send to your other cities"})
 	var n := Trade.lot(data)
-	var per_turn := float(data.trade.get("route_amount", 5))
+	var per_turn := Trade.route_amount(state, city.owner_id)
 	var text: PackedStringArray = ["Caravans carry food and manpower along your roads (road tiles, cities and camps), %d tiles a turn. Gold, wood and stone sit in the shared treasury, so every city can already use them." % int(data.trade.get("tiles_per_turn", 6))]
 	var actions: Array = []
 	var no_road: PackedStringArray = []
@@ -1953,7 +2138,7 @@ func _stores_page(city) -> Array:
 		if tiles < 0:
 			no_road.append(other.city_name)
 			continue
-		var turns := Trade.travel_turns(data, tiles)
+		var turns := Trade.travel_turns(data, tiles, state.tech_mod(city.owner_id, "caravan_turns"))
 		text.append("%s: %d road tiles, %s" % [other.city_name, tiles, "next turn" if turns == 1 else "%d turns" % turns])
 		for good in Trade.goods(data):
 			var why := Trade.can_send(state, city, other, good, float(n))
@@ -2090,7 +2275,7 @@ func _on_city_action(action_id: String, city) -> void:
 			else:
 				hud.show_message(Trade.can_send(state, city, other, good, amount))
 		else:
-			var per_turn := float(data.trade.get("route_amount", 5))
+			var per_turn := Trade.route_amount(state, city.owner_id)
 			if Trade.add_route(state, city, other, good, per_turn) > 0:
 				hud.show_message("%s now sends %s %s a turn to %s" % [city.city_name, UiStyle.num(per_turn), good, other.city_name])
 			else:
@@ -2153,6 +2338,42 @@ func _on_action(action_id: String) -> void:
 			_on_city_action(action_id, state.city_at(c))
 			return
 	var unit = state.get_unit(selected_unit_id)
+	if action_id.begins_with("fleet_join:") and unit != null:
+		var into = state.get_unit(int(action_id.get_slice(":", 1)))
+		if into != null and state.join_fleet(unit, into):
+			hud.show_message("The ships joined %s" % state.unit_label(into))
+			map_view.refresh()
+			_select(into.coord, false)
+		elif into != null:
+			hud.show_message(state.can_join_fleet(unit, into))
+		return
+	if action_id.begins_with("board:") and unit != null:
+		var tr = state.get_unit(int(action_id.get_slice(":", 1)))
+		var who: String = state.unit_label(unit)
+		if tr != null and state.board(unit, tr):
+			hud.show_message("%s went aboard. Sail the transport, then right-click land next to it to go ashore" % who)
+			map_view.refresh()
+			_select(tr.coord, false)
+		elif tr != null:
+			hud.show_message(state.can_board(unit, tr))
+		return
+	if action_id == "land" and unit != null:
+		var spots: Array = state.landing_tiles(unit)
+		if not spots.is_empty():
+			_land_army(unit, spots[0])
+		return
+	if action_id == "open_route" and unit != null:
+		var route: Dictionary = Merchants.open_route(state, unit)
+		if route.is_empty():
+			hud.show_message(Merchants.can_open(state, unit))
+		else:
+			var ra = state.get_city(int(route["from"]))
+			var rb = state.get_city(int(route["to"]))
+			hud.show_message("Merchant route opened, %s to %s: {gold %s} a turn" % [ra.city_name, rb.city_name, UiStyle.num(float(Merchants.payout(state, route)["owner_gold"]))])
+			_deselect()
+			map_view.refresh()
+			_refresh_round()
+		return
 	if action_id == "attack_move":
 		var target: Variant = _attack_tile
 		_attack_tile = null
@@ -2594,7 +2815,7 @@ func _battle_outcome(r: Dictionary) -> Array:
 	if str(r.get("attacker_fate", "")) == "lost":
 		out.append("%s was wiped out" % str(r.get("attacker_name", "The attacking army")))
 	if int(r.get("units_risen", 0)) > 0:
-		out.append("%d unit%s rose a tier" % [int(r["units_risen"]), "" if int(r["units_risen"]) == 1 else "s"])
+		out.append("%d unit%s rose a rank" % [int(r["units_risen"]), "" if int(r["units_risen"]) == 1 else "s"])
 	return out
 
 
@@ -2875,6 +3096,7 @@ func _refresh_round() -> void:
 		for k in Trade.caravans_of(state, player.id):
 			holdings[str(k["good"]) + ":road"] = float(holdings.get(str(k["good"]) + ":road", 0.0)) + float(k["amount"])
 		hud.show_holdings(holdings)
+	_update_research_button()
 	hud.show_round("Year %d  ·  Month %d, %s  ·  Turn %d" % [
 		state.year(), state.month_of_year(), data.season_name(state.season()), state.round_number])
 

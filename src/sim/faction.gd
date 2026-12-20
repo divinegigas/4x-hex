@@ -12,8 +12,18 @@ var color_html: String
 var is_player: bool
 ## Faction-wide stock of wood, stone and gold.
 var treasury: Dictionary = {"wood": 0.0, "stone": 0.0, "gold": 0.0}
-## Combat bonuses from tech, later: "attack", "defense" or "<unit>:attack" -> multiplier.
+## Combat bonuses from tech: "attack", "defense" or "<unit>:attack" -> multiplier.
 var combat_mods: Dictionary = {}
+## Tech tree (build step 13, src/sim/tech.gd): known tech ids, the tech being
+## researched ("" for none) and the points put into it (spare points wait here).
+var techs: Array = []
+var researching: String = ""
+var research_progress: float = 0.0
+## Highest trainable tier per unit type that tech raised (units.json
+## combat.unlocked_tier for the rest).
+var unit_tiers: Dictionary = {}
+## Sums of the techs' "mod" effects (techs.json _notes lists the keys).
+var tech_mods: Dictionary = {}
 ## Names of generals that can still be hired (generals.json pool_size).
 var general_pool: Array[String] = []
 ## How many names of the race's general_names have been given out (to the

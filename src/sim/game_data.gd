@@ -20,6 +20,8 @@ var map_types: Dictionary = {}
 var units: Dictionary = {}
 ## Combat rules for units (units.json "combat"): tier stats and growth.
 var combat: Dictionary = {}
+## War fleets (units.json "fleet", step 13): name, max_ships, sails.
+var fleet: Dictionary = {}
 ## generals.json: start, pool, hiring, XP and army size by level.
 var generals: Dictionary = {}
 ## camps.json: building, health, repair and garrison of military camps.
@@ -43,6 +45,8 @@ var market: Dictionary = {}
 ## trade.json: caravans between your own cities (src/sim/trade.gd).
 var trade: Dictionary = {}
 var deposits: Dictionary = {}
+## techs.json: the tech tree (build step 13, src/sim/tech.gd).
+var techs: Dictionary = {}
 ## new_game.json: the choices on the New game screen (map size, rivals, city
 ## states, savages); src/sim/game_options.gd applies them.
 var new_game: Dictionary = {}
@@ -75,6 +79,7 @@ func _init(data_dir: String = "res://data") -> void:
 	var unit_doc := _load_json(data_dir.path_join("units.json"))
 	units = unit_doc.get("units", {})
 	combat = unit_doc.get("combat", {})
+	fleet = unit_doc.get("fleet", {})
 	generals = _load_json(data_dir.path_join("generals.json"))
 	camps = _load_json(data_dir.path_join("camps.json"))
 	supply = _load_json(data_dir.path_join("supply.json"))
@@ -87,6 +92,7 @@ func _init(data_dir: String = "res://data") -> void:
 	market = _load_json(data_dir.path_join("market.json"))
 	trade = _load_json(data_dir.path_join("trade.json"))
 	deposits = _load_json(data_dir.path_join("deposits.json"))
+	techs = _load_json(data_dir.path_join("techs.json"))
 	new_game = _load_json(data_dir.path_join("new_game.json"))
 	improvement_doc = _load_json(data_dir.path_join("improvements.json"))
 	improvements = improvement_doc.get("improvements", {})
@@ -228,6 +234,8 @@ func unit_name(id: String) -> String:
 		return "Army"
 	if id == "detachment":
 		return "Reinforcements"
+	if id == "fleet":
+		return str(fleet.get("name", "War fleet"))
 	return str(unit_type(id).get("name", id.capitalize()))
 
 
@@ -295,8 +303,36 @@ func unit_builds(type_id: String, imp_id: String) -> bool:
 
 
 ## Ships and boats move only on the terrains in their `sails` list.
+## War fleets (type_id "fleet", units.json "fleet") are naval too.
 func is_naval_unit(id: String) -> bool:
+	if id == "fleet":
+		return true
 	return bool(unit_type(id).get("naval", false))
+
+
+## The terrains a naval piece may sail.
+func unit_sails(id: String) -> Array:
+	if id == "fleet":
+		return fleet.get("sails", [])
+	return unit_type(id).get("sails", [])
+
+
+## Combat units that fight on land (in armies), units.json order.
+func land_combat_unit_ids() -> PackedStringArray:
+	var out: PackedStringArray = []
+	for id in combat_unit_ids():
+		if not is_naval_unit(id):
+			out.append(id)
+	return out
+
+
+## Warships: combat units with naval true (they form war fleets).
+func is_warship(id: String) -> bool:
+	return is_combat_unit(id) and is_naval_unit(id)
+
+
+func fleet_max_ships() -> int:
+	return int(fleet.get("max_ships", 4))
 
 
 ## The merge rule for an improvement (improvements.json "merges"), or {}.
@@ -322,6 +358,53 @@ func merge_output(merged_id: String) -> float:
 
 func merged_name(merged_id: String) -> String:
 	return str(merged_rule(merged_id).get("name", merged_id.capitalize()))
+
+
+## techs.json: lines, tiers, requires and effects name real things; units and
+## improvements' requires_tech name real techs; ranks are set out.
+func _validate_techs() -> void:
+	var all: Dictionary = techs.get("techs", {})
+	var lines: Dictionary = techs.get("lines", {})
+	if all.is_empty() or lines.is_empty():
+		errors.append("techs.json: needs lines and techs")
+	for id in all:
+		var t: Dictionary = all[id]
+		if not lines.has(str(t.get("line", ""))):
+			errors.append("techs.json: '%s' has unknown line '%s'" % [id, t.get("line", "")])
+		if int(t.get("tier", 0)) < 1:
+			errors.append("techs.json: '%s' tier must be 1 or more" % id)
+		if not t.has("name") or not t.has("text"):
+			errors.append("techs.json: '%s' needs a name and a text" % id)
+		for r in t.get("requires", []):
+			if not all.has(str(r)):
+				errors.append("techs.json: '%s' requires unknown tech '%s'" % [id, r])
+		for e in t.get("effects", []):
+			match str(e.get("kind", "")):
+				"unit_tier":
+					for u in e.get("units", []):
+						if not is_combat_unit(str(u)):
+							errors.append("techs.json: '%s' raises the tier of '%s', which isn't a combat unit" % [id, u])
+					if int(e.get("tier", 0)) < 2 or int(e.get("tier", 0)) > max_tier():
+						errors.append("techs.json: '%s' unit_tier must be 2 to %d" % [id, max_tier()])
+				"combat", "mod":
+					if str(e.get("key", "")) == "":
+						errors.append("techs.json: '%s' has an effect with no key" % id)
+				_:
+					errors.append("techs.json: '%s' has an unknown effect kind '%s'" % [id, e.get("kind", "")])
+	for id in units:
+		var req := str(units[id].get("requires_tech", ""))
+		if req != "" and not all.has(req):
+			errors.append("units.json: '%s' requires unknown tech '%s'" % [id, req])
+	for id in improvements:
+		var req := str(improvements[id].get("requires_tech", ""))
+		if req != "" and not all.has(req):
+			errors.append("improvements.json: '%s' requires unknown tech '%s'" % [id, req])
+	var vet: Dictionary = combat.get("veterancy", {})
+	if (vet.get("rank_xp", []) as Array).size() != int(vet.get("max_rank", 1)) - 1:
+		errors.append("units.json: veterancy.rank_xp needs max_rank - 1 entries")
+	for id in units:
+		if is_naval_unit(str(id)) and (units[id].get("sails", []) as Array).is_empty():
+			errors.append("units.json: naval unit '%s' has no sails" % id)
 
 
 ## savages.json: every band's units are combat unit types, lair kinds name bands.
@@ -553,6 +636,7 @@ func _validate_new_game() -> void:
 
 func _validate() -> void:
 	_validate_new_game()
+	_validate_techs()
 	if season_order.is_empty():
 		errors.append("seasons.json: 'order' is empty")
 	if rounds_per_season < 1:
@@ -720,7 +804,9 @@ func _validate() -> void:
 		for block in ["cost", "yields", "upkeep"]:
 			var b: Dictionary = imp.get(block, {})
 			for k in b:
-				if not YIELD_KEYS.has(str(k)):
+				# Districts may yield research (build step 13, academies).
+				var research_ok: bool = str(k) == "research" and block == "yields" and str(imp.get("kind", "")) == "district"
+				if not YIELD_KEYS.has(str(k)) and not research_ok:
 					errors.append("improvements.json: '%s' %s has unknown resource '%s'" % [id, block, k])
 	var merges: Dictionary = improvement_doc.get("merges", {})
 	for id in merges:

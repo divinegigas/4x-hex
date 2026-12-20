@@ -48,13 +48,15 @@ const COLORS := {
 	"rank": Color("#e8c15a"),
 	"win": Color("#8fbf63"),
 	"losses": Color("#d8553f"),
+	"research": Color("#7fb3e8"),
 }
 ## Words used by `plain` for each token.
 const NAMES := {
 	"gold": "gold", "wood": "wood", "stone": "stone", "food": "food", "manpower": "manpower",
 	"population": "population", "supply": "supply", "turns": "turns", "health": "health",
 	"damage": "damage", "moves": "moves", "morale": "morale", "production": "production",
-	"walls": "walls", "general": "", "rank": "level", "win": "", "losses": "lost",
+	"walls": "walls", "general": "", "rank": "rank", "win": "", "losses": "lost",
+	"research": "research",
 }
 ## Unit roles, matching the map's name plates (data/view.json unit_roles).
 const ROLE_COLORS := {

@@ -774,6 +774,65 @@
           "rot": -40
         }
       ]
+    },
+    "academy": {
+      "_why": "Step 13 (Arlo Dec 19): an academy, the research district: a scholar's tower with books and scrolls in crates.",
+      "model": "building_tower_A_{color}",
+      "scale": 0.62,
+      "props": [
+        {
+          "model": "crate_B_small",
+          "x": 0.5,
+          "z": 0.42,
+          "scale": 1.05,
+          "rot": 20
+        },
+        {
+          "model": "sack",
+          "x": -0.5,
+          "z": 0.45,
+          "scale": 1.5,
+          "rot": -30,
+          "y": 0.15
+        },
+        {
+          "model": "barrel",
+          "x": 0.62,
+          "z": 0.05,
+          "scale": 0.95
+        }
+      ]
+    },
+    "training_grounds": {
+      "_why": "Step 13 (Arlo Dec 19): training grounds, a drill yard: a watchtower, a weapon rack, a tent and shields.",
+      "props": [
+        {
+          "model": "building_watchtower_{color}",
+          "x": -0.35,
+          "z": -0.3,
+          "scale": 0.75
+        },
+        {
+          "model": "weaponrack",
+          "x": 0.4,
+          "z": 0.05,
+          "scale": 1.7,
+          "rot": -20
+        },
+        {
+          "model": "tent",
+          "x": -0.45,
+          "z": 0.42,
+          "scale": 0.85,
+          "rot": 25
+        },
+        {
+          "model": "barrel",
+          "x": 0.7,
+          "z": 0.45,
+          "scale": 0.95
+        }
+      ]
     }
   },
   "palette_overrides": [
@@ -1333,6 +1392,139 @@
       ],
       "grade": "unit_grade",
       "outline": "#100c16cc"
+    },
+    "unit_galley": {
+      "grade": "unit_grade",
+      "outline": "#100c16cc",
+      "_why": "War galley (melee ship): a sailing ship with a knight on deck.",
+      "parts": [
+        {
+          "model": "ship_red_full",
+          "x": 0.0,
+          "z": 0.05,
+          "scale": 0.62,
+          "rot": -25
+        },
+        {
+          "model": "weaponrack",
+          "x": 0.05,
+          "z": 0.1,
+          "y": 0.3,
+          "scale": 0.72,
+          "rot": -25
+        }
+      ]
+    },
+    "unit_ballista_ship": {
+      "grade": "unit_grade",
+      "outline": "#100c16cc",
+      "_why": "Ballista ship (ranged ship): a ship with a hooded crossbowman and a barrel of bolts.",
+      "parts": [
+        {
+          "model": "ship_blue_full",
+          "x": 0.0,
+          "z": 0.05,
+          "scale": 0.62,
+          "rot": -25
+        },
+        {
+          "model": "bucket_arrows",
+          "x": -0.25,
+          "z": -0.2,
+          "y": 0.3,
+          "scale": 0.7
+        },
+        {
+          "model": "bucket_arrows",
+          "x": 0.1,
+          "z": 0.2,
+          "y": 0.3,
+          "scale": 0.72
+        }
+      ]
+    },
+    "unit_transport": {
+      "grade": "unit_grade",
+      "outline": "#100c16cc",
+      "_why": "Transport: a plain ship loaded with crates and barrels.",
+      "parts": [
+        {
+          "model": "ship",
+          "x": 0.0,
+          "z": 0.05,
+          "scale": 0.62,
+          "rot": -25
+        },
+        {
+          "model": "crate_A_big",
+          "x": 0.1,
+          "z": 0.15,
+          "y": 0.3,
+          "scale": 0.62,
+          "rot": 10
+        },
+        {
+          "model": "barrel",
+          "x": -0.2,
+          "z": -0.15,
+          "y": 0.3,
+          "scale": 0.62
+        }
+      ]
+    },
+    "unit_trade_ship": {
+      "grade": "unit_grade",
+      "outline": "#100c16cc",
+      "_why": "Trade ship: a merchant ship with sacks and barrels.",
+      "parts": [
+        {
+          "model": "ship_green_full",
+          "x": 0.0,
+          "z": 0.05,
+          "scale": 0.62,
+          "rot": -25
+        },
+        {
+          "model": "sack",
+          "x": 0.15,
+          "z": 0.1,
+          "y": 0.3,
+          "scale": 1.09,
+          "rot": 20
+        },
+        {
+          "model": "barrel",
+          "x": -0.2,
+          "z": -0.15,
+          "y": 0.3,
+          "scale": 0.62
+        }
+      ]
+    },
+    "unit_trade_cart": {
+      "grade": "unit_grade",
+      "outline": "#100c16cc",
+      "_why": "Trade cart: a merchant's cart and its driver.",
+      "parts": [
+        {
+          "model": "cart_merchant_yellow_full",
+          "x": 0.1,
+          "z": 0.0,
+          "scale": 0.8,
+          "rot": -25
+        },
+        {
+          "character": "Rogue_Hooded",
+          "anim": "Idle",
+          "show": [
+            "Rogue_Cape"
+          ],
+          "rot": -25,
+          "scale": 0.4,
+          "x": -0.4,
+          "z": 0.3
+        }
+      ]
     }
   },
   "unit_grade": {
@@ -2429,6 +2621,199 @@
             "z": 0.2,
             "scale": 1.2,
             "rot": 20
+          }
+        ]
+      }
+    },
+    "university": {
+      "layouts": {
+        "up": [
+          {
+            "model": "building_church_{color}",
+            "tile": "mid",
+            "x": 0,
+            "z": -0.15,
+            "scale": 0.8
+          },
+          {
+            "model": "building_tower_A_{color}",
+            "tile": 1,
+            "x": -0.15,
+            "z": 0.2,
+            "scale": 0.7,
+            "rot": 15
+          },
+          {
+            "model": "building_tower_A_{color}",
+            "tile": 2,
+            "x": 0.25,
+            "z": -0.3,
+            "scale": 0.6,
+            "rot": -10
+          },
+          {
+            "model": "building_well_{color}",
+            "tile": 0,
+            "x": 0.45,
+            "z": 0.3,
+            "scale": 0.45
+          },
+          {
+            "model": "crate_B_small",
+            "tile": 0,
+            "x": -0.35,
+            "z": 0.6,
+            "scale": 1.1,
+            "rot": 20
+          },
+          {
+            "model": "sack",
+            "tile": 1,
+            "x": 0.55,
+            "z": 0.6,
+            "scale": 1.6,
+            "rot": -30,
+            "y": 0.18
+          }
+        ],
+        "down": [
+          {
+            "model": "building_church_{color}",
+            "tile": "mid",
+            "x": 0,
+            "z": 0.0,
+            "scale": 0.8
+          },
+          {
+            "model": "building_tower_A_{color}",
+            "tile": 1,
+            "x": -0.35,
+            "z": -0.05,
+            "scale": 0.65,
+            "rot": 15
+          },
+          {
+            "model": "building_tower_A_{color}",
+            "tile": 2,
+            "x": 0.4,
+            "z": -0.05,
+            "scale": 0.65,
+            "rot": -15
+          },
+          {
+            "model": "building_well_{color}",
+            "tile": 0,
+            "x": -0.45,
+            "z": 0.4,
+            "scale": 0.45
+          },
+          {
+            "model": "crate_B_small",
+            "tile": 0,
+            "x": 0.4,
+            "z": 0.55,
+            "scale": 1.1,
+            "rot": 20
+          }
+        ]
+      }
+    },
+    "war_college": {
+      "layouts": {
+        "up": [
+          {
+            "model": "building_castle_{color}",
+            "tile": "mid",
+            "x": 0,
+            "z": -0.2,
+            "scale": 0.42
+          },
+          {
+            "model": "building_watchtower_{color}",
+            "tile": 1,
+            "x": -0.2,
+            "z": 0.15,
+            "scale": 0.6,
+            "rot": 15
+          },
+          {
+            "model": "tent",
+            "tile": 2,
+            "x": 0.35,
+            "z": -0.35,
+            "scale": 0.75,
+            "rot": -10
+          },
+          {
+            "model": "weaponrack",
+            "tile": 0,
+            "x": 0.5,
+            "z": 0.3,
+            "scale": 1.7,
+            "rot": -25
+          },
+          {
+            "model": "weaponrack",
+            "tile": 1,
+            "x": 0.55,
+            "z": 0.6,
+            "scale": 1.7,
+            "rot": 15
+          },
+          {
+            "model": "flag_yellow",
+            "tile": 2,
+            "x": -0.55,
+            "z": -0.1,
+            "scale": 2.2
+          },
+          {
+            "model": "barrel",
+            "tile": 0,
+            "x": -0.35,
+            "z": 0.6,
+            "scale": 1.0
+          }
+        ],
+        "down": [
+          {
+            "model": "building_castle_{color}",
+            "tile": "mid",
+            "x": 0,
+            "z": 0.0,
+            "scale": 0.42
+          },
+          {
+            "model": "building_watchtower_{color}",
+            "tile": 1,
+            "x": -0.4,
+            "z": -0.05,
+            "scale": 0.6,
+            "rot": 15
+          },
+          {
+            "model": "tent",
+            "tile": 2,
+            "x": 0.45,
+            "z": -0.05,
+            "scale": 0.75,
+            "rot": -20
+          },
+          {
+            "model": "weaponrack",
+            "tile": 0,
+            "x": 0.45,
+            "z": 0.45,
+            "scale": 1.7,
+            "rot": -25
+          },
+          {
+            "model": "tent",
+            "tile": 0,
+            "x": -0.4,
+            "z": 0.5,
+            "scale": 0.7,
+            "rot": 30
           }
         ]
       }

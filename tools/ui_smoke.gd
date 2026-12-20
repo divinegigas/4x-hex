@@ -7,6 +7,7 @@ extends SceneTree
 
 const UiStyle = preload("res://src/ui/ui_style.gd")
 const Hex = preload("res://src/sim/hex.gd")
+const Tech = preload("res://src/sim/tech.gd")
 
 var main: Node
 var out_dir := "/tmp/ui_shots"
@@ -76,6 +77,20 @@ func _initialize() -> void:
 		["rival_military", _city_state_military],
 		["rival_war", _rival_war],
 		["rival_watch", _rival_watch],
+		["research", _research],
+		["research_progress", _research_progress],
+		["navy", _navy],
+		["academy_university", _academies],
+		["academy_university_later", func() -> void: main.map_view.refresh()],
+		["research_flask", func() -> void: main.hud.research_flask.hovered = false],
+		["research_flask_sword", func() -> void: main.hud.research_flask.hovered = true],
+		["research_flask_pick", func() -> void:
+			var f = main.state.get_faction(0)
+			f.researching = ""
+			main._update_research_button()],
+		["research_flask_click", func() -> void:
+			main.hud.research_flask.hovered = false
+			main.hud.research_flask.pressed.emit()],
 	]
 
 
@@ -91,6 +106,103 @@ func _process(_delta: float) -> bool:
 	(steps[step][1] as Callable).call()
 	step += 1
 	return false
+
+
+## Build step 13: the research screen, fresh and part way.
+func _research() -> void:
+	main.hud.hide_battle()
+	main.hud.hide_city_screen()
+	main._deselect()
+	main._toggle_research()
+
+
+func _research_progress() -> void:
+	var s = main.state
+	var f = s.get_faction(0)
+	for t in ["coinage", "trade_carts", "drill_grounds", "shipwrights", "tempered_steel", "irrigation", "masonry", "tool_making"]:
+		Tech.learn(s, f, t)
+	Tech.set_research(s, f, "fletching")
+	f.research_progress = 14.0
+	main._update_research_button()
+	main.hud.show_research(main._research_info())
+
+
+## Ships, a loaded transport and a trade ship off the capital's coast.
+func _navy() -> void:
+	main.hud.hide_research()
+	var s = main.state
+	var cap = s.cities[0]
+	var sea: Array = []
+	for r in range(1, 9):
+		for c in Hex.ring(cap.coord, r):
+			if s.is_sea_tile(c) and s.unit_at(c) == null:
+				sea.append(c)
+		if sea.size() >= 3:
+			break
+	if sea.size() < 3:
+		print("no sea near the capital")
+		return
+	var fleet = s.spawn_unit(0, "fleet", sea[0])
+	fleet.home_city_id = cap.id
+	fleet.troops = [s.make_troop(0, "galley", 2), s.make_troop(0, "galley", 2), s.make_troop(0, "ballista_ship")]
+	fleet.moves_left = s.unit_max_moves(fleet)
+	var tr = s.spawn_unit(0, "transport", sea[1])
+	var ship = s.spawn_unit(0, "trade_ship", sea[2])
+	ship.home_city_id = cap.id
+	main.map_view.refresh()
+	main.camera.position = main.map_view.geometry.centers[fleet.coord]
+	main.camera.zoom = Vector2(1.4, 1.4)
+	main._select(fleet.coord, false)
+	print("navy: fleet ", main.state.unit_label(fleet), " transport ", tr.id, " sprite ", main.map_view.art.unit_sprite("galley"))
+
+
+## Three academies merged into a university, and training grounds, on land near the capital.
+func _academies() -> void:
+	var s = main.state
+	var cap = s.cities.filter(func(c) -> bool: return c.owner_id == 0)[0]
+	Tech.learn(s, s.get_faction(0), "drill_grounds")
+	var land := func(c: Vector2i) -> bool:
+		var t = s.map.get_tile(c)
+		return t != null and t.improvement == "" and s.city_at(c) == null and s.data.terrain_water(t.terrain) == "" and t.terrain != "mountains"
+	var trio: Array = []
+	for r in range(1, 6):
+		for a in Hex.ring(cap.coord, r):
+			if not trio.is_empty() or not land.call(a):
+				continue
+			for b in Hex.ring(a, 1):
+				for cc in Hex.ring(a, 1):
+					if Hex.distance(cc, b) == 1 and land.call(b) and land.call(cc) and trio.is_empty():
+						trio = [a, b, cc]
+	if trio.is_empty():
+		print("no room for academies")
+		return
+	for c in trio:
+		var t = s.map.get_tile(c)
+		t.terrain = "grassland"
+		t.owner_id = 0
+		t.city_id = cap.id
+		var u = s.unit_at(c)
+		if u != null:
+			s.remove_unit(u)
+		s.terrain_changed.emit(c)
+		s.place_improvement(cap, "academy", c)
+	var spot: Variant = null
+	for r in range(1, 7):
+		for c in Hex.ring(trio[0], r):
+			if spot == null and land.call(c) and s.unit_at(c) == null:
+				spot = c
+	if spot != null:
+		var t2 = s.map.get_tile(spot)
+		t2.terrain = "grassland"
+		t2.owner_id = 0
+		t2.city_id = cap.id
+		s.terrain_changed.emit(spot)
+		s.place_improvement(cap, "training_grounds", spot)
+	main._deselect()
+	main.map_view.refresh()
+	main.camera.position = main.map_view.geometry.centers[trio[0]]
+	main.camera.zoom = Vector2(1.7, 1.7)
+	print("academies: ", s.map.get_tile(trio[0]).merged, " research ", Tech.research_rate(s, 0)["total"], " grounds ", spot)
 
 
 func _shot(name: String) -> void:
@@ -193,6 +305,9 @@ func _army() -> void:
 		city.reserve.append(s.make_troop(0, t))
 	var g = s.generals_in(city)[0]
 	army = s.form_army(city, g.id, s.default_army_troops(city, g))
+	if army == null:
+		print("army: ", s.can_form_army(city, g.id, s.default_army_troops(city, g)), " units ", s.units.size())
+		return
 	army.troops[0].health *= 0.55
 	army.moves_left = 1.0
 	main.map_view.refresh()

@@ -1,8 +1,19 @@
 {
-  "_notes": "Moving goods between your own cities (Arlo, Dec 17: 'a system of trade between cities to move resources and a menu for moving and managing stock piles, this movment should require a road'). Food and manpower are kept in each city; a caravan carries them along your roads (your road tiles, cities and camps) to another of your cities. Gold, wood and stone stay in the shared treasury, so they need no moving. tiles_per_turn: how far a caravan goes each turn, so the trip takes ceil(road tiles / tiles_per_turn) turns (at least 1). lot: the amount one Send button moves. route_amount: what a standing route sends every turn (less when the city has less or the far stores are full). max_routes: standing routes out of one city. Placeholders.",
-  "goods": ["food", "manpower"],
+  "_notes": "Moving goods between your own cities (Arlo, Dec 17: 'a system of trade between cities to move resources and a menu for moving and managing stock piles, this movment should require a road'). Food and manpower are kept in each city; a caravan carries them along your roads (your road tiles, cities and camps) to another of your cities. Gold, wood and stone stay in the shared treasury, so they need no moving. tiles_per_turn: how far a caravan goes each turn, so the trip takes ceil(road tiles / tiles_per_turn) turns (at least 1). lot: the amount one Send button moves. route_amount: what a standing route sends every turn (less when the city has less or the far stores are full). max_routes: standing routes out of one city. Placeholders. merchant (step 13, Arlo Dec 19: trade carts and trade ships): a trade cart or trade ship standing on or next to another city (yours, a city state's or a rival's at peace; never savages or mercenaries) can open a merchant route from its home city (the city that trained it) to that city; the unit is used up. A route pays gold every turn: (base + per_tile x the distance between the cities, counted up to max_tiles) x foreign (when the other city isn't yours) x the unit's route_gold x (1 + the faction's route_gold mods). A foreign partner's side gets partner_share of that as well. The routes a side may have is base_cap + its route_cap mods (techs.json). One route per pair of cities. A route ends when either city changes hands or the two sides go to war. Placeholders.",
+  "goods": [
+    "food",
+    "manpower"
+  ],
   "tiles_per_turn": 6,
   "lot": 10,
   "route_amount": 5,
-  "max_routes": 3
+  "max_routes": 3,
+  "merchant": {
+    "base": 2,
+    "per_tile": 0.25,
+    "max_tiles": 24,
+    "foreign": 1.5,
+    "partner_share": 0.5,
+    "base_cap": 0
+  }
 }
