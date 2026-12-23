@@ -1,5 +1,5 @@
 {
-  "_notes": "City expansion (design doc section 6). Engineers build improvements: the engineer stands on the tile, the cost is paid from the treasury (food from the city) when work starts, and every round the job gains the owning city's production rate (economy.json production) until build_work is reached (Arlo, Dec 11: build time depends on the city's production). The engineer cannot move while it works; stopping loses the work and the cost. Each improvement sits on one tile that adjoins one of the faction's city centres or a tile that city has already developed, and finishing it claims the tile for that city. short_name (optional): button label. terrains: where it can go (land improvements never on water or rivers; water ones only on open water). kind: farm, mine and lumber (worked tiles: their yields add to the tile's terrain yields before seasonal multipliers, but only while a citizen works the tile) or district (a building: needs no citizen, its yields go straight to the city each round before pace and morale, and the land under it isn't worked). production: added to the city's production rate (districts). upkeep: paid every round after pace and morale, from the city (food) and the treasury (wood, stone, gold). stamina / morale: per-round change for the owning city. clearing: work engineers can do on a terrain that changes it: after rounds rounds of the engineers' own labour (not city production) the tile becomes 'becomes' and 'gain' goes to the treasury once. Allowed on unclaimed land or your own, never on an improved tile or another faction's land. Military camps arrive with combat engineers in step 5. Every number here is a placeholder to tune. Water (Dec 16, Arlo): improvements with water true go on water tiles (coast, ocean, lake; never rivers) and are built by worker boats (units.json builds_water) instead of engineers; needs_shore: the tile must touch land. Land improvements never go on water. kind fishery = a worked water tile like a farm (fisheries, pearl farms). merges (Dec 16, Arlo: three of the same district next to each other merge into one building with a bigger total output, with its own name; lumber camps too, into a sawmill): improvement id -> the merged building. shape triangle = three tiles that all touch each other; line = three in a straight row (docks: 'three docks in a row become a shipyard'). The three must belong to one city, not be merged already, and stand on level ground (land: the same terrain height; water: the same terrain). output multiplies each tile's yields, production, stamina and morale (upkeep stays the same); extra is added once per merged group; naval_train_work multiplies the work boats need in that city. A tile merges only once. Placeholders to tune. Step 13 (Dec 19, Arlo: 'a research tile, an academy then when you morph 3 it becomes a university'): academy is a district yielding research (techs.json); three academies touching merge into a university like the other districts. training_grounds (requires_tech drill_grounds; Arlo: 'a training grounds we can build in order to train our troops') has drill: units trained in its city start at start_rank, and every turn units in the city's reserve gain xp until max_rank; a merged War college uses its merge rule's drill instead. requires_tech: the tech needed before engineers can build it.",
+  "_notes": "City expansion (design doc section 6). Engineers build improvements: the engineer stands on the tile, the cost is paid from the treasury (food from the city) when work starts, and every round the job gains the owning city's production rate (economy.json production) until build_work is reached (Arlo, Dec 11: build time depends on the city's production). The engineer cannot move while it works; stopping loses the work and the cost. Each improvement sits on one tile that adjoins one of the faction's city centres or a tile that city has already developed, and finishing it claims the tile for that city. short_name (optional): button label. terrains: where it can go (land improvements never on water or rivers; water ones only on open water). kind: farm, mine and lumber (worked tiles: their yields add to the tile's terrain yields before seasonal multipliers, but only while a citizen works the tile) or district (a building: needs no citizen, its yields go straight to the city each round before pace and morale, and the land under it isn't worked). production: added to the city's production rate (districts). upkeep: paid every round after pace and morale, from the city (food) and the treasury (wood, stone, gold). stamina / morale: per-round change for the owning city. clearing: work engineers can do on a terrain that changes it: after rounds rounds of the engineers' own labour (not city production) the tile becomes 'becomes' and 'gain' goes to the treasury once. Allowed on unclaimed land or your own, never on an improved tile or another faction's land. Military camps arrive with combat engineers in step 5. Every number here is a placeholder to tune. Water (Dec 16, Arlo): improvements with water true go on water tiles (coast, ocean, lake; never rivers) and are built by worker boats (units.json builds_water) instead of engineers; needs_shore: the tile must touch land. Land improvements never go on water. kind fishery = a worked water tile like a farm (fisheries, pearl farms). merges (Dec 16, Arlo: three of the same district next to each other merge into one building with a bigger total output, with its own name; lumber camps too, into a sawmill): improvement id -> the merged building. shape triangle = three tiles that all touch each other; line = three in a straight row (docks: 'three docks in a row become a shipyard'). The three must belong to one city, not be merged already, and stand on level ground (land: the same terrain height; water: the same terrain). output multiplies each tile's yields, production, stamina and morale (upkeep stays the same); extra is added once per merged group; naval_train_work multiplies the work boats need in that city. A tile merges only once. Placeholders to tune. Step 13 (Dec 19, Arlo: 'a research tile, an academy then when you morph 3 it becomes a university'): academy is a district yielding research (techs.json); three academies touching merge into a university like the other districts. training_grounds (requires_tech drill_grounds; Arlo: 'a training grounds we can build in order to train our troops') has drill: units trained in its city start at start_rank, and every turn units in the city's reserve gain xp until max_rank; a merged War college uses its merge rule's drill instead. requires_tech: the tech needed before engineers can build it. menu (UI upgrade Dec 23): which build menu on the command card holds the improvement: economy (worked tiles), districts or military; about: one line on what it does, shown when you hover its build button.",
   "built_by": "engineer",
   "improvements": {
     "farm": {
@@ -16,7 +16,9 @@
       "yields": {
         "food": 2
       },
-      "build_work": 8
+      "build_work": 8,
+      "menu": "economy",
+      "about": "Grows food on grassland or plains while a citizen works the tile."
     },
     "mine": {
       "name": "Mine",
@@ -33,7 +35,9 @@
         "stone": 2,
         "gold": 1
       },
-      "build_work": 12
+      "build_work": 12,
+      "menu": "economy",
+      "about": "Digs stone and a little gold out of hills and mountains while a citizen works it."
     },
     "entertainment": {
       "name": "Entertainment district",
@@ -57,7 +61,9 @@
       "stamina": 5,
       "morale": 5,
       "short_name": "Entertainment",
-      "build_work": 16
+      "build_work": 16,
+      "menu": "districts",
+      "about": "Games and taverns: the city's people rest and cheer up every turn."
     },
     "lumber_camp": {
       "name": "Lumber camp",
@@ -73,7 +79,9 @@
         "wood": 2
       },
       "short_name": "Lumber camp",
-      "build_work": 8
+      "build_work": 8,
+      "menu": "economy",
+      "about": "Cuts wood from a forest while a citizen works it."
     },
     "market": {
       "name": "Market district",
@@ -96,7 +104,9 @@
         "food": 1
       },
       "short_name": "Market",
-      "build_work": 16
+      "build_work": 16,
+      "menu": "districts",
+      "about": "A district of traders: gold for the city every turn, and better prices at the market."
     },
     "manufacturing": {
       "name": "Manufacturing district",
@@ -119,7 +129,9 @@
         "gold": 1
       },
       "short_name": "Manufacturing",
-      "build_work": 16
+      "build_work": 16,
+      "menu": "districts",
+      "about": "Workshops and forges: more production for training and building."
     },
     "dock": {
       "name": "Docks",
@@ -143,7 +155,9 @@
         "gold": 1
       },
       "short_name": "Docks",
-      "build_work": 12
+      "build_work": 12,
+      "menu": "districts",
+      "about": "A harbour: food, gold and a little production, and boats and ships are built here."
     },
     "fishery": {
       "name": "Fishery",
@@ -162,7 +176,9 @@
         "food": 2
       },
       "short_name": "Fishery",
-      "build_work": 8
+      "build_work": 8,
+      "menu": "economy",
+      "about": "Brings in fish from the water next to the city while a citizen works it."
     },
     "pearl_farm": {
       "name": "Pearl farm",
@@ -179,7 +195,9 @@
         "gold": 3
       },
       "short_name": "Pearl farm",
-      "build_work": 12
+      "build_work": 12,
+      "menu": "economy",
+      "about": "Gold from pearls in the water next to the city while a citizen works it."
     },
     "academy": {
       "name": "Academy",
@@ -202,7 +220,9 @@
         "gold": 1
       },
       "short_name": "Academy",
-      "build_work": 16
+      "build_work": 16,
+      "menu": "districts",
+      "about": "Scholars: research every turn."
     },
     "training_grounds": {
       "name": "Training grounds",
@@ -230,7 +250,9 @@
         "start_rank": 3,
         "xp": 2,
         "max_rank": 4
-      }
+      },
+      "menu": "military",
+      "about": "Drill yards: new troops from this city start at a higher rank, and troops in its reserve train up."
     }
   },
   "clearing": {

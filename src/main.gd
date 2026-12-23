@@ -431,8 +431,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			var a := _find_action(id)
 			if id != "" and bool(a.get("enabled", true)):
 				_on_action(id)
-		elif i < _actions.size() and bool(_actions[i].get("enabled", true)):
-			_on_action(str(_actions[i]["id"]))
+		else:
+			var cid := hud.card_action_id(i)
+			var ca := _find_action(cid)
+			if cid != "" and bool(ca.get("enabled", true)):
+				_on_action(cid)
 	elif key == KEY_M:
 		music.set_muted(not music.muted)
 		menus.set_settings(_settings())
@@ -440,6 +443,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_save_settings()
 	elif (key == KEY_Q or key == KEY_E) and hud.city_screen_open():
 		hud.cycle_city_tab(-1 if key == KEY_Q else 1)
+	elif (key == KEY_Q or key == KEY_E) and hud.cycle_command_tab(-1 if key == KEY_Q else 1):
+		pass  # the command card's build menus (Orders, Economy, Districts, Military)
 	else:
 		return
 	get_viewport().set_input_as_handled()
@@ -822,14 +827,16 @@ func _show_selection(c: Vector2i) -> void:
 				var detail := _cost_text(clear.get("cost", {}), 0.0, rounds)
 				if not gain.is_empty():
 					detail += " · gives %d wood, becomes %s" % [roundi(float(gain.get("wood", 0.0))), data.terrain_name(str(clear.get("becomes", ""))).to_lower()]
-				actions.append({"id": "clear", "label": str(clear.get("name", "Clear land")), "detail": detail, "enabled": why == "", "why": why})
+				actions.append({"id": "clear", "label": str(clear.get("name", "Clear land")), "detail": detail, "enabled": why == "", "why": why,
+					"tooltip": "Clears this tile so it can be built on. The engineers do the work themselves, without the city's production."})
 			for imp_id in data.improvements:
 				if not data.unit_builds(unit.type_id, imp_id):
 					continue
 				var imp: Dictionary = data.improvement(imp_id)
 				var why := state.can_build(unit, imp_id)
 				actions.append({"id": "build:" + imp_id, "label": "Build %s" % str(imp.get("name", imp_id)).to_lower(),
-					"detail": _cost_text(imp.get("cost", {}), 0.0, state.build_rounds(imp_id, _builder_city(unit, imp_id))), "enabled": why == "", "why": why})
+					"detail": _cost_text(imp.get("cost", {}), 0.0, state.build_rounds(imp_id, _builder_city(unit, imp_id))), "enabled": why == "", "why": why,
+					"group": data.improvement_menu(imp_id), "tooltip": _improvement_tip(imp_id)})
 		_wait_actions(unit, actions)
 		if both:
 			notes.append("Click the tile again for %s" % city.city_name)
@@ -918,7 +925,11 @@ func _dress(actions: Array) -> Array:
 ## morale and every unit in it.
 func _unit_card(unit) -> Dictionary:
 	var def: Dictionary = data.unit_type(unit.type_id)
-	var card := {"title": state.unit_label(unit), "role": TileArt.unit_role(unit.type_id, def), "icon": unit.type_id}
+	var card := {"title": state.unit_label(unit), "role": TileArt.unit_role(unit.type_id, def), "icon": unit.type_id,
+		"menu_key": unit.type_id}
+	var figure := _unit_portrait(unit)
+	if figure != null:
+		card["portrait"] = figure
 	var army: bool = unit.type_id == "army" or unit.type_id == "detachment" or unit.type_id == "fleet" or state.carries_army(unit)
 	if unit.type_id != "detachment":
 		card["moves"] = [unit.moves_left, state.unit_max_moves(unit)]
@@ -983,8 +994,17 @@ func _unit_card(unit) -> Dictionary:
 			chips.append(_contract_chip(unit))
 		elif unit.owner_id == 0:
 			chips.append(_supply_chip(unit))
-		chips.append({"icon": "morale", "text": "%d" % roundi(unit.morale),
-			"tip": "[b]Morale[/b]   {morale %d}\n%s" % [roundi(unit.morale), str(UiStyle.glossary().get("morale", {}).get("text", ""))]})
+		card["morale"] = [unit.morale, MORALE_TOP]
+		card["morale_tip"] = "[b]Morale[/b]   {morale %d}   [color=#%s](100 is steady, marked on the bar)[/color]\n%s" % [roundi(unit.morale), UiStyle.ASH.to_html(false), str(UiStyle.glossary().get("morale", {}).get("text", ""))]
+		if not unit.troops.is_empty():
+			var ranks := 0
+			var best := 1
+			for t in unit.troops:
+				ranks += t.rank
+				best = maxi(best, t.rank)
+			var avg := roundi(float(ranks) / unit.troops.size())
+			card["rank"] = [avg, state.max_rank()]
+			card["rank_tip"] = "[b]Rank[/b]   %d of %d on average, best %d\nUnits rise a rank as they gain experience in battle and at training grounds. Each rank makes a unit about %d%% stronger." % [avg, state.max_rank(), best, roundi(float(state.veterancy().get("rank_growth", 0.06)) * 100.0)]
 		card["chips"] = chips
 		if g != null:
 			card["level"] = g.level
@@ -1014,6 +1034,71 @@ func _unit_card(unit) -> Dictionary:
 		if what != "":
 			card["lines"] = [what]
 	return card
+
+
+## Morale's top for the unit panel's bar (unit.gd: 0-200, 100 = steady).
+const MORALE_TOP := 200.0
+
+
+## The unit's own figure from the map art, for the unit panel's portrait (as the
+## map draws it: savage bands and companies their figure, fleets their first
+## ship, reinforcements their first unit), or null when the atlas has none.
+func _unit_portrait(unit) -> Texture2D:
+	if map_view == null or map_view.art == null or map_view.atlas == null:
+		return null
+	var art = map_view.art
+	var name: String = art.unit_sprite(unit.type_id, unit.job != "")
+	var figure := Savages.band_figure(state, unit)
+	if figure == "":
+		figure = Mercenaries.company_figure(state, unit)
+	if figure != "" and art.unit_sprite(figure) != "":
+		name = art.unit_sprite(figure)
+	if (unit.type_id == "fleet" or unit.type_id == "detachment") and not unit.troops.is_empty() and art.unit_sprite(unit.troops[0].type_id) != "":
+		name = art.unit_sprite(unit.troops[0].type_id)
+	if name == "" or not art.sprites.has(name):
+		return null
+	var tex := AtlasTexture.new()
+	tex.atlas = map_view.atlas
+	tex.region = art.sprites[name]["rect"]
+	return tex
+
+
+## Hover text for an improvement's build button: what it does, what it gives
+## and costs each turn, where it can go, and what three of them become.
+func _improvement_tip(imp_id: String) -> String:
+	var imp: Dictionary = data.improvement(imp_id)
+	var lines: PackedStringArray = []
+	if str(imp.get("about", "")) != "":
+		lines.append(str(imp["about"]))
+	var gives: PackedStringArray = []
+	var y: Dictionary = imp.get("yields", {})
+	for k in ["food", "wood", "stone", "gold", "research"]:
+		if float(y.get(k, 0.0)) != 0.0:
+			gives.append("{%s %s}" % [k, UiStyle.num(float(y[k]))])
+	if float(imp.get("production", 0.0)) != 0.0:
+		gives.append("{production %s}" % UiStyle.num(float(imp["production"])))
+	if float(imp.get("morale", 0.0)) != 0.0:
+		gives.append("{morale %s}" % UiStyle.signed(float(imp["morale"])))
+	if float(imp.get("stamina", 0.0)) != 0.0:
+		gives.append("%s stamina" % UiStyle.signed(float(imp["stamina"])))
+	if not gives.is_empty():
+		lines.append("Gives  %s  a turn%s" % ["  ".join(gives), " while worked" if str(imp.get("kind", "")) != "district" else ""])
+	var drill: Dictionary = imp.get("drill", {})
+	if not drill.is_empty():
+		lines.append("New troops start at rank %d; reserve troops drill up to rank %d" % [int(drill.get("start_rank", 1)), int(drill.get("max_rank", 1))])
+	var up: Dictionary = imp.get("upkeep", {})
+	if not up.is_empty():
+		lines.append("Upkeep  %s  a turn" % _cost_text(up, 0.0, 0))
+	var where: PackedStringArray = []
+	for t in imp.get("terrains", []):
+		where.append(data.terrain_name(str(t)).to_lower())
+	if not where.is_empty():
+		lines.append("[color=#%s]Goes on %s%s[/color]" % [UiStyle.ASH.to_html(false), ", ".join(where), ", next to the city or its other buildings" if not bool(imp.get("water", false)) else ", next to the city"])
+	var m: Dictionary = data.merge_rule(imp_id)
+	if not m.is_empty():
+		lines.append("[color=#%s]Three %s become a %s (x%s output)[/color]" % [UiStyle.GOLD.to_html(false),
+			"in a row" if str(m.get("shape", "")) == "line" else "touching", str(m.get("name", "")), UiStyle.num(float(m.get("output", 1.0)))])
+	return "\n".join(lines)
 
 
 ## Tooltip for a unit's moves: how many are left, and for an army which unit sets its speed.
@@ -1271,13 +1356,14 @@ func _supply_chip(army) -> Dictionary:
 ## Combat engineers: build a camp here, or repair one on or next to this tile.
 func _camp_builder_actions(u, actions: Array) -> void:
 	var why := state.can_build_camp(u)
-	actions.append({"id": "build_camp", "label": "Build a camp here",
+	actions.append({"id": "build_camp", "label": "Build a camp here", "group": "military",
+		"tooltip": "A [url=term:camp]military camp[/url]: holds a garrison away from your cities, keeps a small food store and passes [url=term:supply]supply[/url] on along roads.",
 		"detail": _cost_text(data.camps.get("cost", {}), 0.0, int(data.camps.get("build_rounds", 4))) + " · holds %d units" % int(data.camps.get("garrison_cap", 6)),
 		"enabled": why == "", "why": why})
 	var camp = state.camp_near(u.owner_id, u.coord)
 	if camp != null:
 		var rwhy := state.can_repair_camp(u)
-		actions.append({"id": "repair_camp", "label": "Repair %s" % camp.camp_name,
+		actions.append({"id": "repair_camp", "label": "Repair %s" % camp.camp_name, "group": "military",
 			"detail": "health %d / %d · %s a turn, +%d health a turn" % [roundi(camp.health), roundi(camp.max_health),
 				_cost_text(data.camps.get("repair_cost", {}), 0.0, 0), int(data.camps.get("repair_per_round", 50))],
 			"enabled": rwhy == "", "why": rwhy})

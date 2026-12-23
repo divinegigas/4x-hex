@@ -290,6 +290,13 @@ func improvement_name(id: String) -> String:
 	return str(improvement(id).get("name", id.capitalize()))
 
 
+## The build menu on the command card that holds an improvement (improvements.json
+## "menu": economy, districts or military; districts when unset).
+func improvement_menu(id: String) -> String:
+	var imp := improvement(id)
+	return str(imp.get("menu", "districts" if str(imp.get("kind", "")) == "district" else "economy"))
+
+
 ## Water improvements (docks, fisheries, pearl farms) are built by worker boats.
 func is_water_improvement(id: String) -> bool:
 	return bool(improvement(id).get("water", false))
@@ -795,6 +802,8 @@ func _validate() -> void:
 				errors.append("improvements.json: '%s' is missing '%s'" % [id, key])
 		if not ["farm", "mine", "lumber", "district", "fishery"].has(str(imp.get("kind", ""))):
 			errors.append("improvements.json: '%s' kind must be farm, mine, lumber, fishery or district" % id)
+		if imp.has("menu") and not ["economy", "districts", "military"].has(str(imp["menu"])):
+			errors.append("improvements.json: '%s' menu must be economy, districts or military" % id)
 		var on_water := bool(imp.get("water", false))
 		for t in imp.get("terrains", []):
 			if not terrains.has(str(t)):

@@ -1,9 +1,13 @@
-## PC-first HUD, built in code: a top bar (season and turn, treasury with each
-## resource's change next turn, controls, Menu), a bottom-left tile-info
-## panel, the skull next-turn button in the bottom-right corner
-## (turn_button.gd), the unit card for the selected unit left of it (unit_card.gd), a
-## tabbed city screen on the right for the selected city (Production, Military,
-## Citizens, Population, Agriculture, Economics), and a short message line.
+## PC-first HUD, built in code. Layout (UI upgrade, Arlo Dec 23: a mix of
+## Age of Empires 2, StarCraft 2 and Civ 5): a Civ 5 style top strip (the
+## treasury with each resource's change next turn on the left, the date and the
+## controls on the right), the tile-info panel under it on the left, the unit
+## panel bottom left (unit_card.gd: portrait and stats), the command card
+## bottom right (command_card.gd: a button grid with build menus in tabs), the
+## flask and the skull next-turn button in the corner (research_flask.gd,
+## turn_button.gd), a tabbed city screen on the right for the selected city
+## (Production, Military, Citizens, Population, Agriculture, Economics), and a
+## short message line. All panels share the console frame (ui_frame.gd).
 ## Buttons take no keyboard focus, so keys reach the game (main.gd). Emits
 ## signals; owns no game logic.
 ##
@@ -16,6 +20,8 @@ extends CanvasLayer
 const UiStyle = preload("res://src/ui/ui_style.gd")
 const Tooltips = preload("res://src/ui/tooltips.gd")
 const UnitCard = preload("res://src/ui/unit_card.gd")
+const CommandCard = preload("res://src/ui/command_card.gd")
+const UiFrame = preload("res://src/ui/ui_frame.gd")
 const TurnButton = preload("res://src/ui/turn_button.gd")
 const BattleScreen = preload("res://src/ui/battle_screen.gd")
 const TechScreen = preload("res://src/ui/tech_screen.gd")
@@ -53,7 +59,7 @@ const RESOURCE_WHERE := {
 	"food": "stored in all your cities",
 	"manpower": "ready to train in all your cities",
 }
-const BUTTON_HEIGHT := 34.0
+const BUTTON_HEIGHT := 30.0
 const CITY_WIDTH := 480.0
 const TILE_WIDTH := 330.0
 ## City screen tabs, in order: id -> title.
@@ -82,6 +88,7 @@ var _city_pages := {}
 var _city_action_ids := {}
 var _theme: Theme
 var _card: UnitCard
+var _command: CommandCard
 var _message_panel: PanelContainer
 var _message_label: RichTextLabel
 var _message_tween: Tween
@@ -98,23 +105,28 @@ func _ready() -> void:
 	_theme = theme
 	_tips = Tooltips.new()
 
+	# Civ 5 style strip: the treasury on the left, the date and controls on the right.
 	_top_bar = PanelContainer.new()
 	_top_bar.theme = theme
+	_top_bar.add_theme_stylebox_override("panel", UiFrame.bar_style())
 	add_child(_top_bar)
 	_top_bar.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
+	row.add_theme_constant_override("separation", 12)
 	_top_bar.add_child(row)
-	_season_label = Label.new()
-	_season_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_season_label.clip_text = true
-	_season_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_season_label.mouse_filter = Control.MOUSE_FILTER_PASS
-	_tips.attach(_season_label, func() -> String: return "[b]%s[/b]\n%s" % [_season_label.text, str(UiStyle.glossary().get("turn", {}).get("text", ""))])
-	row.add_child(_season_label)
 	for key in RESOURCES:
 		row.add_child(_make_resource_item(key))
 	row.add_child(_make_production_item())
+	_season_label = Label.new()
+	_season_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_season_label.clip_text = true
+	_season_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_season_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_season_label.mouse_filter = Control.MOUSE_FILTER_PASS
+	_season_label.add_theme_color_override("font_color", UiStyle.GOLD.lerp(UiStyle.BONE, 0.4))
+	_tips.attach(_season_label, func() -> String: return "[b]%s[/b]\n%s" % [_season_label.text, str(UiStyle.glossary().get("turn", {}).get("text", ""))])
+	row.add_child(_season_label)
+	row.add_child(_bar_divider())
 	var next := _make_button("Next unit  [Tab]", next_unit_pressed)
 	_tips.attach(next, "[b]Next unit[/b]   [Tab]\nSelect your next unit that can still act. Shift+Tab picks the next army.")
 	row.add_child(next)
@@ -126,10 +138,13 @@ func _ready() -> void:
 	_tips.attach(menu, "[b]Menu[/b]   [Esc]\nNew game, settings, and back to the main menu.   [M] mutes the music.")
 	row.add_child(menu)
 
+	# The tile panel sits under the top strip on the left: the bottom left is
+	# kept for the unit panel (Arlo Dec 23).
 	_tile_panel = PanelContainer.new()
 	_tile_panel.theme = theme
+	_tile_panel.add_theme_stylebox_override("panel", UiFrame.panel_style(Color(0, 0, 0, 0), 8.0))
 	_tile_panel.grow_horizontal = Control.GROW_DIRECTION_END
-	_tile_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_tile_panel.grow_vertical = Control.GROW_DIRECTION_END
 	add_child(_tile_panel)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 8)
@@ -180,14 +195,19 @@ func _ready() -> void:
 	lvl.pressed.connect(func() -> void: debug_enemy_pressed.emit("level"))
 	debug_row.add_child(lvl)
 	col.add_child(debug_row)
-	_tile_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 12)
+	_tile_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 10)
+	_tile_panel.offset_top = 52.0
 	_tile_panel.visible = false
 
 	_card = UnitCard.new()
 	_card.theme = theme
 	_card.tooltips = _tips
-	_card.action_pressed.connect(func(id: String) -> void: action_pressed.emit(id))
 	add_child(_card)
+	_command = CommandCard.new()
+	_command.theme = theme
+	_command.tooltips = _tips
+	_command.action_pressed.connect(func(id: String) -> void: action_pressed.emit(id))
+	add_child(_command)
 
 	turn_button = TurnButton.new()
 	turn_button.pressed.connect(func(force: bool) -> void: end_round_pressed.emit(force))
@@ -211,7 +231,7 @@ func _ready() -> void:
 	research_flask.offset_left = research_flask.offset_right - research_flask.custom_minimum_size.x
 	research_flask.offset_top = skull_mid - research_flask.custom_minimum_size.y * 0.5 + 18.0
 	research_flask.offset_bottom = research_flask.offset_top + research_flask.custom_minimum_size.y
-	_card.right_gap = turn_button.custom_minimum_size.x + research_flask.custom_minimum_size.x + 8.0
+	_command.right_gap = turn_button.custom_minimum_size.x + research_flask.custom_minimum_size.x + 8.0
 
 	_build_city_screen(theme)
 
@@ -302,7 +322,7 @@ func _make_production_item() -> Control:
 	_production_value.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_production_value.add_theme_font_override("font", UiStyle.medium_font())
 	_production_value.add_theme_color_override("font_color", UiStyle.color_of("production"))
-	_production_value.custom_minimum_size = Vector2(26, 0)
+	_production_value.custom_minimum_size = Vector2(0, 0)
 	item.add_child(_production_value)
 	var per := Label.new()
 	per.text = "/turn"
@@ -404,6 +424,7 @@ func _end_turn_tip() -> String:
 func _place_under_top_bar() -> void:
 	var top := _top_bar.size.y + 10.0
 	_city_panel.offset_top = top
+	_tile_panel.offset_top = top
 	if _city_panel.visible:
 		_fit_city_panel()
 
@@ -460,18 +481,22 @@ func show_tile(text: String) -> void:
 
 func _relayout_tile() -> void:
 	_tile_panel.reset_size()
-	_tile_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 12)
+	_tile_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 10)
+	_tile_panel.offset_top = _top_bar.size.y + 10.0
 
 
 func hide_tile() -> void:
 	_tile_panel.visible = false
 
 
-## Show the unit card (see unit_card.gd for `card`'s keys). `actions` is an
-## Array of {id, label, short, icon, detail, enabled, why, tooltip}; they get
-## the 1-9 keys in order.
+## Show the unit panel (see unit_card.gd for `card`'s keys) and its buttons on
+## the command card. `actions` is an Array of {id, label, short, icon, detail,
+## enabled, why, tooltip, group}; the open menu's buttons get the 1-9 keys in
+## order (command_card.gd). `card.menu_key` (e.g. the unit type) remembers which
+## build menu was open.
 func show_card(card: Dictionary, actions: Array) -> void:
-	_card.show_card(card, actions)
+	_card.show_card(card)
+	_command.show_actions(actions, str(card.get("menu_key", "")))
 
 
 ## Older form: a card with just a title line and notes.
@@ -483,12 +508,37 @@ func show_actions(note: String, actions: Array) -> void:
 
 func hide_actions() -> void:
 	_card.hide_card()
+	_command.hide_card()
 	_tips.close_all()
 
 
-## True while the unit card is up (for tests).
+## True while the unit panel is up (for tests).
 func card_shown() -> bool:
 	return _card.visible
+
+
+## True while the command card is up (for tests).
+func command_shown() -> bool:
+	return _command.visible
+
+
+## Id of the command card's button `n` (0-based, the key n+1) on its open menu, or "".
+func card_action_id(n: int) -> String:
+	return _command.action_id(n) if _command.visible else ""
+
+
+## Q / E on the command card: the next or previous build menu. False when it has none.
+func cycle_command_tab(step: int) -> bool:
+	return _command.visible and _command.cycle_tab(step)
+
+
+## The command card's open menu ("orders", "economy", ...).
+func command_tab() -> String:
+	return _command.open_tab()
+
+
+func open_command_tab(group_id: String) -> void:
+	_command.open_group(group_id)
 
 
 # --- City screen ---
@@ -779,15 +829,26 @@ func covers(screen_pos: Vector2) -> bool:
 		return turn_button._has_point(screen_pos - turn_button.get_global_rect().position)
 	if research_flask.visible and research_flask.get_global_rect().has_point(screen_pos):
 		return research_flask._has_point(screen_pos - research_flask.get_global_rect().position)
-	for panel in [_top_bar, _tile_panel, _card, _city_panel]:
+	for panel in [_top_bar, _tile_panel, _card, _command, _city_panel]:
 		if panel.visible and panel.get_global_rect().has_point(screen_pos):
 			return true
 	return false
 
 
+## A thin bronze upright between the date and the controls on the top strip.
+func _bar_divider() -> Control:
+	var d := ColorRect.new()
+	d.color = UiFrame.RIM
+	d.custom_minimum_size = Vector2(2, 24)
+	d.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	d.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return d
+
+
 func _make_button(text: String, sig: Signal) -> Button:
 	var b := Button.new()
 	b.text = text
+	b.add_theme_font_size_override("font_size", UiStyle.SMALL)
 	b.custom_minimum_size = Vector2(0, BUTTON_HEIGHT)
 	b.focus_mode = Control.FOCUS_NONE
 	b.pressed.connect(func() -> void: sig.emit())
@@ -855,13 +916,7 @@ func _make_theme() -> Theme:
 	theme.set_color("font_color", "Label", UiStyle.BONE)
 	theme.set_color("default_color", "RichTextLabel", UiStyle.BONE)
 	theme.set_font("bold_font", "RichTextLabel", UiStyle.medium_font())
-	var panel := StyleBoxFlat.new()
-	panel.bg_color = Color(0.07, 0.06, 0.08, 0.9)
-	panel.border_color = Color(1, 1, 1, 0.06)
-	panel.set_border_width_all(1)
-	panel.set_corner_radius_all(6)
-	panel.set_content_margin_all(10)
-	theme.set_stylebox("panel", "PanelContainer", panel)
+	theme.set_stylebox("panel", "PanelContainer", UiFrame.panel_style())
 	var pressed := StyleBoxFlat.new()
 	pressed.bg_color = Color("#6b4f1d")
 	pressed.border_color = UiStyle.GOLD
