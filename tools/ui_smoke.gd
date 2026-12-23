@@ -51,6 +51,15 @@ func _initialize() -> void:
 		["city_stores", _stores],
 		["settler", _settler],
 		["engineer", _engineer],
+		["engineer_economy", _engineer_economy],
+		["engineer_economy_tip", func() -> void: _tip_on_action("build_farm")],
+		["engineer_districts_tip", func() -> void:
+			main.hud._tips.close_all()
+			main.hud.open_command_tab("districts")
+			_tip_on_action.call_deferred("build_market")],
+		["engineer_military", func() -> void:
+			main.hud._tips.close_all()
+			main.hud.open_command_tab("military")],
 		["improvement_rise", _rise],
 		["army", _army],
 		["army_tip_health", _tip_health],
@@ -59,7 +68,7 @@ func _initialize() -> void:
 		["top_tip_food", _tip_food],
 		["top_tip_production", func() -> void:
 			main.hud._tips.close_all()
-			_open_tip_on(main.hud._top_bar.get_child(0).get_child(6))],  # after manpower
+			_open_tip_on(main.hud._top_bar.get_child(0).get_child(5))],  # after manpower
 		["nested_tip", _tip_nested],
 		["battle", _battle],
 		["battle_screen", _battle_screen],
@@ -247,6 +256,39 @@ func _engineer() -> void:
 	main._select(u.coord, false)
 
 
+## UI upgrade (Dec 23): an engineer next to the capital with the command
+## card's Economy menu open, then hover tips on its build buttons.
+func _engineer_economy() -> void:
+	var s = main.state
+	var cap = s.cities[0]
+	var spot = null
+	for c in Hex.ring(cap.coord, 1):
+		if s.is_walkable(c) and s.unit_at(c) == null and s.city_at(c) == null:
+			var u = s.spawn_unit(0, "engineer", c)
+			if s.can_build(u, "farm") == "" or spot == null:
+				if spot != null:
+					s.remove_unit(spot)
+				spot = u
+				if s.can_build(u, "farm") == "":
+					break
+			else:
+				s.remove_unit(u)
+	if spot == null:
+		return
+	main.map_view.refresh()
+	main._select(spot.coord, false)
+	main.hud.open_command_tab("economy")
+	print("command tabs: ", main.hud._command.tab_ids(), " open: ", main.hud.command_tab(), " ids: ", main.hud._command.open_ids())
+
+
+func _tip_on_action(id: String) -> void:
+	var b = main.hud._command.find_child("Action_" + id, true, false)
+	if b != null:
+		_open_tip_on(b)
+	else:
+		print("no button ", id)
+
+
 ## A second city joined by road, a caravan on the way and the Stores tab.
 func _stores() -> void:
 	var s = main.state
@@ -366,7 +408,7 @@ func _tip_general() -> void:
 func _tip_food() -> void:
 	main.hud._tips.close_all()
 	var row: Node = main.hud._top_bar.get_child(0)
-	_open_tip_on(row.get_child(4))  # season label, gold, wood, stone, food
+	_open_tip_on(row.get_child(3))  # gold, wood, stone, food (the date is on the right now)
 
 
 func _tip_nested() -> void:

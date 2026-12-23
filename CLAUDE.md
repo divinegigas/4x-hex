@@ -63,9 +63,20 @@ tools/       Offline tools: bake_tiles.gd and its settings; kaykit_source/ holds
 - **Tooltips** (`src/ui/tooltips.gd`): `attach(control, text_or_callable)`. Links inside a tooltip
   open a second tooltip (nested), so explain a term once in the glossary instead of repeating it.
   Top-bar tooltips break next turn's change down by source (`src/sim/forecast.gd`, pure sim, tested).
-- **Unit card** (`src/ui/unit_card.gd`) replaces the text actions panel for units, armies and the
-  battle preview: `main._unit_card` builds a card dictionary, actions become icon buttons
-  (`main._dress` picks icons and short labels). Buttons keep the 1-9 keys.
+- **HUD layout** (UI upgrade Dec 23, Arlo: "a mix of age of empires 2, StarCraft 2 and civ 5. The bottom
+  left should be a section saved for units info"): Civ 5 style top strip (treasury left, date and controls
+  right), tile panel top left under it, **unit panel** bottom left, **command card** bottom right beside the
+  flask and skull. All panels share `src/ui/ui_frame.gd` (iron panel, bronze rim, gold corner brackets).
+- **Unit panel** (`src/ui/unit_card.gd`) for units, armies, foreign units and the battle preview:
+  `main._unit_card` builds a card dictionary: a framed `portrait` (the unit's own figure from the tile atlas,
+  `main._unit_portrait`; the general's level as chevrons along its foot), health, work, moves, `morale`
+  (bar with a notch at 100) and `rank` (12 pips, the army's average) beside it; chips, troops and notes below.
+- **Command card** (`src/ui/command_card.gd`): the card's actions as a fixed 4 x 3 grid of square buttons
+  (`main._dress` picks icons and short labels). Actions with a `group` (economy / districts / military;
+  none = orders) are sorted into tabs, the builders' build menus: `improvements.json` `menu` puts each
+  improvement in one, and its `about` line plus `main._improvement_tip` (yields, upkeep, terrain, what three
+  merge into) are the hover text. The 1-9 keys press the open menu's buttons (`Hud.card_action_id`),
+  Q / E switch menus when the city screen is shut, and the open menu is remembered per unit type (`menu_key`).
 - **Checking layout:** `tools/ui_smoke.gd` opens the game, steps through city, units, army, tooltips,
   battle and message, and saves screenshots (command under Commands). Look at them after UI changes.
 - **Android later:** the HUD is sized for 1280x720 and stays usable at wide phone shapes, but 14px

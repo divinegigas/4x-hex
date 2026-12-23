@@ -5,6 +5,8 @@ extends "res://tests/test_case.gd"
 
 const Hud = preload("res://src/ui/hud.gd")
 const UnitCard = preload("res://src/ui/unit_card.gd")
+const CommandCard = preload("res://src/ui/command_card.gd")
+const GameData = preload("res://src/sim/game_data.gd")
 const UiStyle = preload("res://src/ui/ui_style.gd")
 
 
@@ -13,6 +15,7 @@ func _hud() -> Node:
 	var hud = Hud.new()
 	hud._ready()
 	hud._card._ready()
+	hud._command._ready()
 	hud._tips._ready()
 	return hud
 
@@ -59,6 +62,89 @@ func test_unit_card_buttons_and_their_tooltips() -> void:
 	hud.hide_actions()
 	check(not hud.card_shown(), "card hidden")
 	_done(hud)
+
+
+## UI upgrade (Dec 23): builders' buttons sort into build menus on the command
+## card; the number keys press the open menu's buttons; Q / E switch menus and
+## the open menu is remembered per unit type.
+func test_command_card_sorts_builder_buttons_into_menus() -> void:
+	var hud = _hud()
+	var actions := [{"id": "road_here", "label": "Lay road here"},
+		{"id": "build:farm", "label": "Build farm", "group": "economy"},
+		{"id": "build:mine", "label": "Build mine", "group": "economy", "enabled": false, "why": "Needs hills"},
+		{"id": "build:market", "label": "Build market district", "group": "districts"},
+		{"id": "build:training_grounds", "label": "Build training grounds", "group": "military"},
+		{"id": "hold", "label": "Hold here"}]
+	hud.show_card({"title": "Engineers", "menu_key": "engineer"}, actions)
+	check(hud.command_shown(), "command card up")
+	check_eq(hud._command.tab_ids(), ["orders", "economy", "districts", "military"])
+	check_eq(hud.command_tab(), "orders", "opens on Orders the first time")
+	check_eq(hud.card_action_id(0), "road_here")
+	check_eq(hud.card_action_id(1), "hold", "keys count the open menu only")
+	check_eq(hud.card_action_id(2), "")
+	check(hud.cycle_command_tab(1), "E moves on")
+	check_eq(hud.command_tab(), "economy")
+	check_eq(hud.card_action_id(0), "build:farm")
+	check_eq(hud.card_action_id(1), "build:mine")
+	check(hud.cycle_command_tab(-1) and hud.command_tab() == "orders", "Q goes back")
+	hud.cycle_command_tab(-1)
+	check_eq(hud.command_tab(), "military", "Q wraps round")
+	hud.open_command_tab("districts")
+	hud.show_card({"title": "Aldric's army", "menu_key": "army"}, [{"id": "attack", "label": "Attack"}])
+	check(not hud._command.has_tabs(), "one group: no tabs")
+	check(not hud.cycle_command_tab(1), "Q / E do nothing without tabs")
+	check_eq(hud.card_action_id(0), "attack")
+	hud.show_card({"title": "Engineers", "menu_key": "engineer"}, actions)
+	check_eq(hud.command_tab(), "districts", "an engineer reopens on the menu used last")
+	hud.show_card({"title": "Raiders"}, [])
+	check(hud.card_shown() and not hud.command_shown(), "no buttons: unit panel only")
+	_done(hud)
+
+
+func test_command_card_keeps_a_fixed_grid() -> void:
+	var cc = CommandCard.new()
+	cc._ready()
+	cc.show_actions([{"id": "a", "label": "A"}, {"id": "b", "label": "B"}])
+	check_eq(cc._grid.get_child_count(), CommandCard.COLUMNS * CommandCard.MIN_ROWS, "empty sockets fill the grid")
+	var many: Array = []
+	for i in 14:
+		many.append({"id": "x%d" % i, "label": "X"})
+	cc.show_actions(many)
+	check_eq(cc._grid.get_child_count(), 16, "grows by whole rows")
+	check_eq(CommandCard.group_of({"group": "nonsense"}), "orders", "unknown groups are Orders")
+	var split: Dictionary = CommandCard.split([{"id": "a", "group": "military"}, {"id": "b"}, {"id": "c", "group": "military"}])
+	check_eq((split["military"] as Array).map(func(a: Dictionary) -> String: return str(a["id"])), ["a", "c"])
+	cc.free()
+
+
+func test_unit_panel_shows_portrait_morale_and_rank() -> void:
+	var hud = _hud()
+	hud.show_card({"title": "Aldric Vane's army", "role": "combat", "icon": "army", "level": 3,
+		"health": [150.0, 200.0], "moves": [1.0, 2.0], "morale": [130.0, 200.0], "rank": [4, 12],
+		"morale_tip": "[b]Morale[/b]", "rank_tip": "[b]Rank[/b]"}, [])
+	check(hud._card.find_child("Portrait", true, false) != null, "a framed portrait")
+	var tips: Array = []
+	_collect_tips(hud._card, tips)
+	check(tips.has("[b]Morale[/b]") and tips.has("[b]Rank[/b]"), str(tips))
+	_done(hud)
+
+
+func _collect_tips(node: Node, out: Array) -> void:
+	if node.has_meta("tip"):
+		out.append(node.get_meta("tip"))
+	for c in node.get_children():
+		_collect_tips(c, out)
+
+
+func test_every_improvement_has_a_build_menu() -> void:
+	var data = GameData.new()
+	check(data.errors.is_empty(), str(data.errors))
+	for id in data.improvements:
+		check(["economy", "districts", "military"].has(data.improvement_menu(id)), id)
+		check(str(data.improvement(id).get("about", "")) != "", "%s says what it does" % id)
+	check_eq(data.improvement_menu("farm"), "economy")
+	check_eq(data.improvement_menu("academy"), "districts")
+	check_eq(data.improvement_menu("training_grounds"), "military")
 
 
 func test_city_buttons_keep_their_number_keys() -> void:
