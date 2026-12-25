@@ -7,6 +7,7 @@ const Hud = preload("res://src/ui/hud.gd")
 const UnitCard = preload("res://src/ui/unit_card.gd")
 const CommandCard = preload("res://src/ui/command_card.gd")
 const GameData = preload("res://src/sim/game_data.gd")
+const Main = preload("res://src/main.gd")
 const UiStyle = preload("res://src/ui/ui_style.gd")
 
 
@@ -145,6 +146,44 @@ func test_every_improvement_has_a_build_menu() -> void:
 	check_eq(data.improvement_menu("farm"), "economy")
 	check_eq(data.improvement_menu("academy"), "districts")
 	check_eq(data.improvement_menu("training_grounds"), "military")
+
+
+## HUD tweaks Dec 24: the command card sits on top of the unit panel in one
+## bottom-left column, shows only the rows it needs, and how-to lines go
+## behind the panel's (i) icon.
+func test_build_menu_stacks_on_the_unit_panel() -> void:
+	var hud = _hud()
+	hud.show_card({"title": "Engineers", "menu_key": "engineer", "lines": ["Laying a road"], "hints": ["Right-click a blue tile to move"]},
+		[{"id": "road_here", "label": "Lay road here"}, {"id": "hold", "label": "Hold"}])
+	check(hud._command.get_parent() == hud._unit_column and hud._card.get_parent() == hud._unit_column, "one column")
+	check(hud._command.get_index() < hud._card.get_index(), "the menu above the unit panel")
+	check_eq(hud._command._grid.get_child_count(), CommandCard.COLUMNS, "one row for two buttons")
+	var hints = hud._card.find_child("Hints", true, false)
+	check(hints != null and str(hints.get_meta("tip")).contains("Right-click"), "how-to lines behind (i)")
+	_done(hud)
+
+
+func test_turn_order_bar_lights_the_side_moving() -> void:
+	var hud = _hud()
+	hud.turn_order._ready()
+	hud.show_turn_order([{"key": "you", "name": "Humans", "color": "#ffffff", "kind": "player"},
+		{"key": "rival:1", "name": "Elven Court", "color": "#3fa34d", "kind": "rival", "tip": "[b]Elven Court[/b]"},
+		{"key": "savages", "name": "Savages", "color": "#8a2a22", "kind": "savages"}])
+	check_eq(hud.turn_order.keys(), ["you", "rival:1", "savages"])
+	hud.set_turn_active("rival:1")
+	check_eq(hud.turn_order.active(), "rival:1")
+	var you: Control = hud.turn_order.find_child("Side_you", true, false)
+	var elves: Control = hud.turn_order.find_child("Side_rival_1", true, false)
+	check(you.modulate.a < 1.0, "sides that have moved are dimmed")
+	check(elves.modulate.a == 1.0, "the side moving now is not")
+	check_eq(str(elves.get_meta("tip")), "[b]Elven Court[/b]")
+	_done(hud)
+
+
+func test_how_to_lines_are_told_apart() -> void:
+	check(Main.is_hint("Right-click a blue tile to move, or a farther tile to march there"), "move hint")
+	check(Main.is_hint("Shift+Tab picks your next army"), "army hint")
+	check(not Main.is_hint("Click the tile again for Ashford"), "what is true now stays on the panel")
 
 
 func test_city_buttons_keep_their_number_keys() -> void:

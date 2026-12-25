@@ -320,3 +320,32 @@ func test_disabled_places_no_rivals() -> void:
 	data.rivals["enabled"] = false
 	var state := GameSetup.start(data, MapGenerator.generate(data, 2024))
 	check(Rivals.all(state).is_empty(), "no rivals when disabled")
+
+
+## HUD tweaks Dec 24 (Arlo: "one at a time in sequence. With savages ending
+## each turn"): the turn order and the end-of-turn plan follow it.
+func test_turn_order_you_then_rivals_then_savages_last() -> void:
+	var state := _state()
+	Rivals.found(state, Vector2i(-12, 0))
+	var order: Array = state.turn_order().map(func(s: Dictionary) -> String: return str(s["kind"]))
+	check_eq(order[0], "player", "you move first")
+	check_eq(order[1], "rival")
+	check_eq(order[2], "rival", "each rival is its own side")
+	check_eq(order[order.size() - 1], "savages", "savages end each turn")
+	var keys: Array = state.turn_order().map(func(s: Dictionary) -> String: return str(s["key"]))
+	var plan: Array = state.end_round_plan().map(func(e: Dictionary) -> String: return str(e["key"]))
+	var moving: Array = plan.filter(func(k: String) -> bool: return k != "" and k != "you")
+	check_eq(moving, keys.slice(1), "the plan runs the sides in the bar's order")
+	check_eq(plan[plan.size() - 1], "you", "the plan ends by opening your next turn")
+	var before := state.round_number
+	for step in state.end_round_steps():
+		step.call()
+	check_eq(state.round_number, before + 1, "the steps still make one whole turn")
+
+
+func test_a_fallen_rival_leaves_the_turn_order() -> void:
+	var state := _state()
+	var f = _rival(state)
+	f.ai["fallen"] = true
+	var kinds: Array = state.turn_order().map(func(s: Dictionary) -> String: return str(s["kind"]))
+	check(not kinds.has("rival"), str(kinds))

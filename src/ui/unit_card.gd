@@ -19,17 +19,20 @@
 ##   meter {"label", "value" 0..1, "tip"}   a big bar, e.g. chance to win
 ##   chips [{"icon", "text", "color", "tip"}]   small stat chips in a row
 ##   troops [{"type", "tier", "rank", "health", "max", "label"}]   an army's units
-##   lines [String]         short lines of rich text (icon tokens allowed)
+##   lines [String]         short lines of rich text (icon tokens allowed): what is true now
+##   hints [String]         how-to lines, behind the (i) icon by the name (HUD tweaks Dec 24)
 extends PanelContainer
 
 const UiStyle = preload("res://src/ui/ui_style.gd")
 const UiFrame = preload("res://src/ui/ui_frame.gd")
 
-const WIDTH := 404.0
+const WIDTH := 412.0
 const PORTRAIT := Vector2(92, 92)
 const STEADY_MORALE := 100.0
 
 var tooltips: Node  # tooltips.gd, set by the HUD
+## The HUD's column relayout (hud.gd), called when the panel changes size.
+var relayout: Callable
 var _col: VBoxContainer
 ## The card on show (for tests and the smoke run).
 var card: Dictionary = {}
@@ -96,11 +99,14 @@ func _stats(card_in: Dictionary) -> Array:
 
 func hide_card() -> void:
 	visible = false
+	if relayout.is_valid():
+		relayout.call_deferred()
 
 
 func _relayout() -> void:
 	reset_size()
-	set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 10)
+	if relayout.is_valid():
+		relayout.call()
 
 
 ## The portrait in its role-coloured frame (the general's level as chevrons
@@ -118,7 +124,7 @@ func _header(card_in: Dictionary, role_col: Color) -> Control:
 	title.add_theme_font_size_override("font_size", UiStyle.HEAD)
 	title.add_theme_color_override("font_color", UiStyle.BONE)
 	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	title.custom_minimum_size.x = WIDTH - PORTRAIT.x - 40.0
+	title.custom_minimum_size.x = WIDTH - PORTRAIT.x - 64.0
 	names.add_child(title)
 	var sub := str(card_in.get("subtitle", ""))
 	if sub != "":
@@ -126,6 +132,15 @@ func _header(card_in: Dictionary, role_col: Color) -> Control:
 	for r in _stats(card_in):
 		names.add_child(r)
 	row.add_child(names)
+	var hints: Array = card_in.get("hints", [])
+	if not hints.is_empty():
+		var info := _icon("info", 20)
+		info.name = "Hints"
+		info.modulate = UiStyle.ASH
+		info.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+		info.mouse_filter = Control.MOUSE_FILTER_PASS
+		_tip(info, "[b]How to[/b]\n" + "\n".join(PackedStringArray(hints.map(func(h) -> String: return str(h)))))
+		row.add_child(info)
 	return row
 
 

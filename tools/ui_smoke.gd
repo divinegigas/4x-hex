@@ -15,6 +15,9 @@ var frame := 0
 var step := 0
 var army = null
 var steps: Array = []
+## While this returns true the run waits before the next step (a turn playing out).
+var hold: Callable
+var _extra = null  # the engineer _engineer_economy adds
 
 
 func _initialize() -> void:
@@ -60,6 +63,18 @@ func _initialize() -> void:
 		["engineer_military", func() -> void:
 			main.hud._tips.close_all()
 			main.hud.open_command_tab("military")],
+		["engineer_hint", func() -> void:
+			var info = main.hud._card.find_child("Hints", true, false)
+			if info != null:
+				_open_tip_on(info)],
+		["engineer_gone", func() -> void:
+			# The extra engineer leaves, so the capital has room for the army.
+			main.hud._tips.close_all()
+			if _extra != null:
+				main.state.remove_unit(_extra)
+				_extra = null
+			main._deselect()
+			main.map_view.refresh()],
 		["improvement_rise", _rise],
 		["army", _army],
 		["army_tip_health", _tip_health],
@@ -100,6 +115,27 @@ func _initialize() -> void:
 		["research_flask_click", func() -> void:
 			main.hud.research_flask.hovered = false
 			main.hud.research_flask.pressed.emit()],
+		# HUD tweaks Dec 24: the sides move one at a time with the turn order bar lit.
+		["turn_sequence", func() -> void:
+			main.hud.hide_research()
+			main._deselect()
+			main.camera.zoom = Vector2(0.8, 0.8)
+			main._run_turn()],
+		["turn_done", func() -> void:
+			hold = func() -> bool:
+				if main.hud.battle_open():
+					# A battle of yours stopped the turn: keep a picture, then press Continue.
+					if not FileAccess.file_exists("%s/turn_battle_event.png" % out_dir):
+						root.get_texture().get_image().save_png("%s/turn_battle_event.png" % out_dir)
+					print("turn stopped for a battle: ", main.hud.battle_info().get("title", ""), " · lit: ", main.hud.turn_order.active())
+					main.hud.hide_battle()
+				return main._turn_running],
+		["battle_event", _battle_event],
+		["engineer_stacked", func() -> void:
+			main.hud.hide_battle()
+			_engineer_economy()],
+		["savage_turn_bar", func() -> void:
+			main.hud.set_turn_active("savages")],
 	]
 
 
@@ -107,6 +143,11 @@ func _process(_delta: float) -> bool:
 	frame += 1
 	if frame < 20 or frame % 12 != 0:
 		return false
+	if hold.is_valid():
+		if hold.call():
+			return false
+		hold = Callable()
+		return false  # one more beat for the new turn's first stage to draw
 	if step > 0:
 		_shot(steps[step - 1][0])
 	if step >= steps.size():
@@ -256,6 +297,43 @@ func _engineer() -> void:
 	main._select(u.coord, false)
 
 
+## HUD tweaks Dec 24: a battle of yours during the turn plays as an event: the
+## camera glides to it and the battle screen waits for Continue.
+func _battle_event() -> void:
+	var s = main.state
+	var a = null
+	for u in s.units:
+		if u.owner_id == 0 and u.type_id == "army" and not u.troops.is_empty():
+			a = u
+			break
+	if a == null:
+		print("no army for the battle event")
+		return
+	main.camera.position = main.map_view.world_pos_of(a.coord)
+	a.moves_left = s.unit_max_moves(a)
+	var target = null
+	# Raiders where there is room: next to the army first, then a little farther.
+	for r in [1, 2, 3]:
+		for c in Hex.ring(a.coord, r):
+			if target != null:
+				break
+			if not s.is_walkable(c) or s.unit_at(c) != null:
+				continue
+			main.map_view.selected = c
+			main.map_view.has_selection = true
+			main._on_debug_enemy("army")
+			for t in s.attack_targets(a):
+				target = t
+				break
+	if target == null:
+		print("no target for the battle event")
+		return
+	a.moves_left = s.unit_max_moves(a)
+	var report: Dictionary = s.attack(a, target)
+	main.camera.position = main.map_view.world_pos_of(s.cities[0].coord)
+	main._battle_event(report)
+
+
 ## UI upgrade (Dec 23): an engineer next to the capital with the command
 ## card's Economy menu open, then hover tips on its build buttons.
 func _engineer_economy() -> void:
@@ -275,6 +353,7 @@ func _engineer_economy() -> void:
 				s.remove_unit(u)
 	if spot == null:
 		return
+	_extra = spot
 	main.map_view.refresh()
 	main._select(spot.coord, false)
 	main.hud.open_command_tab("economy")

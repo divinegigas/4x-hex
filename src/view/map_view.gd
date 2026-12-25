@@ -19,6 +19,7 @@ signal tile_selected(coord: Vector2i)
 const HexLayout = preload("res://src/view/hex_layout.gd")
 const IsoMapGeometry = preload("res://src/view/iso_map_geometry.gd")
 const TileArt = preload("res://src/view/tile_art.gd")
+const Tile = preload("res://src/sim/tile.gd")
 const GameState = preload("res://src/sim/game_state.gd")
 const Savages = preload("res://src/sim/savages.gd")
 const Mercenaries = preload("res://src/sim/mercenaries.gd")
@@ -36,8 +37,9 @@ const LANTERN_COLOR := Color("#f2a83b")
 const WAGON_COVER := Color("#e8dcc2")
 const WAGON_WOOD := Color("#5a3b22")
 const BORDER_SHADOW := Color(0.02, 0.03, 0.08, 0.85)
-## Rows of tiles per terrain band.
-const BAND_ROWS := 6
+## Rows of tiles per terrain band. 2 since Dec 24 (was 6): a change rebuilds
+## its band and the two beside it, about 15 ms a band on the full-size map.
+const BAND_ROWS := 2
 ## Hex direction index (Hex.DIRECTIONS) -> index of the top-face edge facing it
 ## (edge i runs from corner i to corner i + 1; see HexLayout.corners).
 const DIR_TO_EDGE := [0, 5, 4, 3, 2, 1]
@@ -159,6 +161,8 @@ class TerrainBand extends Node2D:
 	var coords: Array[Vector2i] = []
 	var mesh: ArrayMesh
 	var signature := 0
+	## The season `signature` was taken in (a season change re-checks the band).
+	var sig_season := ""
 	## Each tile's vertices in `mesh`: coord -> Vector2i(first, end). The card
 	## flip slices a tile's old-season look out of the band with these.
 	var ranges := {}
@@ -393,6 +397,9 @@ func bind(game_state: GameState) -> void:
 		remove_child(b)
 		b.queue_free()
 	_bands.clear()
+	_band_of.clear()
+	_borders_built_for = []
+	_merges_built_for = -1
 	for n in [_overlay, _borders, _fog, _flip, _ripple, _rise]:
 		if n != null:
 			remove_child(n)
@@ -510,25 +517,87 @@ func refresh() -> void:
 	for camp in state.camps:
 		_camp_owner[camp.coord] = camp.owner_id
 	_supply_mesh = null
+	# Only bands that may have changed are checked (Tile.look_changed, cities,
+	# camps, rising and merging tiles, a new season): the old full pass built a
+	# signature string for every tile on the map, about 90 ms each refresh.
+	var check := {}
+	if _band_of.is_empty():
+		for i in _bands.size():
+			for c in _bands[i].coords:
+				_band_of[c] = i
+		for i in _bands.size():
+			check[i] = true
+	else:
+		var marks: Array = Tile.look_changed.keys()
+		marks.append_array(_changed_keys(_last_city_owner, _city_owner))
+		marks.append_array(_changed_keys(_last_city_tier, _city_tier))
+		marks.append_array(_changed_keys(_last_camp_owner, _camp_owner))
+		var holds := _merge_hold.duplicate()
+		holds.merge(_rise_hold)
+		marks.append_array(_changed_keys(_last_holds, holds))
+		for c in marks:
+			if _band_of.has(c):
+				check[_band_of[c]] = true
+		for i in _bands.size():
+			if _bands[i].mesh == null or _bands[i].sig_season != band_season(i):
+				check[i] = true
+	Tile.look_changed.clear()
+	_last_city_owner = _city_owner.duplicate()
+	_last_city_tier = _city_tier.duplicate()
+	_last_camp_owner = _camp_owner.duplicate()
+	_last_holds = _merge_hold.duplicate()
+	_last_holds.merge(_rise_hold)
 	var dirty := {}
-	for i in _bands.size():
+	for i in check:
 		var band := _bands[i]
-		var sig := _band_signature(band, band_season(i))
+		var season := band_season(i)
+		var sig := _band_signature(band, season)
 		if sig != band.signature or band.mesh == null:
 			band.signature = sig
+			band.sig_season = season
 			for j in [i - 1, i, i + 1]:
 				if j >= 0 and j < _bands.size():
 					dirty[j] = true
+		band.sig_season = season
 	for i in dirty:
 		_rebuild_band(_bands[i], band_season(i))
 		_flip_prepared.erase(i)  # its new-season look is out of date too
 	if not dirty.is_empty():
-		_borders.mesh = _build_border_mesh()
-		_borders.queue_redraw()
-		_collect_merged_groups()
+		# Border lines follow owners (tiles, cities, camps); the merged list follows merges.
+		var owners := [Tile.owner_version, _last_city_owner.hash(), _last_camp_owner.hash()]
+		if owners != _borders_built_for or _borders.mesh == null:
+			_borders_built_for = owners
+			_borders.mesh = _build_border_mesh()
+			_borders.queue_redraw()
+		if Tile.merge_version != _merges_built_for:
+			_merges_built_for = Tile.merge_version
+			_collect_merged_groups()
 	_overlay.queue_redraw()
 	for c in grew:
 		ripple(c)
+
+
+## Coord -> band index, built on the first refresh after bind; and what the
+## last refresh saw, to find what changed since.
+var _band_of := {}
+var _borders_built_for: Array = []
+var _merges_built_for := -1
+var _last_city_owner := {}
+var _last_city_tier := {}
+var _last_camp_owner := {}
+var _last_holds := {}
+
+
+## Keys whose value differs between two dictionaries (added, removed or changed).
+static func _changed_keys(before: Dictionary, after: Dictionary) -> Array:
+	var out: Array = []
+	for k in after:
+		if not before.has(k) or before[k] != after[k]:
+			out.append(k)
+	for k in before:
+		if not after.has(k):
+			out.append(k)
+	return out
 
 
 ## The season band `i` is drawn in: the old one until the sweep reaches it.
@@ -773,6 +842,7 @@ func _card_flip_step() -> void:
 			band.mesh = prep[0]
 			band.ranges = prep[1]
 			band.signature = int(prep[2])
+			band.sig_season = state.season()
 			band.queue_redraw()
 		else:
 			_rebuild_band(band, state.season())
@@ -795,6 +865,7 @@ func _rebuild_band(band: TerrainBand, season: String) -> void:
 	band.mesh = _build_band_mesh(band.coords, season, ranges)
 	band.ranges = ranges
 	band.signature = _band_signature(band, season)
+	band.sig_season = season
 	band.queue_redraw()
 
 

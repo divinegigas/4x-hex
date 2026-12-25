@@ -160,6 +160,8 @@ func start_new_game(opts: Dictionary, map: Variant = null) -> void:
 	_deselect()
 	hud.visible = true
 	_refresh_round()
+	hud.show_turn_order(_turn_order_sides())
+	hud.set_turn_active("you")
 	menus.set_game_running(true)
 	menus.hide_menus()
 	# Start looking at the capital, with it selected so its numbers are visible.
@@ -530,18 +532,40 @@ func _on_end_round(force := false) -> void:
 	_run_turn()
 
 
-## End the turn with the other sides' moves spread over frames, so the skull's
-## eyes burn and the chains turn while they move (at least min_burn seconds).
+## End the turn one side at a time (HUD tweaks Dec 24, Arlo: "The turns for
+## the other players ... should be one at a time in sequence. With savages
+## ending each turn. And combat involving your peices should always be a
+## event"): the turn order bar lights each side while it moves, the map shows
+## its moves, and any battle with your pieces in it stops the turn there: the
+## camera goes to it and the battle screen opens until you press Continue.
+## The skull's eyes burn throughout (at least min_burn seconds).
 func _run_turn() -> void:
 	_turn_running = true
 	var s := state
 	hud.set_turn_busy(true)
 	hud.hide_tips()
 	var started := Time.get_ticks_msec()
+	var cfg: Dictionary = map_view.view_config().get("turn_order", {})
+	var pause := float(cfg.get("side_pause", 0.3))
 	await get_tree().process_frame
-	for step in s.end_round_steps():
-		step.call()
+	for entry in s.end_round_plan():
+		if state != s:
+			break
+		var key := str(entry["key"])
+		if key != "":
+			hud.set_turn_active(key)  # "you": your marches and attack moves open your next turn
+		var before: int = s.last_round_events.size()
+		var t0 := Time.get_ticks_msec()
+		(entry["step"] as Callable).call()
+		if key != "":
+			map_view.refresh()  # this side's moves show now, not all at the end
 		await get_tree().process_frame
+		for r in _player_battles(s.last_round_events.slice(mini(before, s.last_round_events.size()))):
+			await _battle_event(r)
+		if key != "" and key != "you":
+			var left_side := pause - float(Time.get_ticks_msec() - t0) / 1000.0
+			if left_side > 0.0:
+				await get_tree().create_timer(left_side).timeout
 	var min_burn := float(hud.turn_button.cfg.get("min_burn", 0.9))
 	var left := min_burn - float(Time.get_ticks_msec() - started) / 1000.0
 	if left > 0.0:
@@ -549,7 +573,58 @@ func _run_turn() -> void:
 	hud.set_turn_busy(false)
 	_turn_running = false
 	if state == s:
-		_after_round()
+		_after_round(true)
+
+
+## Battle reports in `events` that your pieces fought (attacking or attacked),
+## not yet shown.
+func _player_battles(events: Array) -> Array:
+	var out: Array = []
+	for e in events:
+		var r: Dictionary = e.get("report", {})
+		if not r.has("exchanges") or bool(r.get("shown", false)):
+			continue
+		if int(r.get("attacker_owner", -1)) == 0 or int(r.get("defender_owner", -1)) == 0:
+			out.append(r)
+	return out
+
+
+## One battle of yours as an event during the turn: the camera glides to it,
+## then the battle screen stays up until you press Continue.
+func _battle_event(r: Dictionary) -> void:
+	r["shown"] = true
+	if not bool(map_view.view_config().get("battle_screen", {}).get("enabled", true)):
+		return
+	var at: Variant = r.get("target")
+	if at is Vector2i and map_view.geometry.centers.has(at):
+		var tw := create_tween()
+		tw.tween_property(camera, "position", map_view.world_pos_of(at), 0.4).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		await tw.finished
+		map_view.refresh()
+	_show_battle_screen(r)
+	if hud.battle_open():
+		await hud.battle_closed
+
+
+## The turn order bar's sides, with who each is and how they stand with you.
+func _turn_order_sides() -> Array:
+	var sides: Array = state.turn_order()
+	for side in sides:
+		var tip := "[b]%s[/b]\n" % str(side["name"])
+		match str(side["kind"]):
+			"player":
+				tip += "Your turn: give your orders, then press the skull (Enter). The others then move in this order, one at a time."
+			"rival":
+				var f = state.get_faction(int(side["faction_id"]))
+				tip += "Rival kingdom, %s." % _rival_standing(f)
+			"city_states":
+				tip += "%d city states move together: training, building and riding out against raiders." % CityStates.all(state).size()
+			"mercenaries":
+				tip += "Free companies hunt [url=term:bounty]bounties[/url] and wander."
+			"savages":
+				tip += "Savage bands end every turn: they raid, wander and spawn from their lairs."
+		side["tip"] = tip
+	return sides
 
 
 ## End the turn at once (tools/ui_smoke.gd and debug runs).
@@ -558,11 +633,26 @@ func end_turn_now() -> void:
 	_after_round()
 
 
-## What a new turn shows: merges, the top bar, the turn banner and the news.
-func _after_round() -> void:
+## What a new turn shows, in stages when `staged` (HUD tweaks Dec 24, Arlo:
+## "Maybe the start of each turn could run things in stages rather then all at
+## once"): first the turn banner, the top bar and your selection; then, a beat
+## later, each finished building rises one after another and merges play; the
+## news line comes last. data/view.json "turn_start" sets the beats.
+func _after_round(staged: bool = false) -> void:
 	_prompted = {}
+	hud.show_turn_order(_turn_order_sides())
+	hud.set_turn_active("you")
+	_refresh_round()
+	if _turn_banner and not state.last_round_events.any(func(e) -> bool: return e["kind"] == "season"):
+		season_fx.show_turn("Turn %d" % state.round_number)
 	if map_view.has_selection:
 		_show_selection(map_view.selected)
+	var s := state
+	var beats: Dictionary = map_view.view_config().get("turn_start", {})
+	if staged:
+		await get_tree().create_timer(float(beats.get("buildings_after", 0.45))).timeout
+		if state != s:
+			return
 	var rise_delay := 0.0
 	for e in state.last_round_events:
 		if e["kind"] == "built":
@@ -575,9 +665,10 @@ func _after_round() -> void:
 		if e["kind"] == "merged":
 			map_view.play_merge(e["coord"])  # the three tiles turn gold, then the larger building shows
 	_queue_battles(state.last_round_events)
-	_refresh_round()
-	if _turn_banner and not state.last_round_events.any(func(e) -> bool: return e["kind"] == "season"):
-		season_fx.show_turn("Turn %d" % state.round_number)
+	if staged:
+		await get_tree().create_timer(float(beats.get("news_after", 0.5))).timeout
+		if state != s:
+			return
 	var news: PackedStringArray = []
 	var drilled := 0
 	for e in state.last_round_events:
@@ -863,10 +954,31 @@ func _show_selection(c: Vector2i) -> void:
 	if card.is_empty():
 		hud.hide_actions()
 		return
+	# HUD tweaks Dec 24 (Arlo: "only show the relivent information"): how-to
+	# lines go behind the panel's (i) icon; only what is true of this unit now shows.
 	var lines: Array = card.get("lines", [])
-	lines.append_array(Array(notes))
+	var hints: Array = card.get("hints", [])
+	for n in notes:
+		if is_hint(n):
+			hints.append(n)
+		else:
+			lines.append(n)
 	card["lines"] = lines
+	card["hints"] = hints
 	hud.show_card(card, _actions)
+
+
+## How-to lines that move behind the unit panel's (i) icon.
+const HINT_STARTS := ["Right-click a blue tile", "No moves left", "Red tiles can be attacked", "Green tiles can be built on",
+	"Shift+Tab picks", "Reinforcements march on their own", "Bring the army into", "Hire them while",
+	"Right-click a green tile to land", "Empty. Move an army next to it"]
+
+
+static func is_hint(line: String) -> bool:
+	for h in HINT_STARTS:
+		if line.begins_with(h):
+			return true
+	return false
 
 
 ## Skip turn and Hold for a unit with nothing to do (Arlo, Dec 17: the end-turn
@@ -1032,7 +1144,7 @@ func _unit_card(unit) -> Dictionary:
 		elif bool(def.get("trades", false)):
 			what = "Take it to another city and open a merchant route: gold every turn, more for far and foreign cities."
 		if what != "":
-			card["lines"] = [what]
+			card["hints"] = [what]
 	return card
 
 
@@ -2815,8 +2927,8 @@ func _queue_battles(events: Array) -> void:
 		if not str(e.get("kind", "")) in ["attack_move_battle", "rival_attack", "savage_attack", "mercenary_attack", "city_state_attack"]:
 			continue
 		var r: Dictionary = e.get("report", {})
-		if not r.has("exchanges"):
-			continue  # a piece taken without a fight
+		if not r.has("exchanges") or bool(r.get("shown", false)):
+			continue  # a piece taken without a fight, or already shown during the turn
 		if int(r.get("attacker_owner", -1)) != 0 and int(r.get("defender_owner", -1)) != 0:
 			continue
 		if _battle_queue.size() >= cap:
