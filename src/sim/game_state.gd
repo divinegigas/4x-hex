@@ -3898,22 +3898,64 @@ func end_round() -> void:
 ## main.gd runs one a frame, so the screen keeps drawing (the next-turn
 ## skull's eyes burn) while the computer's sides play. Same results either way.
 func end_round_steps() -> Array[Callable]:
-	return [
-		func() -> void:
-			last_round_events.clear()
-			# Build step 11: city states act first (src/sim/city_states.gd).
-			CityStates.take_turn(self),
-		# Build step 12: rival kingdoms act right after (src/sim/rivals.gd).
-		func() -> void: Rivals.take_turn(self),
-		# Build step 9: savage bands act before the round resolves (src/sim/savages.gd).
-		func() -> void: Savages.take_turn(self),
-		# Build step 10: free mercenary companies hunt bounties (src/sim/mercenaries.gd).
-		func() -> void: Mercenaries.take_turn(self),
-		_resolve_end_of_round,
-		func() -> void:
-			round_number += 1
-			_begin_round(),
-	]
+	var out: Array[Callable] = []
+	for entry in end_round_plan():
+		out.append(entry["step"])
+	return out
+
+
+## The sides in the order they move each turn (HUD tweaks Dec 24, Arlo: "The
+## turns for the other players ... should be one at a time in sequence. With
+## savages ending each turn"): you, each rival kingdom in id order, the city
+## states, the free mercenary companies, then the savages. Each entry:
+## {"key", "name", "color" (html), "kind": player / rival / city_states /
+## mercenaries / savages, "faction_id" (you and rivals)}. Only sides in play.
+func turn_order() -> Array:
+	var out: Array = []
+	var me := get_faction(0)
+	out.append({"key": "you", "name": me.faction_name if me != null else "You", "color": me.color_html if me != null else "#e8c15a",
+		"kind": "player", "faction_id": 0})
+	if Rivals.enabled(self):
+		for f in Rivals.alive(self):
+			out.append({"key": "rival:%d" % f.id, "name": f.faction_name, "color": f.color_html, "kind": "rival", "faction_id": f.id})
+	if CityStates.enabled(self) and not CityStates.all(self).is_empty():
+		out.append({"key": "city_states", "name": "City states", "color": "#8fb3c4", "kind": "city_states"})
+	if Mercenaries.enabled(self):
+		out.append({"key": "mercenaries", "name": str(data.mercenaries.get("faction_name", "Mercenaries")),
+			"color": str(data.mercenaries.get("color", "#b08a4a")), "kind": "mercenaries"})
+	if Savages.enabled(self):
+		out.append({"key": "savages", "name": str(data.savages.get("faction_name", "Savages")),
+			"color": str(data.savages.get("color", "#8a2a22")), "kind": "savages"})
+	return out
+
+
+## The end of the turn as steps, one side at a time in turn_order (main.gd
+## runs one a frame, lights the side on the turn order bar and shows any
+## battle of yours as it happens): [{"key", "step": Callable}]. Keys match
+## turn_order; "" is housekeeping, "you" is your marching armies at the start
+## of the next turn.
+func end_round_plan() -> Array:
+	var plan: Array = [{"key": "", "step": func() -> void: last_round_events.clear()}]
+	for side in turn_order():
+		match str(side["kind"]):
+			"rival":
+				var fid := int(side["faction_id"])
+				# Build step 12: rival kingdoms (src/sim/rivals.gd).
+				plan.append({"key": side["key"], "step": func() -> void: Rivals.turn_for(self, get_faction(fid))})
+			"city_states":
+				# Build step 11 (src/sim/city_states.gd).
+				plan.append({"key": side["key"], "step": func() -> void: CityStates.take_turn(self)})
+			"mercenaries":
+				# Build step 10: free companies hunt bounties (src/sim/mercenaries.gd).
+				plan.append({"key": side["key"], "step": func() -> void: Mercenaries.take_turn(self)})
+			"savages":
+				# Build step 9: savage bands end each turn (src/sim/savages.gd).
+				plan.append({"key": side["key"], "step": func() -> void: Savages.take_turn(self)})
+	plan.append({"key": "", "step": _resolve_end_of_round})
+	plan.append({"key": "you", "step": func() -> void:
+		round_number += 1
+		_begin_round()})
+	return plan
 
 
 func _resolve_end_of_round() -> void:

@@ -6,9 +6,27 @@ extends RefCounted
 const YIELD_KEYS := ["food", "wood", "stone", "gold"]
 
 var coord: Vector2i
-var terrain: String
+## Coords of tiles whose look changed (terrain, owner, improvement, merge,
+## road, ravage) since the map view last looked (HUD tweaks Dec 24, Arlo:
+## "a big lag sometimes between actions and turns"): MapView.refresh only
+## re-checks the bands of rows that hold these, instead of the whole map.
+static var look_changed: Dictionary = {}
+## Bumped when any tile changes owner or merge, so the map view rebuilds its
+## border lines and merged-building list only then.
+static var owner_version: int = 0
+static var merge_version: int = 0
+var terrain: String:
+	set(v):
+		if v != terrain:
+			look_changed[coord] = true
+		terrain = v
 ## Faction id; -1 means unclaimed.
-var owner_id: int = -1
+var owner_id: int = -1:
+	set(v):
+		if v != owner_id:
+			look_changed[coord] = true
+			owner_version += 1
+		owner_id = v
 ## Id of the city this tile belongs to and yields for; -1 when none.
 ## Any change of any tile's city bumps claims_version, so Economy can keep each
 ## city's tile list between changes instead of scanning the whole map.
@@ -20,20 +38,37 @@ var city_id: int = -1:
 static var claims_version: int = 0
 ## "" or "city", or an id from improvements.json ("farm", "mine", "lumber_camp",
 ## "market", ...). Camps and roads join in steps 5-6.
-var improvement: String = ""
+var improvement: String = "":
+	set(v):
+		if v != improvement:
+			look_changed[coord] = true
+		improvement = v
 ## The merged building this tile is part of (improvements.json "merges", e.g.
 ## "grand_market"), or "". Three tiles merge; `merge_key` is the group's lowest
 ## coordinate, the same on all three.
-var merged: String = ""
+var merged: String = "":
+	set(v):
+		if v != merged:
+			look_changed[coord] = true
+			merge_version += 1
+		merged = v
 var merge_key: Vector2i = Vector2i.ZERO
 ## Savage lair: savages spawn here (build step 9).
 var savage_spawn: bool = false
 ## A resource deposit on this tile ("gold", or ""); data/deposits.json (Dec 18).
 var deposit: String = ""
 ## Faction whose road runs over this tile (build step 6), or -1 for none.
-var road_owner: int = -1
+var road_owner: int = -1:
+	set(v):
+		if v != road_owner:
+			look_changed[coord] = true
+		road_owner = v
 ## Seasons of reduced yield left after pillaging or ravaging.
-var ravaged_seasons: int = 0
+var ravaged_seasons: int = 0:
+	set(v):
+		if (v > 0) != (ravaged_seasons > 0):
+			look_changed[coord] = true
+		ravaged_seasons = v
 
 
 func _init(c: Vector2i = Vector2i.ZERO, terrain_id: String = "") -> void:

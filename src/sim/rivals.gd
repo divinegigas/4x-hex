@@ -282,25 +282,33 @@ static func on_city_fall(state, taker: int, city) -> void:
 
 # --- The rivals' turn ---
 
-## Every rival acts, right after the city states: generals, training,
+## Every rival acts, one after another: generals, training,
 ## settlers, engineers, then its armies.
 static func take_turn(state) -> void:
 	if not enabled(state):
 		return
 	for f in alive(state):
-		var mine: Array = cities_of(state, f)
-		if mine.is_empty() and units_of(state, f, "settler").is_empty():
-			_fallen(state, f)
-			continue
-		if at_war(state, f) and not bool(f.ai.get("war_told", false)):
-			f.ai["war_told"] = true
-			state.last_round_events.append({"kind": "rival_war", "faction_id": f.id, "provoked_by": -1})
-		_hire(state, f, mine)
-		for city in mine:
-			_train(state, f, city, mine)
-		_settlers(state, f, mine)
-		_engineers(state, f, mine)
-		_armies(state, f, mine)
+		turn_for(state, f)
+
+
+## One rival's turn (HUD tweaks Dec 24: the sides now move one at a time,
+## GameState.end_round_plan).
+static func turn_for(state, f) -> void:
+	if f == null or not enabled(state) or bool(f.ai.get("fallen", false)):
+		return
+	var mine: Array = cities_of(state, f)
+	if mine.is_empty() and units_of(state, f, "settler").is_empty():
+		_fallen(state, f)
+		return
+	if at_war(state, f) and not bool(f.ai.get("war_told", false)):
+		f.ai["war_told"] = true
+		state.last_round_events.append({"kind": "rival_war", "faction_id": f.id, "provoked_by": -1})
+	_hire(state, f, mine)
+	for city in mine:
+		_train(state, f, city, mine)
+	_settlers(state, f, mine)
+	_engineers(state, f, mine)
+	_armies(state, f, mine)
 
 
 ## A rival with no cities and no settler left is out of the game: its pieces

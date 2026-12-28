@@ -23,14 +23,15 @@ signal action_pressed(action_id: String)
 const GROUPS := [["orders", "Orders", "march"], ["economy", "Economy", "farm"],
 	["districts", "Districts", "market"], ["military", "Military", "camp"]]
 const COLUMNS := 4
-## Rows the grid always keeps (empty slots stay as dark sockets), so switching
-## tabs never moves the card.
-const MIN_ROWS := 3
-const BUTTON_SIZE := Vector2(96, 70)
+## The grid shows only the rows its buttons need (HUD tweaks Dec 24, Arlo:
+## "the menus should be stacked to only show the relivent information"); the
+## last row's empty cells stay as dark sockets.
+const MIN_ROWS := 1
+const BUTTON_SIZE := Vector2(96, 58)
 
-## Room kept free at the right for the flask and the skull (hud.gd).
-var right_gap := 0.0
 var tooltips: Node  # tooltips.gd, set by the HUD
+## The HUD's column relayout (hud.gd), called when the card changes size.
+var relayout: Callable
 var _col: VBoxContainer
 var _tab_row: HBoxContainer
 var _grid: GridContainer
@@ -97,7 +98,7 @@ func show_actions(actions: Array, memory_key: String = "") -> void:
 		if _by_group.has(entry[0]):
 			_tabs.append(str(entry[0]))
 	if actions.is_empty():
-		visible = false
+		hide_card()
 		return
 	var want := str(_remembered.get(memory_key, _open if memory_key == "" else ""))
 	if not _tabs.has(want):
@@ -109,6 +110,8 @@ func show_actions(actions: Array, memory_key: String = "") -> void:
 
 func hide_card() -> void:
 	visible = false
+	if relayout.is_valid():
+		relayout.call_deferred()
 
 
 ## Ids of the open tab's buttons, in order.
@@ -175,16 +178,14 @@ func _rebuild() -> void:
 	var slots := maxi(COLUMNS * MIN_ROWS, ceili(shown.size() / float(COLUMNS)) * COLUMNS)
 	for i in range(shown.size(), slots):
 		_grid.add_child(_empty_slot())
-	_hint.text = "Q / E switch menus  ·  1-9 press the buttons" if has_tabs() else ""
-	_hint.visible = has_tabs()
+	_hint.visible = false  # the keys are in each tab's and button's tooltip
 	_relayout.call_deferred()
 
 
 func _relayout() -> void:
 	reset_size()
-	set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 10)
-	offset_left -= right_gap
-	offset_right -= right_gap
+	if relayout.is_valid():
+		relayout.call()
 
 
 ## A tab: its icon, its name and how many of its buttons can be pressed now.
@@ -241,7 +242,7 @@ func _action_button(a: Dictionary, index: int) -> Button:
 	b.pressed.connect(func() -> void: action_pressed.emit(id))
 	var box := VBoxContainer.new()
 	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	box.offset_top = 6
+	box.offset_top = 4
 	box.offset_bottom = -3
 	box.offset_left = 2
 	box.offset_right = -2
@@ -249,7 +250,7 @@ func _action_button(a: Dictionary, index: int) -> Button:
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var ic := TextureRect.new()
 	ic.texture = UiStyle.icon(str(a.get("icon", "info")))
-	ic.custom_minimum_size = Vector2(30, 30)
+	ic.custom_minimum_size = Vector2(26, 26)
 	ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER

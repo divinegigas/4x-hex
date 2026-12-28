@@ -77,6 +77,21 @@ tools/       Offline tools: bake_tiles.gd and its settings; kaykit_source/ holds
   improvement in one, and its `about` line plus `main._improvement_tip` (yields, upkeep, terrain, what three
   merge into) are the hover text. The 1-9 keys press the open menu's buttons (`Hud.card_action_id`),
   Q / E switch menus when the city screen is shut, and the open menu is remembered per unit type (`menu_key`).
+- **HUD tweaks** (Dec 24, Arlo: "still super clunky"): the command card is stacked on the unit panel in one
+  bottom-left column (`Hud._unit_column`), shows only the rows it needs, and how-to lines (`main.HINT_STARTS`)
+  go behind the panel's (i) icon (`card.hints`). The **turn order bar** (`src/ui/turn_order_bar.gd`) under
+  the top strip lists `GameState.turn_order()`: you, each rival, city states, mercenaries, savages last.
+  `GameState.end_round_plan()` runs the sides one at a time in that order (`main._run_turn` lights each,
+  refreshes the map after each and holds `view.json` `turn_order.side_pause`); a battle with your pieces in
+  it stops the turn there (`main._battle_event`: camera glides to it, battle screen until Continue). The new
+  turn starts in stages (`main._after_round(staged)`, `view.json` `turn_start`): banner and top bar, then
+  buildings rise, then the news line.
+- **Map refresh is incremental** (Dec 24, the lag between actions): `Tile` setters record changed coords in
+  `Tile.look_changed` (and bump `owner_version` / `merge_version`); `MapView.refresh` re-checks only the
+  bands holding those, changed cities and camps, and rising or merging tiles, and rebuilds border lines and
+  the merged list only when owners or merges changed. Bands are 2 rows (`BAND_ROWS`). A new field that
+  changes a tile's look needs a setter like the others, or the map won't redraw it.
+  `tools/turn_timing.gd` times the end-of-turn steps, the refresh and selection.
 - **Checking layout:** `tools/ui_smoke.gd` opens the game, steps through city, units, army, tooltips,
   battle and message, and saves screenshots (command under Commands). Look at them after UI changes.
 - **Android later:** the HUD is sized for 1280x720 and stays usable at wide phone shapes, but 14px

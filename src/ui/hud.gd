@@ -1,9 +1,10 @@
 ## PC-first HUD, built in code. Layout (UI upgrade, Arlo Dec 23: a mix of
 ## Age of Empires 2, StarCraft 2 and Civ 5): a Civ 5 style top strip (the
 ## treasury with each resource's change next turn on the left, the date and the
-## controls on the right), the tile-info panel under it on the left, the unit
-## panel bottom left (unit_card.gd: portrait and stats), the command card
-## bottom right (command_card.gd: a button grid with build menus in tabs), the
+## controls on the right), the turn order bar under it (turn_order_bar.gd), the
+## tile-info panel under it on the left, and bottom left the command card
+## (command_card.gd: a button grid with build menus in tabs) stacked on the
+## unit panel (unit_card.gd: portrait and stats; HUD tweaks Dec 24), the
 ## flask and the skull next-turn button in the corner (research_flask.gd,
 ## turn_button.gd), a tabbed city screen on the right for the selected city
 ## (Production, Military, Citizens, Population, Agriculture, Economics), and a
@@ -22,6 +23,7 @@ const Tooltips = preload("res://src/ui/tooltips.gd")
 const UnitCard = preload("res://src/ui/unit_card.gd")
 const CommandCard = preload("res://src/ui/command_card.gd")
 const UiFrame = preload("res://src/ui/ui_frame.gd")
+const TurnOrderBar = preload("res://src/ui/turn_order_bar.gd")
 const TurnButton = preload("res://src/ui/turn_button.gd")
 const BattleScreen = preload("res://src/ui/battle_screen.gd")
 const TechScreen = preload("res://src/ui/tech_screen.gd")
@@ -89,6 +91,10 @@ var _city_action_ids := {}
 var _theme: Theme
 var _card: UnitCard
 var _command: CommandCard
+## Bottom left (HUD tweaks Dec 24, Arlo: "Like a menu on-top of the unit
+## panel"): the command card stacked on the unit panel, growing upward.
+var _unit_column: VBoxContainer
+var turn_order: TurnOrderBar
 var _message_panel: PanelContainer
 var _message_label: RichTextLabel
 var _message_tween: Tween
@@ -199,15 +205,29 @@ func _ready() -> void:
 	_tile_panel.offset_top = 52.0
 	_tile_panel.visible = false
 
-	_card = UnitCard.new()
-	_card.theme = theme
-	_card.tooltips = _tips
-	add_child(_card)
+	_unit_column = VBoxContainer.new()
+	_unit_column.name = "UnitColumn"
+	_unit_column.add_theme_constant_override("separation", 6)
+	_unit_column.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_unit_column.grow_horizontal = Control.GROW_DIRECTION_END
+	_unit_column.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	add_child(_unit_column)
 	_command = CommandCard.new()
 	_command.theme = theme
 	_command.tooltips = _tips
 	_command.action_pressed.connect(func(id: String) -> void: action_pressed.emit(id))
-	add_child(_command)
+	_command.relayout = _relayout_unit_column
+	_unit_column.add_child(_command)
+	_card = UnitCard.new()
+	_card.theme = theme
+	_card.tooltips = _tips
+	_card.relayout = _relayout_unit_column
+	_unit_column.add_child(_card)
+	turn_order = TurnOrderBar.new()
+	turn_order.theme = theme
+	turn_order.tooltips = _tips
+	add_child(turn_order)
+	turn_order.resized.connect(_place_turn_order)
 
 	turn_button = TurnButton.new()
 	turn_button.pressed.connect(func(force: bool) -> void: end_round_pressed.emit(force))
@@ -231,7 +251,6 @@ func _ready() -> void:
 	research_flask.offset_left = research_flask.offset_right - research_flask.custom_minimum_size.x
 	research_flask.offset_top = skull_mid - research_flask.custom_minimum_size.y * 0.5 + 18.0
 	research_flask.offset_bottom = research_flask.offset_top + research_flask.custom_minimum_size.y
-	_command.right_gap = turn_button.custom_minimum_size.x + research_flask.custom_minimum_size.x + 8.0
 
 	_build_city_screen(theme)
 
@@ -422,11 +441,19 @@ func _end_turn_tip() -> String:
 
 ## Panels that hang under the top bar follow its height (which follows the font).
 func _place_under_top_bar() -> void:
-	var top := _top_bar.size.y + 10.0
+	_place_turn_order()
+	var top := _panels_top()
 	_city_panel.offset_top = top
 	_tile_panel.offset_top = top
 	if _city_panel.visible:
 		_fit_city_panel()
+
+
+## Where panels under the top strip start: below the turn order bar when it shows.
+func _panels_top() -> float:
+	if turn_order != null and turn_order.visible:
+		return turn_order.position.y + turn_order.size.y + 6.0
+	return _top_bar.size.y + 10.0
 
 
 ## Show or hide the Debug row on the tile panel (Settings > Show the debug buttons).
@@ -471,18 +498,46 @@ func show_resources(values: Dictionary, changes: Dictionary = {}) -> void:
 		d.add_theme_color_override("font_color", UiStyle.GOOD if v > 0.05 else (UiStyle.BAD if v < -0.05 else UiStyle.ASH))
 
 
-## The bottom-left tile panel; `text` may hold icon tokens.
+## The tile panel (top left, under the turn order bar); `text` may hold icon tokens.
 func show_tile(text: String) -> void:
 	_tile_label.text = UiStyle.rich(text, UiStyle.SMALL)
 	_tile_panel.visible = true
-	# Re-anchor so the panel stays pinned bottom-left as its content changes height.
+	# Re-anchor so the panel stays pinned top-left as its content changes height.
 	_relayout_tile.call_deferred()
+
+
+## The turn order bar: centred under the top strip.
+func _place_turn_order() -> void:
+	if turn_order == null or _top_bar == null:
+		return
+	turn_order.reset_size()
+	var vp := get_viewport().get_visible_rect().size if is_inside_tree() else Vector2(1280, 720)
+	turn_order.position = Vector2(roundf((vp.x - turn_order.size.x) * 0.5), _top_bar.size.y + 6.0)
+
+
+## The bottom-left column (command card over unit panel) keeps its foot on the
+## screen's bottom edge as its panels change height.
+func _relayout_unit_column() -> void:
+	_unit_column.visible = _card.visible or _command.visible
+	_unit_column.reset_size()
+	_unit_column.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 10)
+
+
+## The turn order bar's sides (GameState.turn_order, each may carry "tip").
+func show_turn_order(sides: Array) -> void:
+	turn_order.show_order(sides)
+	_place_under_top_bar.call_deferred()
+
+
+## Light the side moving now on the turn order bar ("you" on your turn).
+func set_turn_active(key: String) -> void:
+	turn_order.set_active(key)
 
 
 func _relayout_tile() -> void:
 	_tile_panel.reset_size()
 	_tile_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 10)
-	_tile_panel.offset_top = _top_bar.size.y + 10.0
+	_tile_panel.offset_top = _panels_top()
 
 
 func hide_tile() -> void:
@@ -811,7 +866,10 @@ func _place_message() -> void:
 	var width := minf(float(_message_label.get_content_width()) + 4.0, vp.x - 80.0)
 	_message_label.custom_minimum_size = Vector2(width, 0)
 	_message_panel.reset_size()
-	_message_panel.position = Vector2((vp.x - _message_panel.size.x) * 0.5, _top_bar.size.y + 12.0)
+	var below := _top_bar.size.y + 12.0
+	if turn_order != null and turn_order.visible:
+		below = turn_order.position.y + turn_order.size.y + 6.0
+	_message_panel.position = Vector2((vp.x - _message_panel.size.x) * 0.5, below)
 
 
 ## Text of the last message, without markup (for tests).
@@ -829,7 +887,7 @@ func covers(screen_pos: Vector2) -> bool:
 		return turn_button._has_point(screen_pos - turn_button.get_global_rect().position)
 	if research_flask.visible and research_flask.get_global_rect().has_point(screen_pos):
 		return research_flask._has_point(screen_pos - research_flask.get_global_rect().position)
-	for panel in [_top_bar, _tile_panel, _card, _command, _city_panel]:
+	for panel in [_top_bar, _tile_panel, _card, _command, turn_order, _city_panel]:
 		if panel.visible and panel.get_global_rect().has_point(screen_pos):
 			return true
 	return false
